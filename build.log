@@ -1,0 +1,23 @@
+time="2026-03-16T09:16:14+07:00" level=warning msg="/Users/macbookpro/SatuChat/docker-compose.yml: the attribute `version` is obsolete, it will be ignored, please remove it to avoid potential confusion"
+time="2026-03-16T09:16:14+07:00" level=warning msg="Docker Compose is configured to build using Bake, but buildkit isn't enabled"
+ Service api  Building
+Sending build context to Docker daemon  18.38kB
+Step 1/9 : FROM golang:1.21-alpine
+ ---> 2414035b086e
+Step 2/9 : WORKDIR /app
+ ---> Using cache
+ ---> ad592e96b139
+Step 3/9 : COPY go.mod ./
+ ---> Using cache
+ ---> 1a19c00d0476
+Step 4/9 : COPY . .
+ ---> Using cache
+ ---> c29773f1ccc3
+Step 5/9 : RUN go mod tidy
+ ---> Using cache
+ ---> 7c4f5b5af28a
+Step 6/9 : RUN go build -o main ./cmd/api
+ ---> Running in 5dd9ccf71d6e
+[91m# github.com/satuchat/backend/cmd/api
+cmd/api/main.go:65:2: settingsHandler declared and not used
+[0mThe command '/bin/sh -c go build -o main ./cmd/api' returned a non-zero code: 1

@@ -1,0 +1,81 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: satuchat_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: satuchat
+      POSTGRES_PASSWORD: satuchat_secret
+      POSTGRES_DB: satuchat
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    container_name: satuchat_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+  gowa:
+    image: aldinokemal2104/go-whatsapp-web-multidevice:latest
+    container_name: satuchat_gowa
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    environment:
+      WHATSAPP_WEBHOOK: "http://api:3000/webhooks/whatsapp-unofficial"
+      WHATSAPP_WEBHOOK_SECRET: "gowa_webhook_secret_change_me"
+      WHATSAPP_AUTO_MARK_READ: "false"
+      WHATSAPP_PRESENCE_ON_CONNECT: "unavailable"
+    volumes:
+      - gowa_data:/data/wa-sessions
+    depends_on:
+      - api
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: satuchat_api
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: "postgres://satuchat:satuchat_secret@postgres:5432/satuchat?sslmode=disable"
+      REDIS_URL: "redis://redis:6379/0"
+      GOWA_BASE_URL: "http://gowa:3000"
+      JWT_SECRET: "jwt_secret_change_me_in_production"
+      PORT: "3000"
+    depends_on:
+      - postgres
+      - redis
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: satuchat_web
+    restart: unless-stopped
+    ports:
+      - "8080:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: "http://localhost:3000"
+      NEXT_PUBLIC_SOCKET_URL: "ws://localhost:3000/ws"
+    depends_on:
+      - api
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+
+volumes:
+  postgres_data:
+  redis_data:
+  gowa_data:
