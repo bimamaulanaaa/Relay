@@ -8,6 +8,8 @@ import { cn } from '@/lib/utils';
 
 export default function Inbox() {
     const [conversations, setConversations] = useState<any[]>([]);
+	const [channels, setChannels] = useState<any[]>([]);
+	const [selectedChannel, setSelectedChannel] = useState<string>('');
     const [activeConv, setActiveConv] = useState<any | null>(null);
     const [messages, setMessages] = useState<any[]>([]);
     const [replyText, setReplyText] = useState('');
@@ -17,9 +19,14 @@ export default function Inbox() {
 
     useEffect(() => {
         fetchConversations();
+		fetchChannels();
         initSocket();
         return () => { socketRef.current?.close(); };
     }, []);
+
+	useEffect(() => {
+		fetchConversations();
+	}, [selectedChannel]);
 
     useEffect(() => {
         if (activeConv) {
@@ -86,7 +93,8 @@ export default function Inbox() {
     const fetchConversations = async () => {
         setLoading(true);
         try {
-            const res = await api.get('/conversations');
+			const params = selectedChannel ? { channel_id: selectedChannel } : {};
+            const res = await api.get('/conversations', { params });
             setConversations(res.data || []);
         } catch (err) {
             console.error(err);
@@ -94,6 +102,15 @@ export default function Inbox() {
             setLoading(false);
         }
     };
+
+	const fetchChannels = async () => {
+		try {
+			const res = await api.get('/tenants/');
+			setChannels(res.data || []);
+		} catch (err) {
+			console.error(err);
+		}
+	};
 
     const loadMessages = async (id: string) => {
         try {
@@ -145,8 +162,28 @@ export default function Inbox() {
             <Sidebar />
 
             <div className="w-80 md:w-96 border-r border-gray-200 flex flex-col bg-gray-50 flex-shrink-0">
-                <div className="p-4 border-b border-gray-200 bg-white">
-                    <h1 className="text-xl font-bold text-gray-800 mb-4">Inbox</h1>
+                <div className="p-4 border-b border-gray-200 bg-white space-y-3">
+                    <h1 className="text-xl font-bold text-gray-800">Inbox</h1>
+					
+					{/* Channel Filter Dropdown */}
+					<div className="relative">
+						<select 
+							value={selectedChannel}
+							onChange={(e) => setSelectedChannel(e.target.value)}
+							className="w-full pl-3 pr-10 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-brand-500 focus:outline-none appearance-none cursor-pointer"
+						>
+							<option value="">All Channels</option>
+							{channels.map(chan => (
+								<option key={chan.id} value={chan.id}>
+									{chan.name}
+								</option>
+							))}
+						</select>
+						<div className="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none text-gray-400">
+							<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>
+						</div>
+					</div>
+
                     <div className="relative">
                         <Search className="w-5 h-5 absolute left-3 top-2.5 text-gray-400" />
                         <input
@@ -186,6 +223,10 @@ export default function Inbox() {
                                             {new Date(conv.last_message_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                         </span>
                                     </div>
+									<div className="flex items-center text-[10px] text-gray-400 mb-1 truncate">
+										<span className={cn("w-1.5 h-1.5 rounded-full mr-1", getChannelStyle(conv.channel_type))} />
+										{conv.channel_name}
+									</div>
                                     <p className={cn("text-sm truncate", conv.unread_count > 0 ? "text-gray-900 font-medium" : "text-gray-500")}>
                                         {conv.last_message || 'Attachment'}
                                     </p>

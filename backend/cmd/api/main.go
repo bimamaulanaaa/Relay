@@ -9,7 +9,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
 
+	"github.com/satuchat/backend/internal/agents"
 	"github.com/satuchat/backend/internal/auth"
+	"github.com/satuchat/backend/internal/broker"
 	"github.com/satuchat/backend/internal/dashboard"
 	"github.com/satuchat/backend/internal/database"
 	"github.com/satuchat/backend/internal/gateway_wa"
@@ -59,11 +61,23 @@ func main() {
 	tenantGroup := r.Group("/tenants").Use(auth.Middleware())
 	{
 		tenantGroup.GET("/", tenantHandler.List)
+		tenantGroup.PUT("/channels/:id/agent", tenantHandler.AssignAgent)
+	}
+
+	agentsHandler := agents.NewHandler()
+	agentsGroup := r.Group("/agents").Use(auth.Middleware())
+	{
+		agentsGroup.GET("/", agentsHandler.List)
+		agentsGroup.POST("/", agentsHandler.Create)
+		agentsGroup.PUT("/:id", agentsHandler.Update)
+		agentsGroup.DELETE("/:id", agentsHandler.Delete)
 	}
 
 
 
 	waHandler := gateway_wa.NewHandler()
+	broker.SendOutboundWA = gateway_wa.SendMessage
+
 	waGroup := r.Group("/channels/whatsapp").Use(auth.Middleware())
 	{
 		waGroup.GET("/qr", waHandler.GetQR)

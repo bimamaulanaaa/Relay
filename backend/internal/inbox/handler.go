@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jmoiron/sqlx"
 	"github.com/satuchat/backend/internal/database"
 	"github.com/satuchat/backend/internal/gateway_wa"
 )
@@ -19,15 +20,25 @@ func NewHandler() *Handler {
 func (h *Handler) ListConversations(c *gin.Context) {
 	tenantID := c.GetString("tenant_id")
 	schema := database.FormatTenantSchema(tenantID)
-
+	channelID := c.Query("channel_id")
+	
 	query := `
-		SELECT c.id::text as id, c.external_id, c.status, c.contact_name, c.last_message, c.last_message_at, c.unread_count, ch.type as channel_type
+		SELECT c.id::text as id, c.external_id, c.status, c.contact_name, c.last_message, c.last_message_at, c.unread_count, ch.type as channel_type, ch.id::text as channel_id, ch.name as channel_name
 		FROM ` + schema + `.conversations c
 		JOIN public.channels ch ON c.channel_id = ch.id
-		ORDER BY c.last_message_at DESC
 	`
-
-	rows, err := database.DB.Queryx(query)
+	
+	var rows *sqlx.Rows
+	var err error
+	
+	if channelID != "" {
+		query += " WHERE c.channel_id = $1 "
+		query += " ORDER BY c.last_message_at DESC "
+		rows, err = database.DB.Queryx(query, channelID)
+	} else {
+		query += " ORDER BY c.last_message_at DESC "
+		rows, err = database.DB.Queryx(query)
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch conversations"})
 		return
@@ -38,9 +49,6 @@ func (h *Handler) ListConversations(c *gin.Context) {
 	for rows.Next() {
 		res := make(map[string]interface{})
 		rows.MapScan(res)
-		
-		// MapScan returns []byte for strings in some drivers, so convert them properly
-		// Simple approach:
 		conversations = append(conversations, res)
 	}
 
@@ -116,7 +124,10 @@ func (h *Handler) SendMessage(c *gin.Context) {
 	}
 
 	if channel.Type == "WHATSAPP_UNOFFICIAL" {
-		deviceID := "tenant-" + tenantID
+		deviceID := config["device_id"]
+		if deviceID == "" {
+			deviceID = "tenant-" + tenantID // fallback
+		}
 		if err := gateway_wa.SendMessage(conv.ExternalID, req.Content, "", deviceID); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to send to GoWA"})
 			return

@@ -15,9 +15,9 @@ type HistoricalMessage struct {
 }
 
 // InsertHistoricalSync bulk inserts historical chats and messages from GoWA
-func InsertHistoricalSync(tenantID, channelID, contactID, contactName string, msgs []HistoricalMessage) {
+func InsertHistoricalSync(tenantID, channelID, contactID, contactName string, msgs []HistoricalMessage) error {
 	if len(msgs) == 0 {
-		return
+		return nil
 	}
 
 	schema := database.FormatTenantSchema(tenantID)
@@ -33,7 +33,7 @@ func InsertHistoricalSync(tenantID, channelID, contactID, contactName string, ms
 	tx, err := database.DB.Beginx()
 	if err != nil {
 		log.Printf("Failed to begin tx for history sync: %v", err)
-		return
+		return err
 	}
 	defer tx.Rollback()
 
@@ -51,7 +51,7 @@ func InsertHistoricalSync(tenantID, channelID, contactID, contactName string, ms
 	err = tx.QueryRow(queryConv, contactID, channelID, contactID, contactName, newest.Content, newest.Timestamp).Scan(&convID)
 	if err != nil {
 		log.Printf("Failed to upsert historical conv for %s: %v", contactID, err)
-		return
+		return err
 	}
 
 	// Only update last_message if the historical message is NEWER than what's currently in DB
@@ -77,5 +77,7 @@ func InsertHistoricalSync(tenantID, channelID, contactID, contactName string, ms
 
 	if err := tx.Commit(); err != nil {
 		log.Printf("Failed to commit history sync: %v", err)
+		return err
 	}
+	return nil
 }
