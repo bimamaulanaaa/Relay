@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/satuchat/backend/internal/broker"
@@ -56,7 +57,11 @@ func ensureDevice(deviceID string) error {
 func (h *Handler) GetQR(c *gin.Context) {
 	tenantID, _ := c.Get("tenant_id")
 	tenantIDStr := fmt.Sprintf("%v", tenantID)
-	deviceID := "tenant-" + tenantIDStr
+	
+	deviceID := c.Query("device_id")
+	if deviceID == "" {
+		deviceID = fmt.Sprintf("tenant-%s-%d", tenantIDStr, time.Now().UnixNano())
+	}
 
 	// Step 1: Ensure GoWA device exists
 	if err := ensureDevice(deviceID); err != nil {
@@ -99,7 +104,11 @@ func (h *Handler) GetQR(c *gin.Context) {
 func (h *Handler) GetStatus(c *gin.Context) {
 	tenantID, _ := c.Get("tenant_id")
 	tenantIDStr := fmt.Sprintf("%v", tenantID)
-	deviceID := "tenant-" + tenantIDStr
+	
+	deviceID := c.Query("device_id")
+	if deviceID == "" {
+		deviceID = "tenant-" + tenantIDStr // backward compatibility
+	}
 
 	req, _ := http.NewRequest("GET", gowaBaseURL+"/app/status", nil)
 	req.Header.Set("X-Device-Id", deviceID)
@@ -124,9 +133,31 @@ func (h *Handler) GetStatus(c *gin.Context) {
 	isConnected := data.Results.IsConnected && data.Results.IsLoggedIn
 	if isConnected {
 		var currentStatus string
-		_ = database.DB.QueryRow("SELECT status FROM public.channels WHERE tenant_id=$1 AND type='WHATSAPP_UNOFFICIAL'", tenantIDStr).Scan(&currentStatus)
+		_ = database.DB.QueryRow("SELECT status FROM public.channels WHERE tenant_id=$1 AND type='WHATSAPP_UNOFFICIAL' AND config->>'device_id'=$2", tenantIDStr, deviceID).Scan(&currentStatus)
 
 		channelID, _ := broker.EnsureChannel(tenantIDStr, "WHATSAPP_UNOFFICIAL", deviceID)
+
+		if isConnected {
+			reqDevices, _ := http.NewRequest("GET", gowaBaseURL+"/devices", nil)
+			respDevices, err := client.Do(reqDevices)
+			if err == nil {
+				defer respDevices.Body.Close()
+				var devData struct {
+					Results []struct {
+						ID  string `json:"id"`
+						JID string `json:"jid"`
+					} `json:"results"`
+				}
+				json.NewDecoder(respDevices.Body).Decode(&devData)
+				for _, d := range devData.Results {
+					if d.ID == deviceID && d.JID != "" {
+						phoneJSON := "\"" + d.JID + "\""
+						database.DB.Exec(`UPDATE public.channels SET config = jsonb_set(config, '{phone}', $1::jsonb) WHERE id=$2`, phoneJSON, channelID)
+						break
+					}
+				}
+			}
+		}
 
 		if currentStatus != "CONNECTED" && channelID != "" {
 			go SyncHistory(tenantIDStr, deviceID, channelID)
@@ -142,7 +173,11 @@ func (h *Handler) GetStatus(c *gin.Context) {
 func (h *Handler) Disconnect(c *gin.Context) {
 	tenantID, _ := c.Get("tenant_id")
 	tenantIDStr := fmt.Sprintf("%v", tenantID)
-	deviceID := "tenant-" + tenantIDStr
+	
+	deviceID := c.Query("device_id")
+	if deviceID == "" {
+		deviceID = "tenant-" + tenantIDStr // backward compatibility
+	}
 
 	req, _ := http.NewRequest("GET", gowaBaseURL+"/app/logout", nil)
 	req.Header.Set("X-Device-Id", deviceID)
@@ -153,7 +188,7 @@ func (h *Handler) Disconnect(c *gin.Context) {
 		resp.Body.Close()
 	}
 
-	broker.DisconnectChannel(tenantIDStr, "WHATSAPP_UNOFFICIAL")
+	broker.DisconnectChannel(tenantIDStr, "WHATSAPP_UNOFFICIAL", deviceID)
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
@@ -208,6 +243,7 @@ func (h *Handler) HandleWebhook(c *gin.Context) {
 
 		unifiedMsg := broker.UnifiedMessage{
 			ChannelType: "WHATSAPP_UNOFFICIAL",
+			DeviceID:    event.DeviceID,
 			ExternalID:  event.Payload.ID,
 			Direction:   "INBOUND",
 			SenderID:    senderID,

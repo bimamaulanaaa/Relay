@@ -9,8 +9,8 @@ It features a cutting-edge GoWA integration for WhatsApp Web (Unofficial) connec
 ## 🌟 Key Features
 
 * **Multi-Tenant Architecture**: Built to scale. Every workspace gets its own isolated PostgreSQL schema to ensure maximum data privacy and system resilience.
-* **WhatsApp Channel Integration**: Instantly pair physical WhatsApp numbers to the platform using a built-in QR Code scanner powered by our internal GoWA session gateway.
-* **Unified Smart Inbox**: View and interact with all incoming leads and customer chats in a centralized, web-based, real-time interface synchronized via WebSocket + Redis Pub/Sub.
+* **Multi-Channel WhatsApp Support**: Connect and manage multiple physical WhatsApp numbers simultaneously. Each connection is uniquely tracked by its device ID.
+* **Unified Smart Inbox with Filtering**: View and interact with all incoming messages in real-time. Use the **Channel Filter dropdown** to isolate conversations from specific WhatsApp numbers.
 * **AI Auto-Reply Agents**: Build persistent AI personas with their own dedicated Knowledge Bases and System Prompts.
   * *Context Awareness*: The AI automatically ingests the last 10 messages of a conversation to answer requests perfectly in context.
   * *LLM Integrations*: The AI seamlessly connects through OpenRouter targeting models like `arcee-ai/trinity-large-preview:free` and `gpt-4o`.
@@ -68,8 +68,8 @@ docker-compose up -d --build
 
 ### Step 4: Access the Application
 Once the containers finish building and booting, access the web dashboard:
-* **Frontend UI**: http://localhost:3000
-* **API Server**: http://localhost:8080
+* **Frontend UI**: http://localhost:8080
+* **API Server**: http://localhost:3000
 
 ### Step 5: Setup and Configuration
 1. **Register**: Start by creating an account and logging in to the dashboard.

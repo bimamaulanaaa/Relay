@@ -34,8 +34,11 @@ func InitializePublicSchema() error {
 		type VARCHAR(50) NOT NULL,
 		status VARCHAR(50) DEFAULT 'DISCONNECTED',
 		config JSONB DEFAULT '{}',
+		ai_agent_id UUID,
 		created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 	);
+
+	CREATE UNIQUE INDEX IF NOT EXISTS channels_tenant_device_unique ON public.channels (tenant_id, type, (config->>'device_id'));
 	`
 	_, err := DB.Exec(schema)
 	if err != nil {
@@ -97,7 +100,25 @@ func CreateTenantSchema(tenantID string) error {
 			timestamp TIMESTAMP WITH TIME ZONE,
 			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 		);
-	`, schemaName, schemaName, schemaName)
+
+		CREATE TABLE IF NOT EXISTS %s.ai_agents (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			name VARCHAR(255) NOT NULL,
+			system_prompt TEXT,
+			knowledge_base TEXT,
+			status BOOLEAN DEFAULT true,
+			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+			updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+		);
+
+		CREATE TABLE IF NOT EXISTS %s.ai_integrations (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			agent_id UUID REFERENCES %s.ai_agents(id) ON DELETE CASCADE,
+			type VARCHAR(50) NOT NULL,
+			credentials JSONB DEFAULT '{}',
+			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+		);
+	`, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName)
 
 	_, err = tx.Exec(tables)
 	if err != nil {

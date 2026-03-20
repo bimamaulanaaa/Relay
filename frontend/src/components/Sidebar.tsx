@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { MessageSquare, LayoutDashboard, Settings, LogOut, Blocks } from 'lucide-react';
+import { MessageSquare, LayoutDashboard, Settings, LogOut, Blocks, Bot } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export default function Sidebar() {
@@ -29,6 +29,7 @@ export default function Sidebar() {
     const menu = [
         { name: 'Inbox', icon: MessageSquare, href: '/inbox' },
         { name: 'Channels', icon: Blocks, href: '/channels' },
+        { name: 'AI Agents', icon: Bot, href: '/agents' },
         { name: 'Dashboard', icon: LayoutDashboard, href: '/dashboard' },
     ];
 
