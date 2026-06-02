@@ -430,7 +430,14 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 		tools = append(tools, buildSendImageTool(agentImages))
 	}
 
-	// 2.7 Resolve the WA device id once, up front, so the send_image tool can
+	// 2.7 Always expose escalate_to_human so the agent can hand off cleanly
+	// for order/account/refund questions or "talk to a human" requests.
+	// This replaces the brittle LOW_CONFIDENCE_FALLBACK sentinel-string path
+	// where the LLM frequently "improved" the sentinel into a friendly
+	// "contact support@..." reply that never triggered the operator alert.
+	tools = append(tools, buildEscalateTool())
+
+	// 2.8 Resolve the WA device id once, up front, so the send_image tool can
 	// fire mid-loop without re-querying. The final text reply at the end of
 	// the loop uses the same value.
 	var actualDeviceID string
@@ -465,7 +472,18 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 			log.Printf("[AI:%s] LLM requested tool call: %s(%s)", tenantID, tc.Function.Name, tc.Function.Arguments)
 			llmMessages = append(llmMessages, replyMsg)
 
-			// Built-in tools first; integrations second; otherwise unknown.
+			// Built-in escalation first: fire and bail. No further text reply
+			// goes to the customer — escalateToHuman pings the operator at
+			// the channel's fallback_number and a human takes over silently.
+			if tc.Function.Name == escalateToolName {
+				reason := parseEscalateReason(tc.Function.Arguments)
+				log.Printf("[AI:%s] escalate_to_human called for conv %s: %s", tenantID, convID, reason)
+				escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, "Single Agent mode - "+reason)
+				return
+			}
+
+			// Built-in image send: dispatch then continue the loop (LLM may
+			// follow up with a text reply after the image is delivered).
 			if tc.Function.Name == sendImageToolName {
 				toolResult := executeSendImageTool(tenantID, tenantSchema, convID, agentID, agent.Name, customerPhone, actualDeviceID, tc.Function.Arguments)
 				llmMessages = append(llmMessages, llm.Message{
@@ -999,13 +1017,16 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 		}
 	}
 
-	// Build tools: add send_image when the specialist is talking to a real
-	// customer (depth == 0, customerPhone set) and has images uploaded.
+	// Build tools: add send_image + escalate_to_human when the specialist is
+	// actually talking to a customer (depth == 0). Sub-agents at depth > 0
+	// answer back to the parent specialist, not to the customer, so they
+	// shouldn't have either tool.
 	var tools []llm.Tool
 	if customerPhone != "" {
 		if imgs := loadAgentImages(tenantSchema, agent.ID); len(imgs) > 0 {
 			tools = append(tools, buildSendImageTool(imgs))
 		}
+		tools = append(tools, buildEscalateTool())
 	}
 
 	// Build tools: add ask_other_agent if depth < 2
@@ -1075,6 +1096,17 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 					Name:       tc.Function.Name,
 				})
 				continue
+			}
+
+			// Built-in escalation: bail out with the legacy sentinel so the
+			// orchestration parent's existing "specialist couldn't answer"
+			// path takes over and calls escalateToHuman with the right channel
+			// context. This avoids threading channelID/channelType all the way
+			// down into the specialist for a single call site.
+			if tc.Function.Name == escalateToolName {
+				reason := parseEscalateReason(tc.Function.Arguments)
+				log.Printf("[Orchestrator:%s] Agent '%s' called escalate_to_human: %s", tenantID, agent.Name, reason)
+				return "LOW_CONFIDENCE_FALLBACK"
 			}
 
 			if tc.Function.Name == "ask_other_agent" {

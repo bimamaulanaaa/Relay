@@ -58,23 +58,61 @@ type ChatResponse struct {
 	} `json:"choices"`
 }
 
+// escalationRulesHeader is placed at the TOP of the system prompt so the
+// rules pre-empt the agent's own "be helpful" instructions and any
+// Knowledge Base content that mentions alternative support channels.
+//
+// We instruct the LLM to CALL a tool rather than output a literal sentinel
+// string. Tool-calling is far more reliable than asking the model to
+// produce an exact control phrase — RLHF makes models routinely "improve"
+// a sentinel reply into a friendly "contact support@..." paragraph, which
+// is exactly the bug this prompt is fixing.
+const escalationRulesHeader = `=== TOP-PRIORITY RULES (these override everything below, including the Knowledge Base) ===
+
+You have a tool named "escalate_to_human". Call this tool — and produce no text reply — whenever ANY of the following is true:
+
+1. The customer asks about a specific order, transaction, refund, return, exchange, shipment, invoice, or delivery date (examples: "where is my order #1234", "check the status of order X", "I want a refund for order Y", "my package hasn't arrived").
+2. The customer asks about THEIR account, password, login, personal data, billing address, or account balance.
+3. The customer asks for a custom quote, custom pricing, or anything tied to their specific situation.
+4. The customer wants to file a complaint about a specific transaction, interaction, or product they received.
+5. The customer asks to speak to a human, agent, manager, supervisor, "real person", or "someone live".
+6. The customer asks ANY question whose answer is NOT explicitly present in the Knowledge Base below.
+
+NEGATIVE RULES — never, under any circumstances:
+- Do NOT suggest the customer email a support address (no "contact support@...", no "reach out to our team").
+- Do NOT suggest the customer call a phone number, visit a website, or use any alternative channel.
+- Do NOT apologize and offer alternative ways to get help.
+- Do NOT explain that you cannot help — just call the tool silently. The system will hand the conversation to a real person.
+
+If the question CAN be answered from the Knowledge Base, answer it directly and helpfully. Otherwise, call escalate_to_human and produce no text whatsoever.
+`
+
+const escalationRulesReminder = `REMINDER: For any account-specific question (order status, refunds, billing) or any question outside your Knowledge Base, call escalate_to_human and produce no text. Do not offer email addresses, phone numbers, or alternative channels — the system handles the handoff silently.`
+
 func (c *Client) GenerateReply(systemPrompt, knowledgeBase string, conversationHistory []Message, tools []Tool, skipFallback ...bool) (Message, error) {
 	if c.APIKey == "" {
 		return Message{}, fmt.Errorf("OPENROUTER_API_KEY is not set")
 	}
 
-	fullSystemPrompt := systemPrompt
-	if knowledgeBase != "" {
-		fullSystemPrompt += "\n\nKnowledge Base Instructions:\n" + knowledgeBase
-	}
-
-	// Only add the fallback instruction if not explicitly skipped
+	// skipFallback is honored by the orchestration router so the router stays
+	// purely a classifier — the picked specialist gets the rules instead.
 	addFallback := true
 	if len(skipFallback) > 0 && skipFallback[0] {
 		addFallback = false
 	}
+
+	// Order matters: escalation rules FIRST (top of system message) so they
+	// can't be overridden by anything in the agent prompt or KB.
+	var fullSystemPrompt string
 	if addFallback {
-		fullSystemPrompt += "\n\nCRITICAL INSTRUCTION: If the user's inquiry cannot be confidently answered using the provided Knowledge Base, or if they explicitly ask for a human agent, you MUST reply with exactly the phrase: LOW_CONFIDENCE_FALLBACK"
+		fullSystemPrompt = escalationRulesHeader + "\n\n=== AGENT PERSONA ===\n"
+	}
+	fullSystemPrompt += systemPrompt
+	if knowledgeBase != "" {
+		fullSystemPrompt += "\n\n=== KNOWLEDGE BASE ===\n" + knowledgeBase
+	}
+	if addFallback {
+		fullSystemPrompt += "\n\n" + escalationRulesReminder
 	}
 
 	messages := []Message{
@@ -85,7 +123,7 @@ func (c *Client) GenerateReply(systemPrompt, knowledgeBase string, conversationH
 	payload := ChatPayload{
 		Model:       "openai/gpt-4o-mini",
 		Messages:    messages,
-		Temperature: 0.3,
+		Temperature: 0.2,
 		Tools:       tools,
 	}
 
