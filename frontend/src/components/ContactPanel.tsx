@@ -1,0 +1,174 @@
+'use client';
+
+import { X, Phone, MessageSquare, Bot, Clock, Hash, Edit2, Check, X as CloseIcon } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import api from '@/lib/api';
+import { cn, getDisplayName, formatPhoneNumber } from '@/lib/utils';
+
+interface ContactPanelProps {
+    conversation: any;
+    onClose: () => void;
+    onUpdate?: (updated: any) => void;
+}
+
+export default function ContactPanel({ conversation, onClose, onUpdate }: ContactPanelProps) {
+    const [isEditing, setIsEditing] = useState(false);
+    const [newName, setNewName] = useState(conversation.contact_name || '');
+    const [loading, setLoading] = useState(false);
+
+    useEffect(() => {
+        setNewName(conversation.contact_name || '');
+        // If name is just the number (not manually renamed yet), auto-trigger edit mode
+        if (conversation.contact_name === conversation.external_id || !conversation.contact_name) {
+            setIsEditing(true);
+        } else {
+            setIsEditing(false);
+        }
+    }, [conversation.id, conversation.contact_name, conversation.external_id]);
+
+    if (!conversation) return null;
+
+    const handleRename = async () => {
+        if (!newName.trim() || newName === conversation.contact_name) {
+            setIsEditing(false);
+            return;
+        }
+
+        setLoading(true);
+        try {
+            await api.patch(`/conversations/${conversation.id}`, { contact_name: newName });
+            if (onUpdate) {
+                onUpdate({ ...conversation, contact_name: newName });
+            }
+            setIsEditing(false);
+        } catch (err) {
+            console.error('Failed to rename contact', err);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const channelLabel = (type: string) => {
+        switch (type) {
+            case 'WHATSAPP_UNOFFICIAL': return 'WhatsApp Web';
+            case 'WHATSAPP_OFFICIAL': return 'WhatsApp Business';
+            case 'INSTAGRAM': return 'Instagram';
+            default: return type;
+        }
+    };
+
+    const statusColors: Record<string, string> = {
+        OPEN: 'bg-green-50 text-green-700 border-green-200',
+        RESOLVED: 'bg-surface-muted text-ink-soft border-surface-border',
+        HUMAN_TAKEOVER: 'bg-amber-50 text-amber-700 border-amber-200',
+    };
+
+    return (
+        <div className="w-80 border-l border-surface-border bg-surface flex flex-col h-full animate-slide-in-right flex-shrink-0 shadow-soft">
+            {/* Header */}
+            <div className="h-20 border-b border-surface-border flex items-center justify-between px-6 bg-surface-muted/50">
+                <h3 className="font-bold text-ink tracking-tight">Profile</h3>
+                <button
+                    onClick={onClose}
+                    className="p-2 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-all"
+                >
+                    <X className="w-5 h-5" />
+                </button>
+            </div>
+
+            {/* Avatar + Name */}
+            <div className="flex flex-col items-center py-10 px-6 border-b border-surface-border">
+                <div className="w-24 h-24 rounded-3xl bg-brand-500/10 text-brand-600 font-bold flex items-center justify-center text-4xl mb-6 overflow-hidden ring-1 ring-brand-500/20 shadow-soft shadow-brand-500/10">
+                    {conversation.contact_avatar ? (
+                        <img src={conversation.contact_avatar} alt="" className="w-full h-full object-cover" />
+                    ) : (
+                        (isEditing ? newName : conversation.contact_name)?.charAt(0).toUpperCase() || '?'
+                    )}
+                </div>
+                
+                {isEditing ? (
+                    <div className="flex flex-col items-center gap-3 w-full">
+                        <input
+                            type="text"
+                            value={newName}
+                            onChange={(e) => setNewName(e.target.value)}
+                            className="text-lg font-bold text-ink text-center border-b-2 border-brand-500 focus:outline-none w-full bg-transparent px-2 py-1"
+                            autoFocus
+                            onKeyDown={(e) => e.key === 'Enter' && handleRename()}
+                        />
+                        <div className="flex gap-2">
+                            <button
+                                onClick={handleRename}
+                                disabled={loading}
+                                className="p-2 bg-brand-600 text-white rounded-xl hover:bg-brand-500 transition-all shadow-lg shadow-brand-500/30"
+                            >
+                                <Check className="w-4 h-4" />
+                            </button>
+                            <button
+                                onClick={() => { setIsEditing(false); setNewName(conversation.contact_name); }}
+                                className="p-2 bg-surface-muted text-ink-soft rounded-xl hover:bg-surface-sunken transition-all"
+                            >
+                                <CloseIcon className="w-4 h-4" />
+                            </button>
+                        </div>
+                    </div>
+                ) : (
+                    <div className="group flex items-center gap-2">
+                        <h2 className="text-xl font-bold text-ink tracking-tight text-center">
+                            {getDisplayName(conversation.contact_name, conversation.contact_phone || conversation.external_id)}
+                        </h2>
+                        <button
+                            onClick={() => setIsEditing(true)}
+                            className="p-1.5 text-ink-soft opacity-0 group-hover:opacity-100 hover:text-brand-600 hover:bg-brand-500/10 rounded-lg transition-all"
+                        >
+                            <Edit2 className="w-4 h-4" />
+                        </button>
+                    </div>
+                )}
+
+                <span className={cn(
+                    "mt-4 text-[10px] font-bold uppercase tracking-widest px-3 py-1.5 rounded-lg border",
+                    statusColors[conversation.status] || statusColors['OPEN']
+                )}>
+                    {conversation.status || 'OPEN'}
+                </span>
+            </div>
+
+            {/* Details */}
+            <div className="flex-1 overflow-y-auto p-8 space-y-8 custom-scrollbar">
+                <DetailRow
+                    icon={<Phone className="w-4 h-4" />}
+                    label="Phone Number"
+                    value={formatPhoneNumber(conversation.contact_phone || conversation.external_id || 'Unknown')}
+                />
+                <DetailRow
+                    icon={<MessageSquare className="w-4 h-4" />}
+                    label="Platform Channel"
+                    value={channelLabel(conversation.channel_type)}
+                />
+                <DetailRow
+                    icon={<Hash className="w-4 h-4" />}
+                    label="Device Instance"
+                    value={conversation.channel_name || 'Primary'}
+                />
+                <DetailRow
+                    icon={<Clock className="w-4 h-4" />}
+                    label="Last Seen"
+                    value={conversation.last_message_at ? new Date(conversation.last_message_at).toLocaleString() : 'Recent'}
+                />
+            </div>
+        </div>
+    );
+}
+
+function DetailRow({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+    return (
+        <div className="flex items-start gap-4">
+            <div className="mt-1 text-brand-600/60">{icon}</div>
+            <div className="min-w-0">
+                <div className="text-[10px] font-bold text-ink-faint uppercase tracking-[2px] mb-1.5">{label}</div>
+                <div className="text-sm text-ink-muted font-bold break-all">{value}</div>
+            </div>
+        </div>
+    );
+}

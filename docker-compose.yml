@@ -1,16 +1,19 @@
 version: "3.9"
 
+# Secrets are read from a sibling .env file (already gitignored).
+# Copy .env.example -> .env and fill in real values before `docker compose up`.
+
 services:
   postgres:
-    image: postgres:15-alpine
+    image: pgvector/pgvector:pg15
     container_name: why_postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: why
-      POSTGRES_PASSWORD: why_secret
-      POSTGRES_DB: why
-    ports:
-      - "5432:5432"
+      POSTGRES_USER: ${POSTGRES_USER:-why}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-why}
+    # No host port binding: a native postgres on the host already owns 5432.
+    # The api container reaches this DB via the docker network (host "postgres").
     volumes:
       - postgres_data:/var/lib/postgresql/data
 
@@ -18,8 +21,9 @@ services:
     image: redis:7-alpine
     container_name: why_redis
     restart: unless-stopped
-    ports:
-      - "6379:6379"
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-}", "--appendonly", "yes"]
+    # No host port binding: a native redis on the host already owns 6379.
+    # The api container reaches this redis via the docker network (host "redis").
     volumes:
       - redis_data:/data
 
@@ -31,9 +35,13 @@ services:
       - "3001:3000"
     environment:
       WHATSAPP_WEBHOOK: "http://api:3000/webhooks/whatsapp-unofficial"
-      WHATSAPP_WEBHOOK_SECRET: "gowa_webhook_secret_change_me"
+      WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:?WHATSAPP_WEBHOOK_SECRET is required}
       WHATSAPP_AUTO_MARK_READ: "false"
       WHATSAPP_PRESENCE_ON_CONNECT: "unavailable"
+      # Override the device label sent to WhatsApp during pairing so the entry
+      # in "Linked Devices" looks like a normal browser session ("Google Chrome
+      # (Chrome)") instead of "Google Chrome (AldinoKemal vX.Y.Z)".
+      APP_OS: "Chrome"
     volumes:
       - gowa_data:/data/wa-sessions
     depends_on:
@@ -48,11 +56,17 @@ services:
     ports:
       - "3000:3000"
     environment:
-      DATABASE_URL: "postgres://why:why_secret@postgres:5432/why?sslmode=disable"
-      REDIS_URL: "redis://redis:6379/0"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-why}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-why}?sslmode=disable"
+      REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
       GOWA_BASE_URL: "http://gowa:3000"
-      JWT_SECRET: "jwt_secret_change_me_in_production"
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8081}
       PORT: "3000"
+      LLAMACLOUD_API_KEY: ${LLAMACLOUD_API_KEY}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+      AI_DEBOUNCE_SECONDS: "8"
+      GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
     depends_on:
       - postgres
       - redis
@@ -64,16 +78,15 @@ services:
     container_name: why_web
     restart: unless-stopped
     ports:
-      - "8080:3000"
+      - "8081:3000"
     environment:
-      NEXT_PUBLIC_API_URL: "http://localhost:3000"
-      NEXT_PUBLIC_SOCKET_URL: "ws://localhost:3000/ws"
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3000}
+      NEXT_PUBLIC_SOCKET_URL: ${NEXT_PUBLIC_SOCKET_URL:-ws://localhost:3000/ws}
     depends_on:
       - api
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
-      - /app/.next
+    # NOTE: in dev, you may want to bind-mount ./frontend:/app for hot-reload.
+    # That is intentionally OFF for prod — the bind mount shadows the image's
+    # built /app/.next and /app/node_modules and breaks the container.
 
 volumes:
   postgres_data:

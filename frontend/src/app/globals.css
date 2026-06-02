@@ -3,7 +3,89 @@
 @tailwind utilities;
 
 @layer base {
-    body {
-        @apply bg-gray-50 text-gray-900;
+    :root {
+        --brand-50:  239 248 255;
+        --brand-100: 219 238 254;
+        --brand-200: 191 226 254;
+        --brand-300: 147 207 253;
+        --brand-400:  96 178 250;
+        --brand-500:  59 148 246;
+        --brand-600:  37 119 235;
+        --brand-700:  29  98 216;
+        --brand-800:  30  81 175;
+        --brand-900:  30  70 138;
+
+        --surface:        255 255 255;
+        --surface-muted:  247 249 252;
+        --surface-sunken: 238 242 247;
+        --surface-border: 229 233 240;
+
+        --ink:        15  23  42;
+        --ink-muted:  71  85 105;
+        --ink-soft:  100 116 139;
+        --ink-faint: 148 163 184;
+
+        --scrollbar-thumb: 203 213 225;
+        --scrollbar-thumb-hover: 148 163 184;
     }
+
+    .dark {
+        --brand-50:   30  44  74;
+        --brand-100:  30  56  98;
+        --brand-200:  30  70 130;
+        --brand-300:  37 100 184;
+        --brand-400:  59 134 230;
+        --brand-500:  96 178 250;
+        --brand-600: 147 207 253;
+        --brand-700: 191 226 254;
+        --brand-800: 219 238 254;
+        --brand-900: 239 248 255;
+
+        --surface:        15  23  42;
+        --surface-muted:  10  15  28;
+        --surface-sunken: 30  41  59;
+        --surface-border: 51  65  85;
+
+        --ink:        241 245 249;
+        --ink-muted:  203 213 225;
+        --ink-soft:   148 163 184;
+        --ink-faint:  100 116 139;
+
+        --scrollbar-thumb:        51  65  85;
+        --scrollbar-thumb-hover:  71  85 105;
+    }
+
+    body {
+        @apply bg-surface-muted text-ink antialiased;
+    }
+}
+
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+::-webkit-scrollbar-thumb {
+    background: rgb(var(--scrollbar-thumb));
+    border-radius: 10px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: rgb(var(--scrollbar-thumb-hover));
+}
+
+@keyframes slideInRight {
+    from {
+        transform: translateX(100%);
+        opacity: 0;
+    }
+    to {
+        transform: translateX(0);
+        opacity: 1;
+    }
+}
+
+.animate-slide-in-right {
+    animation: slideInRight 0.2s ease-out;
 }

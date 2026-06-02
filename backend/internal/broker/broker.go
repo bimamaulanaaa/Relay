@@ -1,13 +1,44 @@
 package broker
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
+	neturl "net/url"
+	"os"
+	"regexp"
+	"strings"
+	"time"
 
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
+	"github.com/bimamaulanaaa/WHY/backend/internal/knowledge"
 	"github.com/bimamaulanaaa/WHY/backend/internal/llm"
 )
+
+var tmplVarRe = regexp.MustCompile(`\{\{\s*([a-zA-Z0-9_\.]+)\s*\}\}`)
+
+// substituteTemplate replaces {{name}} placeholders in s with values from vars,
+// returning the resulting string and the set of keys that were consumed.
+func substituteTemplate(s string, vars map[string]interface{}) (string, map[string]bool) {
+	consumed := map[string]bool{}
+	out := tmplVarRe.ReplaceAllStringFunc(s, func(match string) string {
+		sub := tmplVarRe.FindStringSubmatch(match)
+		if len(sub) < 2 {
+			return match
+		}
+		key := sub[1]
+		if v, ok := vars[key]; ok {
+			consumed[key] = true
+			return fmt.Sprintf("%v", v)
+		}
+		return ""
+	})
+	return out, consumed
+}
 
 var SendOutboundWA func(phone string, text string, mediaURL string, deviceID string) error
 
@@ -19,19 +50,22 @@ type UnifiedMessage struct {
 	SenderName  string `json:"sender_name"`
 	ContentType string `json:"content_type"`
 	Content     string `json:"content"`
-	MediaURL    string `json:"media_url"`
+	MediaURL      string `json:"media_url"`
+	ContactAvatar string `json:"contact_avatar"`
 	// TenantID is optional — supplied when known (e.g. via device_id mapping)
-	TenantID  string `json:"tenant_id"`
-	DeviceID  string `json:"device_id"`
+	TenantID string `json:"tenant_id"`
+	DeviceID string `json:"device_id"`
 }
 
 // EnsureChannel upserts a channel record and returns channelID
-func EnsureChannel(tenantID, channelType, deviceID string) (string, error) {
+func EnsureChannel(tenantID, channelType, deviceID, displayName string) (string, error) {
 	if tenantID == "" {
 		return "", fmt.Errorf("tenantID required")
 	}
 
-	name := channelType + " (" + deviceID + ")"
+	if displayName == "" {
+		displayName = "WhatsApp"
+	}
 	var channelID string
 
 	// Check if exists by device_id
@@ -42,19 +76,27 @@ func EnsureChannel(tenantID, channelType, deviceID string) (string, error) {
 	`, tenantID, channelType, deviceID).Scan(&channelID)
 
 	if err == nil && channelID != "" {
-		// Update existing
+		// Update existing — also update name if provided
 		_, _ = database.DB.Exec(`
-			UPDATE public.channels SET status='CONNECTED' WHERE id=$1
-		`, channelID)
+			UPDATE public.channels SET status='CONNECTED', name=$1 WHERE id=$2
+		`, displayName, channelID)
 		return channelID, nil
 	}
 
-	// Not found, Insert
+	// Not found, Insert.
+	// New channels start in test_mode with an empty allowed_numbers list so the
+	// AI won't reply to anyone until the operator explicitly opts numbers in —
+	// this is the guardrail against WhatsApp banning the newly-paired number.
+	defaultConfig, _ := json.Marshal(map[string]interface{}{
+		"device_id":       deviceID,
+		"test_mode":       true,
+		"allowed_numbers": []string{},
+	})
 	err = database.DB.QueryRow(`
 		INSERT INTO public.channels (tenant_id, name, type, status, config)
 		VALUES ($1, $2, $3, 'CONNECTED', $4)
 		RETURNING id
-	`, tenantID, name, channelType, fmt.Sprintf(`{"device_id":"%s"}`, deviceID)).Scan(&channelID)
+	`, tenantID, displayName, channelType, string(defaultConfig)).Scan(&channelID)
 
 	if err != nil {
 		return "", err
@@ -71,39 +113,53 @@ func DisconnectChannel(tenantID, channelType, deviceID string) {
 
 func ProcessInboundMessage(msg UnifiedMessage) error {
 	var channel struct {
-		ID        string  `db:"id"`
-		TenantID  string  `db:"tenant_id"`
-		AIAgentID *string `db:"ai_agent_id"`
-		Type      string  `db:"type"`
+		ID                string  `db:"id"`
+		TenantID          string  `db:"tenant_id"`
+		AIAgentID         *string `db:"ai_agent_id"`
+		Type              string  `db:"type"`
+		Config            []byte  `db:"config"`
+		OrchestrationMode bool    `db:"orchestration_mode"`
 	}
 
 	if msg.TenantID != "" && msg.DeviceID != "" {
 		// Direct route: we know the tenant
-		chanID, err := EnsureChannel(msg.TenantID, msg.ChannelType, msg.DeviceID)
+		chanID, err := EnsureChannel(msg.TenantID, msg.ChannelType, msg.DeviceID, "")
 		if err != nil {
 			log.Printf("EnsureChannel error: %v", err)
 			return err
 		}
 		// Retrieve full details since EnsureChannel only returned id
-		err = database.DB.Get(&channel, "SELECT id, tenant_id, ai_agent_id, type FROM public.channels WHERE id=$1", chanID)
+		err = database.DB.Get(&channel, "SELECT id, tenant_id, ai_agent_id, type, config, orchestration_mode FROM public.channels WHERE id=$1", chanID)
 		if err != nil {
 			return err
 		}
 	} else if msg.DeviceID != "" {
-		// Route by device ID inside JSON config or phone number
+		// Route by exact device ID first (High precision)
 		err := database.DB.Get(&channel, `
-			SELECT id, tenant_id, ai_agent_id, type FROM public.channels 
-			WHERE type=$1 AND (config->>'device_id' = $2 OR config->>'phone' = $2) AND status='CONNECTED' 
+			SELECT id, tenant_id, ai_agent_id, type, config, orchestration_mode FROM public.channels 
+			WHERE type=$1 AND config->>'device_id' = $2 AND status='CONNECTED' 
 			LIMIT 1
 		`, msg.ChannelType, msg.DeviceID)
+		
 		if err != nil {
-			log.Printf("No connected channel found for %s and device_id %s: %v", msg.ChannelType, msg.DeviceID, err)
+			// Fallback: Route by phone number (Lower precision)
+			log.Printf("[Broker] No direct device_id match for %s, trying phone fallback...", msg.DeviceID)
+			err = database.DB.Get(&channel, `
+				SELECT id, tenant_id, ai_agent_id, type, config, orchestration_mode FROM public.channels 
+				WHERE type=$1 AND config->>'phone' = $2 AND status='CONNECTED' 
+				LIMIT 1
+			`, msg.ChannelType, msg.DeviceID)
+		}
+
+		if err != nil {
+			log.Printf("[Broker] CRITICAL: No connected channel found for %s with identifier %s: %v", msg.ChannelType, msg.DeviceID, err)
 			return err
 		}
+		log.Printf("[Broker] Routed message from device %s to tenant %s", msg.DeviceID, channel.TenantID)
 	} else {
 		// Fallback: find connected channel by type (Single-tenant default)
 		err := database.DB.Get(&channel, `
-			SELECT id, tenant_id, ai_agent_id, type FROM public.channels 
+			SELECT id, tenant_id, ai_agent_id, type, config, orchestration_mode FROM public.channels 
 			WHERE type=$1 AND status='CONNECTED' 
 			LIMIT 1
 		`, msg.ChannelType)
@@ -112,6 +168,22 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 			return err
 		}
 	}
+
+	// EXCLUDE LIST CHECK
+	if len(channel.Config) > 0 {
+		var cfg map[string]interface{}
+		if err := json.Unmarshal(channel.Config, &cfg); err == nil {
+			if exList, ok := cfg["excluded_numbers"].([]interface{}); ok {
+				for _, num := range exList {
+					if fmt.Sprintf("%v", num) == msg.SenderID {
+						log.Printf("[Broker] Ignoring message from excluded number %s", msg.SenderID)
+						return nil
+					}
+				}
+			}
+		}
+	}
+
 
 	tenantSchema := database.FormatTenantSchema(channel.TenantID)
 
@@ -125,16 +197,19 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 	var convID string
 	queryConv := `
 		INSERT INTO ` + tenantSchema + `.conversations 
-		(external_id, channel_id, contact_id, contact_name, last_message, last_message_at, unread_count)
-		VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, 1)
+		(external_id, channel_id, contact_id, contact_name, contact_phone, contact_avatar, last_message, last_message_at, unread_count)
+		VALUES ($1, $2, $3, $4, $3, $5, $6, CURRENT_TIMESTAMP, CASE WHEN $7 = 'OUTBOUND' THEN 0 ELSE 1 END)
 		ON CONFLICT (external_id, channel_id) 
 		DO UPDATE SET 
-			last_message=$5, 
+			contact_name = CASE WHEN ` + tenantSchema + `.conversations.is_name_manual = true THEN ` + tenantSchema + `.conversations.contact_name ELSE EXCLUDED.contact_name END,
+			contact_phone = EXCLUDED.contact_phone,
+			contact_avatar = CASE WHEN EXCLUDED.contact_avatar <> '' THEN EXCLUDED.contact_avatar ELSE ` + tenantSchema + `.conversations.contact_avatar END,
+			last_message=$6, 
 			last_message_at=CURRENT_TIMESTAMP, 
-			unread_count=` + tenantSchema + `.conversations.unread_count + 1
+			unread_count=CASE WHEN $7 = 'OUTBOUND' THEN ` + tenantSchema + `.conversations.unread_count ELSE ` + tenantSchema + `.conversations.unread_count + 1 END
 		RETURNING id
 	`
-	err = tx.QueryRow(queryConv, msg.SenderID, channel.ID, msg.SenderID, msg.SenderName, msg.Content).Scan(&convID)
+	err = tx.QueryRow(queryConv, msg.SenderID, channel.ID, msg.SenderID, msg.SenderName, msg.ContactAvatar, msg.Content, msg.Direction).Scan(&convID)
 	if err != nil {
 		log.Printf("Failed to upsert conv: %v", err)
 		return err
@@ -145,6 +220,7 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 		INSERT INTO ` + tenantSchema + `.messages
 		(conversation_id, external_id, direction, msg_type, content, media_url, timestamp)
 		VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
+		ON CONFLICT (conversation_id, external_id) DO NOTHING
 		RETURNING id
 	`
 	var msgID string
@@ -166,13 +242,62 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 		"message_id":      msgID,
 		"sender_name":     msg.SenderName,
 		"content":         msg.Content,
+		"direction":       msg.Direction,
+		"avatar":          msg.ContactAvatar,
 	})
 	database.Redis.Publish(database.Ctx, "ws_broadcast_"+channel.TenantID, string(payload))
 
-	// Process AI Auto-Reply in background
-	if channel.AIAgentID != nil && *channel.AIAgentID != "" {
-		log.Printf("[Broker] Triggering AI Auto-Reply for tenant %s, conv %s, agent %s", channel.TenantID, convID, *channel.AIAgentID)
-		go processAIAutoReply(channel.TenantID, convID, *channel.AIAgentID, msg.Content, channel.ID, msg.SenderID, channel.Type)
+	// Test-mode allowlist check. During onboarding the channel is set to
+	// test_mode=true with a small list of allowed_numbers (the user's
+	// personal phone, etc) so the AI can be exercised safely without
+	// replying to every random contact. The message is still stored, but
+	// the AI is not triggered for non-allowlisted senders.
+	aiAllowed := true
+	if len(channel.Config) > 0 {
+		var cfg map[string]interface{}
+		if err := json.Unmarshal(channel.Config, &cfg); err == nil {
+			if testMode, _ := cfg["test_mode"].(bool); testMode {
+				allowed := false
+				if list, ok := cfg["allowed_numbers"].([]interface{}); ok {
+					for _, n := range list {
+						if fmt.Sprintf("%v", n) == msg.SenderID {
+							allowed = true
+							break
+						}
+					}
+				}
+				if !allowed {
+					log.Printf("[Broker] Test mode active; skipping AI for non-allowlisted sender %s", msg.SenderID)
+					aiAllowed = false
+				}
+			}
+		}
+	}
+
+	// Schedule AI Auto-Reply (debounced per conversation so rapid-fire user
+	// messages collapse into a single LLM call). The actual user text used
+	// for RAG/trigger is rebuilt from DB at fire time, so it captures every
+	// inbound message that arrived during the wait window.
+	if msg.Direction == "INBOUND" && aiAllowed {
+		tenantID := channel.TenantID
+		channelID := channel.ID
+		channelType := channel.Type
+		senderID := msg.SenderID
+
+		if channel.OrchestrationMode {
+			log.Printf("[Broker] Scheduling orchestrated reply for tenant %s, conv %s (debounce %s)", tenantID, convID, aiDebounceDelay())
+			aiReplyDebouncer.Schedule(convID, aiDebounceDelay(), func() {
+				userMessage := fetchInboundBatch(tenantID, convID)
+				processOrchestration(tenantID, convID, userMessage, channelID, senderID, channelType)
+			})
+		} else if channel.AIAgentID != nil && *channel.AIAgentID != "" {
+			agentID := *channel.AIAgentID
+			log.Printf("[Broker] Scheduling AI auto-reply for tenant %s, conv %s, agent %s (debounce %s)", tenantID, convID, agentID, aiDebounceDelay())
+			aiReplyDebouncer.Schedule(convID, aiDebounceDelay(), func() {
+				userMessage := fetchInboundBatch(tenantID, convID)
+				processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, senderID, channelType)
+			})
+		}
 	}
 
 	return nil
@@ -202,9 +327,11 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 	type DBMessage struct {
 		Direction string `db:"direction"`
 		Content   string `db:"content"`
+		MsgType   string `db:"msg_type"`
+		MediaURL  string `db:"media_url"`
 	}
 	var dbMsgs []DBMessage
-	err = database.DB.Select(&dbMsgs, "SELECT direction, content FROM "+tenantSchema+".messages WHERE conversation_id=$1 ORDER BY timestamp DESC LIMIT 10", convID)
+	err = database.DB.Select(&dbMsgs, "SELECT direction, COALESCE(content,'') AS content, COALESCE(msg_type,'') AS msg_type, COALESCE(media_url,'') AS media_url FROM "+tenantSchema+".messages WHERE conversation_id=$1 ORDER BY timestamp DESC LIMIT 10", convID)
 	if err != nil {
 		log.Printf("[AI:%s] Failed to fetch context for conv %s: %v", tenantID, convID, err)
 		return
@@ -214,39 +341,174 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 	var llmMessages []llm.Message
 	for i := len(dbMsgs) - 1; i >= 0; i-- {
 		role := "user"
+		content := dbMsgs[i].Content
 		if dbMsgs[i].Direction == "OUTBOUND" {
 			role = "assistant"
+		} else {
+			content = formatInboundForLLM(dbMsgs[i].MsgType, dbMsgs[i].Content, dbMsgs[i].MediaURL)
 		}
-		llmMessages = append(llmMessages, llm.Message{Role: role, Content: dbMsgs[i].Content})
+		llmMessages = append(llmMessages, llm.Message{Role: role, Content: content})
 	}
 
-	// 3. Inference
+	// 2.2 RAG Retrieval Engine
+	orKey := os.Getenv("OPENROUTER_API_KEY")
+	if orKey != "" && userMessage != "" {
+		emb, err := knowledge.GetOpenAIEmbedding(userMessage, orKey)
+		if err == nil {
+			var strVals []string
+			for _, v := range emb {
+				strVals = append(strVals, fmt.Sprintf("%f", v))
+			}
+			vectorStr := "[" + strings.Join(strVals, ",") + "]"
+
+			ragQuery := `
+				SELECT dc.content 
+				FROM ` + tenantSchema + `.document_chunks dc
+				JOIN ` + tenantSchema + `.documents d ON d.id = dc.document_id
+				WHERE d.agent_id = $1
+				ORDER BY dc.embedding <=> $2 
+				LIMIT 4
+			`
+			var ragChunks []string
+			err = database.DB.Select(&ragChunks, ragQuery, agentID, vectorStr)
+			
+			if err == nil && len(ragChunks) > 0 {
+				agent.KnowledgeBase += "\n\n--- RELEVANT KNOWLEDGE BASE SECTIONS FOR CURRENT QUERY ---\n"
+				for i, chunk := range ragChunks {
+					agent.KnowledgeBase += fmt.Sprintf("\n[Section %d]:\n%s\n", i+1, chunk)
+				}
+			}
+		}
+	}
+
+	// 2.5 Fetch Integrations (dynamic HTTP tools)
+	type integrationRow struct {
+		Type            string `db:"type"`
+		Name            string `db:"name"`
+		Credentials     []byte `db:"credentials"`
+		Config          []byte `db:"config"`
+		ToolName        string `db:"tool_name"`
+		ToolDescription string `db:"tool_description"`
+		ToolParameters  []byte `db:"tool_parameters"`
+		Permissions     string `db:"permissions"`
+	}
+	var integrationRows []integrationRow
+	_ = database.DB.Select(&integrationRows, "SELECT type, name, credentials, config, tool_name, tool_description, tool_parameters, permissions FROM "+tenantSchema+".ai_integrations WHERE agent_id=$1 AND status=true", agentID)
+
+	var tools []llm.Tool
+	integrationMap := make(map[string]integrationRow)
+	for _, integ := range integrationRows {
+		if integ.ToolName == "" {
+			continue
+		}
+		var params interface{}
+		if len(integ.ToolParameters) > 0 {
+			_ = json.Unmarshal(integ.ToolParameters, &params)
+		}
+		if params == nil {
+			params = map[string]interface{}{"type": "object", "properties": map[string]interface{}{}}
+		}
+		tools = append(tools, llm.Tool{
+			Type: "function",
+			Function: struct {
+				Description string `json:"description"`
+				Name        string `json:"name"`
+				Parameters  any    `json:"parameters"`
+			}{
+				Description: integ.ToolDescription,
+				Name:        integ.ToolName,
+				Parameters:  params,
+			},
+		})
+		integrationMap[integ.ToolName] = integ
+	}
+
+	// 3. Broadcast "typing" indicator
+	typingPayload, _ := json.Marshal(map[string]interface{}{
+		"type":            "typing",
+		"tenant_id":       tenantID,
+		"conversation_id": convID,
+		"agent_name":      agent.Name,
+	})
+	database.Redis.Publish(database.Ctx, "ws_broadcast_"+tenantID, string(typingPayload))
+
+	// 4. Inference
 	llmClient := llm.NewClient()
-	replyContent, err := llmClient.GenerateReply(agent.SystemPrompt, agent.KnowledgeBase, llmMessages)
-	if err != nil {
-		log.Printf("LLM Error: %v", err)
+	
+	var finalReply string
+	for i := 0; i < 5; i++ { // Allow up to 5 loops for tool handling
+		replyMsg, err := llmClient.GenerateReply(agent.SystemPrompt, agent.KnowledgeBase, llmMessages, tools)
+		if err != nil {
+			log.Printf("[AI:%s] LLM Error: %v", tenantID, err)
+			escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, "Single Agent mode - LLM API failure")
+			return
+		}
+
+		if len(replyMsg.ToolCalls) > 0 {
+			tc := replyMsg.ToolCalls[0]
+			log.Printf("[AI:%s] LLM requested tool call: %s(%s)", tenantID, tc.Function.Name, tc.Function.Arguments)
+			llmMessages = append(llmMessages, replyMsg)
+
+			if integ, ok := integrationMap[tc.Function.Name]; ok {
+				toolResult := executeHTTPTool(integ.Config, integ.Credentials, tc.Function.Arguments)
+				llmMessages = append(llmMessages, llm.Message{
+					Role:       "tool",
+					Content:    toolResult,
+					ToolCallID: tc.ID,
+					Name:       tc.Function.Name,
+				})
+				continue
+			} else {
+				llmMessages = append(llmMessages, llm.Message{
+					Role:       "tool",
+					Content:    `{"error": "unknown tool"}`,
+					ToolCallID: tc.ID,
+					Name:       tc.Function.Name,
+				})
+				continue
+			}
+		}
+
+		finalReply = replyMsg.Content
+		break
+	}
+
+	if finalReply == "" {
+		log.Printf("[AI:%s] LLM returned empty final reply", tenantID)
 		return
 	}
 
 	// 4. Low Confidence Fallback
-	if replyContent == "LOW_CONFIDENCE_FALLBACK" {
+	if finalReply == "LOW_CONFIDENCE_FALLBACK" {
+		log.Printf("[AI:%s] LLM returned LOW_CONFIDENCE_FALLBACK for conv %s, escalating to human", tenantID, convID)
+		escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, "Single Agent mode - question outside knowledge base")
 		return
 	}
 
+	log.Printf("[AI:%s] LLM Reply Generated for conv %s: %s", tenantID, convID, finalReply)
+
 	// 5. Send Auto-Reply
 	if channelType == "WHATSAPP_UNOFFICIAL" && SendOutboundWA != nil {
-		log.Printf("[AI:%s] Sending auto-reply to %s via WA", tenantID, customerPhone)
-		err = SendOutboundWA(customerPhone, replyContent, "", "tenant-"+tenantID)
+		var actualDeviceID string
+		_ = database.DB.QueryRow("SELECT config->>'device_id' FROM public.channels WHERE id=$1", channelID).Scan(&actualDeviceID)
+		if actualDeviceID == "" {
+			actualDeviceID = "tenant-" + tenantID // fallback
+		}
+		
+		log.Printf("[AI:%s] Sending auto-reply to %s via WA (device: %s)", tenantID, customerPhone, actualDeviceID)
+		err = SendOutboundWA(customerPhone, finalReply, "", actualDeviceID)
 		if err == nil {
-			database.DB.Exec(`INSERT INTO `+tenantSchema+`.messages (conversation_id, direction, content, timestamp) VALUES ($1, 'OUTBOUND', $2, CURRENT_TIMESTAMP)`, convID, replyContent)
-			database.DB.Exec(`UPDATE `+tenantSchema+`.conversations SET last_message=$1, last_message_at=CURRENT_TIMESTAMP WHERE id=$2`, replyContent, convID)
+			database.DB.Exec(`INSERT INTO `+tenantSchema+`.messages (conversation_id, direction, content, timestamp) VALUES ($1, 'OUTBOUND', $2, CURRENT_TIMESTAMP)`, convID, finalReply)
+			database.DB.Exec(`UPDATE `+tenantSchema+`.conversations SET last_message=$1, last_message_at=CURRENT_TIMESTAMP WHERE id=$2`, finalReply, convID)
 
 			payload, _ := json.Marshal(map[string]interface{}{
 				"type":            "new_message",
 				"tenant_id":       tenantID,
 				"conversation_id": convID,
 				"sender_name":     agent.Name,
-				"content":         replyContent,
+				"content":         finalReply,
+				"direction":       "OUTBOUND",
+				"msg_type":        "TEXT",
 			})
 			database.Redis.Publish(database.Ctx, "ws_broadcast_"+tenantID, string(payload))
 			log.Printf("[AI:%s] Auto-reply sent and saved for conv %s", tenantID, convID)
@@ -255,5 +517,605 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 		}
 	} else {
 		log.Printf("[AI:%s] Auto-reply skipped: channelType=%s, SendOutboundWA=%v", tenantID, channelType, SendOutboundWA != nil)
+	}
+}
+
+// =============================================================================
+// AGENT ORCHESTRATION
+// =============================================================================
+
+type agentInfo struct {
+	ID            string `db:"id"`
+	Name          string `db:"name"`
+	Description   string `db:"description"`
+	SystemPrompt  string `db:"system_prompt"`
+	KnowledgeBase string `db:"knowledge_base"`
+}
+
+func processOrchestration(tenantID, convID, userMessage, channelID, customerPhone, channelType string) {
+	tenantSchema := database.FormatTenantSchema(tenantID)
+
+	// 1. Fetch ALL active agents for this tenant
+	var agents []agentInfo
+	err := database.DB.Select(&agents, "SELECT id::text, name, COALESCE(description,'') as description, COALESCE(system_prompt,'') as system_prompt, COALESCE(knowledge_base,'') as knowledge_base FROM "+tenantSchema+".ai_agents WHERE status = true")
+	if err != nil || len(agents) == 0 {
+		log.Printf("[Orchestrator:%s] No active agents found: %v", tenantID, err)
+		return
+	}
+
+	log.Printf("[Orchestrator:%s] Found %d active agents", tenantID, len(agents))
+
+	// 2. Fetch conversation context
+	type DBMessage struct {
+		Direction string `db:"direction"`
+		Content   string `db:"content"`
+		MsgType   string `db:"msg_type"`
+		MediaURL  string `db:"media_url"`
+	}
+	var dbMsgs []DBMessage
+	database.DB.Select(&dbMsgs, "SELECT direction, COALESCE(content,'') AS content, COALESCE(msg_type,'') AS msg_type, COALESCE(media_url,'') AS media_url FROM "+tenantSchema+".messages WHERE conversation_id=$1 ORDER BY timestamp DESC LIMIT 10", convID)
+
+	var conversationHistory []llm.Message
+	for i := len(dbMsgs) - 1; i >= 0; i-- {
+		role := "user"
+		content := dbMsgs[i].Content
+		if dbMsgs[i].Direction == "OUTBOUND" {
+			role = "assistant"
+		} else {
+			content = formatInboundForLLM(dbMsgs[i].MsgType, dbMsgs[i].Content, dbMsgs[i].MediaURL)
+		}
+		conversationHistory = append(conversationHistory, llm.Message{Role: role, Content: content})
+	}
+
+	// 3. Build router prompt automatically from agent names + descriptions
+	routerPrompt := buildRouterPrompt(agents)
+
+	// 4. Call LLM to route the message
+	llmClient := llm.NewClient()
+	routerMessages := []llm.Message{
+		{Role: "user", Content: userMessage},
+	}
+
+	routerReply, err := llmClient.GenerateReply(routerPrompt, "", routerMessages, nil, true)
+	if err != nil {
+		log.Printf("[Orchestrator:%s] Router LLM error: %v", tenantID, err)
+		escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, "Orchestration mode - Router LLM API failure")
+		return
+	}
+
+	targetAgentName := strings.TrimSpace(routerReply.Content)
+	log.Printf("[Orchestrator:%s] Router selected agent: '%s'", tenantID, targetAgentName)
+
+	// 5. Find the matching agent
+	var targetAgent *agentInfo
+	for i := range agents {
+		if strings.EqualFold(agents[i].Name, targetAgentName) {
+			targetAgent = &agents[i]
+			break
+		}
+	}
+
+	// Fuzzy match: if exact match fails, try contains
+	if targetAgent == nil {
+		for i := range agents {
+			if strings.Contains(strings.ToLower(targetAgentName), strings.ToLower(agents[i].Name)) ||
+				strings.Contains(strings.ToLower(agents[i].Name), strings.ToLower(targetAgentName)) {
+				targetAgent = &agents[i]
+				break
+			}
+		}
+	}
+
+	if targetAgent == nil {
+		log.Printf("[Orchestrator:%s] No agent matched '%s', escalating to human", tenantID, targetAgentName)
+		// Escalate: use the first agent as a general fallback
+		targetAgent = &agents[0]
+		log.Printf("[Orchestrator:%s] Falling back to first agent '%s'", tenantID, targetAgent.Name)
+	}
+
+	log.Printf("[Orchestrator:%s] Routing to agent '%s' (ID: %s)", tenantID, targetAgent.Name, targetAgent.ID)
+
+	// 6. Execute the specialist agent with RAG + inter-agent tool
+	finalReply := executeSpecialistAgent(tenantID, tenantSchema, targetAgent, agents, conversationHistory, userMessage, 0)
+
+	if finalReply == "" || finalReply == "LOW_CONFIDENCE_FALLBACK" {
+		log.Printf("[Orchestrator:%s] Specialist returned empty or fallback, escalating to human", tenantID)
+		escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, "Orchestration mode - agent could not answer")
+		return
+	}
+
+	// 7. Send the reply
+	sendOrchestrationReply(tenantID, tenantSchema, convID, channelID, customerPhone, channelType, targetAgent.Name, finalReply)
+}
+
+// escalateToHuman sends a WhatsApp notification to the configured fallback number
+func escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, reason string) {
+	if channelType != "WHATSAPP_UNOFFICIAL" || SendOutboundWA == nil {
+		log.Printf("[Escalation:%s] Cannot escalate: channelType=%s", tenantID, channelType)
+		return
+	}
+
+	// Get the fallback number from channel config
+	var configBytes []byte
+	_ = database.DB.QueryRow("SELECT config FROM public.channels WHERE id=$1", channelID).Scan(&configBytes)
+
+	var cfg map[string]interface{}
+	var fallbackNumber string
+	if len(configBytes) > 0 {
+		json.Unmarshal(configBytes, &cfg)
+		if fn, ok := cfg["fallback_number"].(string); ok && fn != "" {
+			fallbackNumber = fn
+		}
+	}
+
+	if fallbackNumber == "" {
+		log.Printf("[Escalation:%s] No fallback_number configured for channel %s, skipping human notification", tenantID, channelID)
+		return
+	}
+
+	// Get device_id for sending
+	var deviceID string
+	_ = database.DB.QueryRow("SELECT config->>'device_id' FROM public.channels WHERE id=$1", channelID).Scan(&deviceID)
+	if deviceID == "" {
+		deviceID = "tenant-" + tenantID
+	}
+
+	// Send alert to the human operator
+	alertMsg := fmt.Sprintf("🚨 *ESCALATION ALERT*\n\nA customer needs human assistance.\n\n📱 Customer: %s\n📋 Reason: %s\n💬 Conversation ID: %s\n\nPlease check the inbox and respond manually.", customerPhone, reason, convID)
+
+	err := SendOutboundWA(fallbackNumber, alertMsg, "", deviceID)
+	if err != nil {
+		log.Printf("[Escalation:%s] Failed to notify fallback number %s: %v", tenantID, fallbackNumber, err)
+	} else {
+		log.Printf("[Escalation:%s] ✅ Human operator notified at %s", tenantID, fallbackNumber)
+	}
+}
+
+// executeHTTPTool builds and fires an HTTP request based on integration config.
+// Config fields (all optional unless noted):
+//
+//	url            (required) full URL; may contain {{name}} placeholders
+//	method         GET / POST / PUT / PATCH / DELETE (default GET)
+//	query_params   { k: v } — static query params always appended (value may
+//	               contain {{name}} placeholders)
+//	headers        { k: v } — static request headers (values may contain
+//	               {{name}} placeholders)
+//	body_type      "none" | "json" | "form" | "raw"  (default depends on method)
+//	body_template  raw body string with {{name}} placeholders (used when set
+//	               and body_type=json or "")
+//	body_fields    { k: v } — static body fields merged with LLM args when
+//	               body_type is json or form
+//	body_raw       raw body string (used when body_type=raw)
+//	body_raw_content_type   content-type for raw body (default text/plain)
+//	body_transform optional special encoder (e.g. "gmail_send")
+//
+// Credential auth types (`creds.auth_type`):
+//
+//	bearer    -> Authorization: Bearer <token>
+//	api_key   -> custom header (header_name + header_value)
+//	basic     -> HTTP Basic Auth (username + password)
+//	query     -> credential appended as query param (param_name + param_value)
+func executeHTTPTool(configBytes []byte, credsBytes []byte, llmArguments string) string {
+	var config map[string]interface{}
+	var creds map[string]interface{}
+	_ = json.Unmarshal(configBytes, &config)
+	_ = json.Unmarshal(credsBytes, &creds)
+
+	url, _ := config["url"].(string)
+	method, _ := config["method"].(string)
+	if method == "" {
+		method = "GET"
+	}
+	method = strings.ToUpper(method)
+	if url == "" {
+		return `{"error": "No URL configured for this tool"}`
+	}
+
+	// Parse LLM args (best-effort)
+	args := map[string]interface{}{}
+	if llmArguments != "" {
+		_ = json.Unmarshal([]byte(llmArguments), &args)
+	}
+
+	// Substitute {{name}} placeholders inside the URL using LLM args.
+	url, consumedByURL := substituteTemplate(url, args)
+
+	// Strip args already used by URL templating so they don't leak into
+	// the query string or JSON body.
+	remainingArgs := map[string]interface{}{}
+	for k, v := range args {
+		if !consumedByURL[k] {
+			remainingArgs[k] = v
+		}
+	}
+
+	// ---- Determine body type (n8n-style: none/json/form/raw) ----
+	bodyType, _ := config["body_type"].(string)
+	bodyType = strings.ToLower(bodyType)
+	bodyTransform, _ := config["body_transform"].(string)
+	bodyTemplate, _ := config["body_template"].(string)
+	hasBody := method == "POST" || method == "PUT" || method == "PATCH"
+	if bodyType == "" {
+		if hasBody {
+			bodyType = "json"
+		} else {
+			bodyType = "none"
+		}
+	}
+	if bodyType == "none" {
+		hasBody = false
+	}
+
+	// Static body fields (config.body_fields) get merged with LLM args before
+	// JSON/form encoding. LLM args win on key collision.
+	mergedBodyFields := map[string]interface{}{}
+	if fields, ok := config["body_fields"].(map[string]interface{}); ok {
+		for k, v := range fields {
+			if s, ok := v.(string); ok {
+				rendered, _ := substituteTemplate(s, args)
+				mergedBodyFields[k] = rendered
+			} else {
+				mergedBodyFields[k] = v
+			}
+		}
+	}
+	for k, v := range remainingArgs {
+		mergedBodyFields[k] = v
+	}
+
+	// ---- Build body ----
+	var reqBody io.Reader
+	contentType := ""
+
+	if hasBody {
+		switch {
+		case bodyTransform == "gmail_send":
+			to := fmt.Sprintf("%v", remainingArgs["to"])
+			subject := fmt.Sprintf("%v", remainingArgs["subject"])
+			textBody := fmt.Sprintf("%v", remainingArgs["body"])
+			rawMime := fmt.Sprintf("To: %s\r\nSubject: %s\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\n\r\n%s", to, subject, textBody)
+			encoded := base64.URLEncoding.EncodeToString([]byte(rawMime))
+			payload, _ := json.Marshal(map[string]string{"raw": encoded})
+			reqBody = bytes.NewReader(payload)
+			contentType = "application/json"
+		case bodyType == "raw":
+			rawStr, _ := config["body_raw"].(string)
+			rendered, _ := substituteTemplate(rawStr, args)
+			reqBody = bytes.NewBufferString(rendered)
+			if ct, ok := config["body_raw_content_type"].(string); ok && ct != "" {
+				contentType = ct
+			} else {
+				contentType = "text/plain"
+			}
+		case bodyType == "form":
+			form := neturl.Values{}
+			for k, v := range mergedBodyFields {
+				form.Set(k, fmt.Sprintf("%v", v))
+			}
+			reqBody = bytes.NewBufferString(form.Encode())
+			contentType = "application/x-www-form-urlencoded"
+		case bodyTemplate != "":
+			rendered, _ := substituteTemplate(bodyTemplate, remainingArgs)
+			reqBody = bytes.NewBufferString(rendered)
+			contentType = "application/json"
+		default: // json
+			payload, _ := json.Marshal(mergedBodyFields)
+			reqBody = bytes.NewReader(payload)
+			contentType = "application/json"
+		}
+	}
+
+	// ---- Assemble query string ----
+	// 1. Static query_params from config (k-v with {{name}} substitution)
+	// 2. LLM args (only for GET/DELETE/HEAD — for body-bearing methods they
+	//    already went into the body via mergedBodyFields)
+	// 3. Auth type "query" appends one more param at the very end.
+	extraQuery := neturl.Values{}
+	if qp, ok := config["query_params"].(map[string]interface{}); ok {
+		for k, v := range qp {
+			rendered, _ := substituteTemplate(fmt.Sprintf("%v", v), args)
+			extraQuery.Set(k, rendered)
+		}
+	}
+	if !hasBody {
+		for k, v := range remainingArgs {
+			extraQuery.Set(k, fmt.Sprintf("%v", v))
+		}
+	}
+	if encoded := extraQuery.Encode(); encoded != "" {
+		separator := "?"
+		if strings.Contains(url, "?") {
+			separator = "&"
+		}
+		url += separator + encoded
+	}
+
+	// Query-string auth runs last so it lands on the final URL regardless of
+	// what precedes it.
+	if authType, _ := creds["auth_type"].(string); authType == "query" {
+		paramName, _ := creds["param_name"].(string)
+		paramValue, _ := creds["param_value"].(string)
+		if paramName != "" {
+			separator := "?"
+			if strings.Contains(url, "?") {
+				separator = "&"
+			}
+			qa := neturl.Values{}
+			qa.Set(paramName, paramValue)
+			url += separator + qa.Encode()
+		}
+	}
+
+	req, err := http.NewRequest(method, url, reqBody)
+	if err != nil {
+		return fmt.Sprintf(`{"error": "Failed to create request: %s"}`, err.Error())
+	}
+
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+
+	// Inject auth headers from credentials
+	if authType, ok := creds["auth_type"].(string); ok {
+		switch authType {
+		case "bearer":
+			if token, ok := creds["token"].(string); ok {
+				req.Header.Set("Authorization", "Bearer "+token)
+			}
+		case "api_key":
+			if headerName, ok := creds["header_name"].(string); ok {
+				if headerValue, ok := creds["header_value"].(string); ok {
+					req.Header.Set(headerName, headerValue)
+				}
+			}
+		case "basic":
+			if user, ok := creds["username"].(string); ok {
+				if pass, ok := creds["password"].(string); ok {
+					req.SetBasicAuth(user, pass)
+				}
+			}
+		}
+	}
+
+	// Inject custom headers from config (with {{name}} substitution)
+	if headers, ok := config["headers"].(map[string]interface{}); ok {
+		for k, v := range headers {
+			rendered, _ := substituteTemplate(fmt.Sprintf("%v", v), args)
+			req.Header.Set(k, rendered)
+		}
+	}
+
+	log.Printf("[HTTPTool] %s %s", method, url)
+
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Sprintf(`{"error": "HTTP request failed: %s"}`, err.Error())
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	// Truncate response to 2000 chars to avoid token overflow
+	result := string(body)
+	if len(result) > 2000 {
+		result = result[:2000] + "... (truncated)"
+	}
+
+	log.Printf("[HTTPTool] Response %d: %s", resp.StatusCode, result[:min(len(result), 200)])
+
+	return result
+}
+
+func buildRouterPrompt(agents []agentInfo) string {
+	prompt := `You are an intelligent message router. Your ONLY job is to read the user's message and pick the best agent from the list below.
+
+Available agents:
+`
+	for _, a := range agents {
+		desc := a.Description
+		if desc == "" {
+			desc = "General purpose agent"
+		}
+		prompt += fmt.Sprintf("- %s: %s\n", a.Name, desc)
+	}
+
+	prompt += `
+INSTRUCTIONS:
+- You MUST reply with ONLY the agent name from the list above. Nothing else.
+- You MUST ALWAYS pick one agent. NEVER refuse. NEVER say you cannot.
+- NEVER reply with "LOW_CONFIDENCE_FALLBACK" or any other phrase.
+- If unsure, pick the most general agent from the list.
+- Output ONLY the agent name, exactly as written above. No quotes, no explanation.`
+
+	return prompt
+}
+
+func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, allAgents []agentInfo, conversationHistory []llm.Message, userMessage string, depth int) string {
+	log.Printf("[Orchestrator:%s] Executing specialist '%s' (depth: %d)", tenantID, agent.Name, depth)
+
+	// RAG retrieval for this specific agent
+	orKey := os.Getenv("OPENROUTER_API_KEY")
+	kb := agent.KnowledgeBase
+	if orKey != "" && userMessage != "" {
+		emb, err := knowledge.GetOpenAIEmbedding(userMessage, orKey)
+		if err == nil {
+			var strVals []string
+			for _, v := range emb {
+				strVals = append(strVals, fmt.Sprintf("%f", v))
+			}
+			vectorStr := "[" + strings.Join(strVals, ",") + "]"
+
+			ragQuery := `
+				SELECT dc.content 
+				FROM ` + tenantSchema + `.document_chunks dc
+				JOIN ` + tenantSchema + `.documents d ON d.id = dc.document_id
+				WHERE d.agent_id = $1
+				ORDER BY dc.embedding <=> $2 
+				LIMIT 4
+			`
+			var ragChunks []string
+			err = database.DB.Select(&ragChunks, ragQuery, agent.ID, vectorStr)
+			if err == nil && len(ragChunks) > 0 {
+				kb += "\n\n--- RELEVANT KNOWLEDGE BASE SECTIONS ---\n"
+				for i, chunk := range ragChunks {
+					kb += fmt.Sprintf("\n[Section %d]:\n%s\n", i+1, chunk)
+				}
+			}
+		}
+	}
+
+	// Build tools: add ask_other_agent if depth < 2
+	var tools []llm.Tool
+	if depth < 2 && len(allAgents) > 1 {
+		// Build the enum of other agent names
+		var otherNames []string
+		for _, a := range allAgents {
+			if a.ID != agent.ID {
+				otherNames = append(otherNames, a.Name)
+			}
+		}
+		if len(otherNames) > 0 {
+			tools = append(tools, llm.Tool{
+				Type: "function",
+				Function: struct {
+					Description string `json:"description"`
+					Name        string `json:"name"`
+					Parameters  any    `json:"parameters"`
+				}{
+					Description: "Ask another specialist agent a question when you need information outside your expertise. Available agents: " + strings.Join(otherNames, ", "),
+					Name:        "ask_other_agent",
+					Parameters: map[string]interface{}{
+						"type": "object",
+						"properties": map[string]interface{}{
+							"agent_name": map[string]interface{}{
+								"type":        "string",
+								"description": "The name of the agent to ask",
+							},
+							"question": map[string]interface{}{
+								"type":        "string",
+								"description": "The question to ask the other agent",
+							},
+						},
+						"required": []string{"agent_name", "question"},
+					},
+				},
+			})
+		}
+	}
+
+	// LLM Inference loop (max 3 iterations for tool handling)
+	llmClient := llm.NewClient()
+	messages := make([]llm.Message, len(conversationHistory))
+	copy(messages, conversationHistory)
+
+	var finalReply string
+	for i := 0; i < 3; i++ {
+		replyMsg, err := llmClient.GenerateReply(agent.SystemPrompt, kb, messages, tools)
+		if err != nil {
+			log.Printf("[Orchestrator:%s] LLM error for agent '%s': %v", tenantID, agent.Name, err)
+			return ""
+		}
+
+		// Handle tool calls
+		if len(replyMsg.ToolCalls) > 0 {
+			tc := replyMsg.ToolCalls[0]
+			log.Printf("[Orchestrator:%s] Agent '%s' requested tool: %s", tenantID, agent.Name, tc.Function.Name)
+
+			messages = append(messages, replyMsg)
+
+			if tc.Function.Name == "ask_other_agent" {
+				// Parse the tool call arguments
+				var args struct {
+					AgentName string `json:"agent_name"`
+					Question  string `json:"question"`
+				}
+				json.Unmarshal([]byte(tc.Function.Arguments), &args)
+
+				// Find the target agent
+				var subAgent *agentInfo
+				for j := range allAgents {
+					if strings.EqualFold(allAgents[j].Name, args.AgentName) {
+						subAgent = &allAgents[j]
+						break
+					}
+				}
+
+				var subAnswer string
+				if subAgent != nil {
+					log.Printf("[Orchestrator:%s] Inter-agent call: '%s' → '%s' question: '%s'", tenantID, agent.Name, subAgent.Name, args.Question)
+					// Recursive call with incremented depth
+					subMessages := []llm.Message{{Role: "user", Content: args.Question}}
+					subAnswer = executeSpecialistAgent(tenantID, tenantSchema, subAgent, allAgents, subMessages, args.Question, depth+1)
+					if subAnswer == "" || subAnswer == "LOW_CONFIDENCE_FALLBACK" {
+						subAnswer = "The agent could not provide an answer to this question."
+					}
+				} else {
+					subAnswer = fmt.Sprintf("Agent '%s' was not found.", args.AgentName)
+				}
+
+				messages = append(messages, llm.Message{
+					Role:       "tool",
+					Content:    subAnswer,
+					ToolCallID: tc.ID,
+					Name:       tc.Function.Name,
+				})
+				continue
+			} else {
+				// Unknown tool
+				messages = append(messages, llm.Message{
+					Role:       "tool",
+					Content:    `{"error": "unknown tool"}`,
+					ToolCallID: tc.ID,
+					Name:       tc.Function.Name,
+				})
+				continue
+			}
+		}
+
+		finalReply = replyMsg.Content
+		break
+	}
+
+	return finalReply
+}
+
+func sendOrchestrationReply(tenantID, tenantSchema, convID, channelID, customerPhone, channelType, agentName, reply string) {
+	// Broadcast typing indicator
+	typingPayload, _ := json.Marshal(map[string]interface{}{
+		"type":            "typing",
+		"tenant_id":       tenantID,
+		"conversation_id": convID,
+		"agent_name":      agentName,
+	})
+	database.Redis.Publish(database.Ctx, "ws_broadcast_"+tenantID, string(typingPayload))
+
+	if channelType == "WHATSAPP_UNOFFICIAL" && SendOutboundWA != nil {
+		var actualDeviceID string
+		_ = database.DB.QueryRow("SELECT config->>'device_id' FROM public.channels WHERE id=$1", channelID).Scan(&actualDeviceID)
+		if actualDeviceID == "" {
+			actualDeviceID = "tenant-" + tenantID
+		}
+
+		log.Printf("[Orchestrator:%s] Sending orchestrated reply via WA (device: %s)", tenantID, actualDeviceID)
+		err := SendOutboundWA(customerPhone, reply, "", actualDeviceID)
+		if err == nil {
+			database.DB.Exec(`INSERT INTO `+tenantSchema+`.messages (conversation_id, direction, content, timestamp) VALUES ($1, 'OUTBOUND', $2, CURRENT_TIMESTAMP)`, convID, reply)
+			database.DB.Exec(`UPDATE `+tenantSchema+`.conversations SET last_message=$1, last_message_at=CURRENT_TIMESTAMP WHERE id=$2`, reply, convID)
+
+			payload, _ := json.Marshal(map[string]interface{}{
+				"type":            "new_message",
+				"tenant_id":       tenantID,
+				"conversation_id": convID,
+				"sender_name":     agentName + " (Orchestrated)",
+				"content":         reply,
+				"direction":       "OUTBOUND",
+				"msg_type":        "TEXT",
+			})
+			database.Redis.Publish(database.Ctx, "ws_broadcast_"+tenantID, string(payload))
+			log.Printf("[Orchestrator:%s] Orchestrated reply sent for conv %s", tenantID, convID)
+		} else {
+			log.Printf("[Orchestrator:%s] Failed to send orchestrated reply: %v", tenantID, err)
+		}
 	}
 }

@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
@@ -16,6 +21,7 @@ import (
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
 	"github.com/bimamaulanaaa/WHY/backend/internal/gateway_wa"
 	"github.com/bimamaulanaaa/WHY/backend/internal/inbox"
+	"github.com/bimamaulanaaa/WHY/backend/internal/knowledge"
 	"github.com/bimamaulanaaa/WHY/backend/internal/tenant"
 )
 
@@ -35,14 +41,19 @@ func main() {
 	// Setup Router
 	r := gin.Default()
 	
-	// CORS setup - AllowOrigins wildcard + AllowCredentials is invalid per spec
-	// Use AllowAllOrigins instead (no credentials cookie sharing, but auth is token-based anyway)
+	// CORS — explicit allowlist driven by ALLOWED_ORIGINS env var.
 	r.Use(cors.New(cors.Config{
-		AllowAllOrigins:  true,
+		AllowOrigins:     auth.AllowedOrigins(),
 		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Length", "Content-Type", "Authorization", "X-Device-Id"},
 		AllowCredentials: false,
 	}))
+
+	// Ensure uploads directory exists
+	if _, err := os.Stat("./uploads"); os.IsNotExist(err) {
+		os.Mkdir("./uploads", 0755)
+	}
+	r.Static("/uploads", "./uploads")
 
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
@@ -52,8 +63,10 @@ func main() {
 	authHandler := auth.NewHandler()
 	authGroup := r.Group("/auth")
 	{
-		authGroup.POST("/register", authHandler.Register)
-		authGroup.POST("/login", authHandler.Login)
+		authGroup.POST("/register", auth.AuthRateLimit(), authHandler.Register)
+		authGroup.POST("/login", auth.AuthRateLimit(), authHandler.Login)
+		authGroup.POST("/google", auth.AuthRateLimit(), authHandler.GoogleLogin)
+		authGroup.GET("/google/config", authHandler.GoogleConfig)
 		authGroup.GET("/me", auth.Middleware(), authHandler.Me)
 	}
 
@@ -62,6 +75,9 @@ func main() {
 	{
 		tenantGroup.GET("/", tenantHandler.List)
 		tenantGroup.PUT("/channels/:id/agent", tenantHandler.AssignAgent)
+		tenantGroup.PUT("/channels/:id/orchestration", tenantHandler.ToggleOrchestration)
+		tenantGroup.GET("/channels/:id/config", tenantHandler.GetChannel)
+		tenantGroup.PUT("/channels/:id/config", tenantHandler.UpdateConfig)
 	}
 
 	agentsHandler := agents.NewHandler()
@@ -71,6 +87,14 @@ func main() {
 		agentsGroup.POST("/", agentsHandler.Create)
 		agentsGroup.PUT("/:id", agentsHandler.Update)
 		agentsGroup.DELETE("/:id", agentsHandler.Delete)
+		agentsGroup.GET("/:id/integrations", agentsHandler.ListIntegrations)
+		agentsGroup.POST("/:id/integrations", agentsHandler.CreateIntegration)
+		agentsGroup.DELETE("/:id/integrations/:integrationId", agentsHandler.DeleteIntegration)
+
+		knowledgeHandler := knowledge.NewHandler()
+		agentsGroup.POST("/:id/documents", knowledgeHandler.UploadDocument)
+		agentsGroup.GET("/:id/documents", knowledgeHandler.ListDocuments)
+		agentsGroup.DELETE("/:id/documents/:docId", knowledgeHandler.DeleteDocument)
 	}
 
 
@@ -82,7 +106,9 @@ func main() {
 	{
 		waGroup.GET("/qr", waHandler.GetQR)
 		waGroup.GET("/status", waHandler.GetStatus)
+		waGroup.GET("/contacts", waHandler.GetContacts)
 		waGroup.POST("/disconnect", waHandler.Disconnect)
+		waGroup.POST("/resync", waHandler.Resync)
 	}
 
 	// Webhooks (no auth middleware needed, verified separately)
@@ -92,9 +118,12 @@ func main() {
 	inboxHandler := inbox.NewHandler()
 	inboxGroup := r.Group("/conversations").Use(auth.Middleware())
 	{
-		inboxGroup.GET("", inboxHandler.ListConversations)    // /conversations
-		inboxGroup.GET("/", inboxHandler.ListConversations)   // /conversations/
+		inboxGroup.GET("", inboxHandler.ListConversations)
+		inboxGroup.GET("/", inboxHandler.ListConversations)
+		inboxGroup.POST("/start", inboxHandler.StartConversation)
+		inboxGroup.POST("/upload", inboxHandler.UploadFile)
 		inboxGroup.GET("/:id", inboxHandler.GetConversation)
+		inboxGroup.PATCH("/:id", inboxHandler.UpdateConversation)
 		inboxGroup.POST("/:id/messages", inboxHandler.SendMessage)
 	}
 
@@ -109,8 +138,53 @@ func main() {
 		port = "3000"
 	}
 
-	log.Printf("Starting server on port %s", port)
-	if err := r.Run(":" + port); err != nil {
-		log.Fatalf("Failed to run server: %v", err)
+	// Graceful shutdown: catch SIGTERM/SIGINT, stop accepting new requests,
+	// drain in-flight HTTP requests, then flush any pending debounced AI
+	// replies so customers don't get stranded mid-conversation.
+	srv := &http.Server{
+		Addr:    ":" + port,
+		Handler: r,
 	}
+
+	serverErr := make(chan error, 1)
+	go func() {
+		log.Printf("Starting server on port %s", port)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErr <- err
+		}
+	}()
+
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+
+	select {
+	case err := <-serverErr:
+		log.Fatalf("Failed to run server: %v", err)
+	case sig := <-stop:
+		log.Printf("Received %s, shutting down...", sig)
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+
+	// Stop accepting new HTTP requests and let in-flight ones finish.
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("HTTP shutdown error: %v", err)
+	}
+
+	// Fire any AI replies whose debounce window hadn't elapsed yet. Run with
+	// a separate budget so a slow LLM call doesn't extend the HTTP drain.
+	flushDone := make(chan struct{})
+	go func() {
+		broker.FlushPending()
+		close(flushDone)
+	}()
+	select {
+	case <-flushDone:
+		log.Printf("Pending AI replies flushed")
+	case <-time.After(20 * time.Second):
+		log.Printf("Flush timed out; some pending replies may have been dropped")
+	}
+
+	log.Printf("Shutdown complete")
 }
