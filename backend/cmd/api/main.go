@@ -20,6 +20,7 @@ import (
 	"github.com/bimamaulanaaa/WHY/backend/internal/dashboard"
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
 	"github.com/bimamaulanaaa/WHY/backend/internal/gateway_wa"
+	"github.com/bimamaulanaaa/WHY/backend/internal/images"
 	"github.com/bimamaulanaaa/WHY/backend/internal/inbox"
 	"github.com/bimamaulanaaa/WHY/backend/internal/knowledge"
 	"github.com/bimamaulanaaa/WHY/backend/internal/tenant"
@@ -95,6 +96,11 @@ func main() {
 		agentsGroup.POST("/:id/documents", knowledgeHandler.UploadDocument)
 		agentsGroup.GET("/:id/documents", knowledgeHandler.ListDocuments)
 		agentsGroup.DELETE("/:id/documents/:docId", knowledgeHandler.DeleteDocument)
+
+		imagesHandler := images.NewHandler()
+		agentsGroup.POST("/:id/images", imagesHandler.UploadImage)
+		agentsGroup.GET("/:id/images", imagesHandler.ListImages)
+		agentsGroup.DELETE("/:id/images/:imageId", imagesHandler.DeleteImage)
 	}
 
 

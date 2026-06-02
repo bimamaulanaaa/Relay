@@ -423,6 +423,22 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 		integrationMap[integ.ToolName] = integ
 	}
 
+	// 2.6 Image knowledge — expose `send_image` tool when the agent has any
+	// images uploaded. The LLM picks one by id based on caption matching.
+	agentImages := loadAgentImages(tenantSchema, agentID)
+	if len(agentImages) > 0 {
+		tools = append(tools, buildSendImageTool(agentImages))
+	}
+
+	// 2.7 Resolve the WA device id once, up front, so the send_image tool can
+	// fire mid-loop without re-querying. The final text reply at the end of
+	// the loop uses the same value.
+	var actualDeviceID string
+	_ = database.DB.QueryRow("SELECT config->>'device_id' FROM public.channels WHERE id=$1", channelID).Scan(&actualDeviceID)
+	if actualDeviceID == "" {
+		actualDeviceID = "tenant-" + tenantID // fallback
+	}
+
 	// 3. Broadcast "typing" indicator
 	typingPayload, _ := json.Marshal(map[string]interface{}{
 		"type":            "typing",
@@ -448,6 +464,18 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 			tc := replyMsg.ToolCalls[0]
 			log.Printf("[AI:%s] LLM requested tool call: %s(%s)", tenantID, tc.Function.Name, tc.Function.Arguments)
 			llmMessages = append(llmMessages, replyMsg)
+
+			// Built-in tools first; integrations second; otherwise unknown.
+			if tc.Function.Name == sendImageToolName {
+				toolResult := executeSendImageTool(tenantID, tenantSchema, convID, agentID, agent.Name, customerPhone, actualDeviceID, tc.Function.Arguments)
+				llmMessages = append(llmMessages, llm.Message{
+					Role:       "tool",
+					Content:    toolResult,
+					ToolCallID: tc.ID,
+					Name:       tc.Function.Name,
+				})
+				continue
+			}
 
 			if integ, ok := integrationMap[tc.Function.Name]; ok {
 				toolResult := executeHTTPTool(integ.Config, integ.Credentials, tc.Function.Arguments)
@@ -489,12 +517,6 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 
 	// 5. Send Auto-Reply
 	if channelType == "WHATSAPP_UNOFFICIAL" && SendOutboundWA != nil {
-		var actualDeviceID string
-		_ = database.DB.QueryRow("SELECT config->>'device_id' FROM public.channels WHERE id=$1", channelID).Scan(&actualDeviceID)
-		if actualDeviceID == "" {
-			actualDeviceID = "tenant-" + tenantID // fallback
-		}
-		
 		log.Printf("[AI:%s] Sending auto-reply to %s via WA (device: %s)", tenantID, customerPhone, actualDeviceID)
 		err = SendOutboundWA(customerPhone, finalReply, "", actualDeviceID)
 		if err == nil {
@@ -615,8 +637,15 @@ func processOrchestration(tenantID, convID, userMessage, channelID, customerPhon
 
 	log.Printf("[Orchestrator:%s] Routing to agent '%s' (ID: %s)", tenantID, targetAgent.Name, targetAgent.ID)
 
-	// 6. Execute the specialist agent with RAG + inter-agent tool
-	finalReply := executeSpecialistAgent(tenantID, tenantSchema, targetAgent, agents, conversationHistory, userMessage, 0)
+	// 6. Execute the specialist agent with RAG + inter-agent tool.
+	// Resolve the WA device id once so send_image (if the agent has images) can
+	// fire mid-loop without re-querying the channels table.
+	var orchDeviceID string
+	_ = database.DB.QueryRow("SELECT config->>'device_id' FROM public.channels WHERE id=$1", channelID).Scan(&orchDeviceID)
+	if orchDeviceID == "" {
+		orchDeviceID = "tenant-" + tenantID
+	}
+	finalReply := executeSpecialistAgent(tenantID, tenantSchema, targetAgent, agents, conversationHistory, userMessage, 0, convID, customerPhone, orchDeviceID)
 
 	if finalReply == "" || finalReply == "LOW_CONFIDENCE_FALLBACK" {
 		log.Printf("[Orchestrator:%s] Specialist returned empty or fallback, escalating to human", tenantID)
@@ -931,7 +960,12 @@ INSTRUCTIONS:
 	return prompt
 }
 
-func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, allAgents []agentInfo, conversationHistory []llm.Message, userMessage string, depth int) string {
+// executeSpecialistAgent runs one specialist's tool loop. When called at
+// depth=0 (the agent the router picked), convID/customerPhone/deviceID are
+// populated so the `send_image` tool can deliver to the actual customer.
+// Recursive sub-calls (depth>0) pass empty strings — sub-agents answer back
+// to the parent, not to the customer, so send_image is suppressed.
+func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, allAgents []agentInfo, conversationHistory []llm.Message, userMessage string, depth int, convID, customerPhone, deviceID string) string {
 	log.Printf("[Orchestrator:%s] Executing specialist '%s' (depth: %d)", tenantID, agent.Name, depth)
 
 	// RAG retrieval for this specific agent
@@ -965,8 +999,16 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 		}
 	}
 
-	// Build tools: add ask_other_agent if depth < 2
+	// Build tools: add send_image when the specialist is talking to a real
+	// customer (depth == 0, customerPhone set) and has images uploaded.
 	var tools []llm.Tool
+	if customerPhone != "" {
+		if imgs := loadAgentImages(tenantSchema, agent.ID); len(imgs) > 0 {
+			tools = append(tools, buildSendImageTool(imgs))
+		}
+	}
+
+	// Build tools: add ask_other_agent if depth < 2
 	if depth < 2 && len(allAgents) > 1 {
 		// Build the enum of other agent names
 		var otherNames []string
@@ -1024,6 +1066,17 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 
 			messages = append(messages, replyMsg)
 
+			if tc.Function.Name == sendImageToolName {
+				toolResult := executeSendImageTool(tenantID, tenantSchema, convID, agent.ID, agent.Name, customerPhone, deviceID, tc.Function.Arguments)
+				messages = append(messages, llm.Message{
+					Role:       "tool",
+					Content:    toolResult,
+					ToolCallID: tc.ID,
+					Name:       tc.Function.Name,
+				})
+				continue
+			}
+
 			if tc.Function.Name == "ask_other_agent" {
 				// Parse the tool call arguments
 				var args struct {
@@ -1046,7 +1099,7 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 					log.Printf("[Orchestrator:%s] Inter-agent call: '%s' → '%s' question: '%s'", tenantID, agent.Name, subAgent.Name, args.Question)
 					// Recursive call with incremented depth
 					subMessages := []llm.Message{{Role: "user", Content: args.Question}}
-					subAnswer = executeSpecialistAgent(tenantID, tenantSchema, subAgent, allAgents, subMessages, args.Question, depth+1)
+					subAnswer = executeSpecialistAgent(tenantID, tenantSchema, subAgent, allAgents, subMessages, args.Question, depth+1, "", "", "")
 					if subAnswer == "" || subAnswer == "LOW_CONFIDENCE_FALLBACK" {
 						subAnswer = "The agent could not provide an answer to this question."
 					}

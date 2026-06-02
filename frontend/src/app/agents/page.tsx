@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import Sidebar from '@/components/Sidebar';
 import api from '@/lib/api';
 import { toast, confirmDialog } from '@/lib/toast';
-import { Bot, Plus, Trash2, Edit2, CheckCircle2, XCircle, Calendar, FileText, Upload, X, Loader2, Info, Globe, ChevronRight, ExternalLink, BookOpen } from 'lucide-react';
+import { Bot, Plus, Trash2, Edit2, CheckCircle2, XCircle, Calendar, FileText, Upload, X, Loader2, Info, Globe, ChevronRight, ExternalLink, BookOpen, ImageIcon } from 'lucide-react';
 import { PROVIDERS, PROVIDER_BY_ID, applyCredTemplate, buildToolParameters, type ProviderDef, type ProviderAction } from '@/lib/integrationProviders';
 import BrandLogo from '@/components/BrandLogo';
 import ExpandableTextarea from '@/components/ExpandableTextarea';
@@ -25,6 +25,15 @@ interface Document {
     purpose: string;
     status: string;
     progress: number;
+    created_at: string;
+}
+
+interface AgentImage {
+    id: string;
+    file_path: string;
+    caption: string;
+    mime_type: string;
+    size_bytes: number;
     created_at: string;
 }
 
@@ -101,6 +110,19 @@ export default function Agents() {
     const [uploadPurpose, setUploadPurpose] = useState('');
     const [uploadFile, setUploadFile] = useState<File | null>(null);
 
+    // Knowledge Base Images — the agent can send these in WhatsApp replies when
+    // the LLM decides a caption matches what the customer is asking for.
+    const [images, setImages] = useState<AgentImage[]>([]);
+    const [isImageModalOpen, setIsImageModalOpen] = useState(false);
+    const [isImageUploading, setIsImageUploading] = useState(false);
+    const [imageCaption, setImageCaption] = useState('');
+    const [imageFile, setImageFile] = useState<File | null>(null);
+
+    // The API serves uploads at <apiBase>/uploads/...; the DB stores paths
+    // like "uploads/agent-images/<file>". Just prefix with the base origin.
+    const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
+    const imageUrl = (filePath: string) => `${apiBase}/${filePath}`;
+
     useEffect(() => {
         fetchAgents();
     }, []);
@@ -110,6 +132,7 @@ export default function Agents() {
         if (isEditing && currentAgent) {
             fetchDocuments(currentAgent.id);
             fetchIntegrations(currentAgent.id);
+            fetchImages(currentAgent.id);
             interval = setInterval(() => {
                 fetchDocuments(currentAgent.id);
             }, 5000);
@@ -175,6 +198,53 @@ export default function Agents() {
             fetchDocuments(currentAgent.id);
         } catch (err) {
             toast.error('Failed to delete document');
+        }
+    };
+
+    const fetchImages = async (agentId: string) => {
+        try {
+            const res = await api.get(`/agents/${agentId}/images`);
+            setImages(res.data || []);
+        } catch (err) {
+            console.error('Failed to fetch images', err);
+        }
+    };
+
+    const handleImageUpload = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!currentAgent || !imageFile) return;
+        const caption = imageCaption.trim();
+        if (!caption) {
+            toast.error('Caption is required — the agent uses it to decide when to send the image.');
+            return;
+        }
+        setIsImageUploading(true);
+        try {
+            const formData = new FormData();
+            formData.append('file', imageFile);
+            formData.append('caption', caption);
+            await api.post(`/agents/${currentAgent.id}/images`, formData, {
+                headers: { 'Content-Type': 'multipart/form-data' },
+            });
+            setImageCaption('');
+            setImageFile(null);
+            setIsImageModalOpen(false);
+            fetchImages(currentAgent.id);
+        } catch (err: any) {
+            toast.error(err?.response?.data?.error || 'Failed to upload image');
+        } finally {
+            setIsImageUploading(false);
+        }
+    };
+
+    const handleDeleteImage = async (imageId: string) => {
+        if (!(await confirmDialog({ message: 'Delete this image from the knowledge base?', danger: true }))) return;
+        if (!currentAgent) return;
+        try {
+            await api.delete(`/agents/${currentAgent.id}/images/${imageId}`);
+            fetchImages(currentAgent.id);
+        } catch (err) {
+            toast.error('Failed to delete image');
         }
     };
 
@@ -796,6 +866,64 @@ export default function Agents() {
                                         </div>
                                     )}
                                 </div>
+
+                                {/* Images — agent can send these in WhatsApp replies when caption matches */}
+                                <div className="space-y-5 pt-4">
+                                    <div className="flex justify-between items-center">
+                                        <div>
+                                            <h3 className="text-sm font-bold text-ink uppercase tracking-wider">Images</h3>
+                                            <p className="text-xs text-ink-soft font-medium mt-1">PNG, JPEG, or WebP. The agent sends the image whose caption best matches the customer&apos;s request.</p>
+                                        </div>
+                                        {currentAgent && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setIsImageModalOpen(true)}
+                                                className="px-4 py-2 bg-brand-500/10 text-brand-600 hover:bg-brand-500/20 hover:text-ink border border-brand-500/20 text-xs font-bold rounded-xl transition-all flex items-center shadow-lg shadow-brand-500/5 active:scale-95"
+                                            >
+                                                <Upload className="w-4 h-4 mr-2" />
+                                                Add Image
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    {!currentAgent ? (
+                                        <div className="p-10 border-2 border-dashed border-surface-border rounded-2xl text-center bg-surface-muted/50">
+                                            <p className="text-sm text-brand-600/60 font-bold tracking-wide">Save the agent first to upload images.</p>
+                                        </div>
+                                    ) : images.length === 0 ? (
+                                        <div className="p-10 border-2 border-dashed border-surface-border rounded-2xl text-center bg-surface-muted/50 hover:border-brand-500/30 transition-colors">
+                                            <ImageIcon className="w-10 h-10 text-ink-faint mx-auto mb-3" />
+                                            <p className="text-sm text-ink-soft font-bold tracking-wide">No images uploaded yet.</p>
+                                        </div>
+                                    ) : (
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                            {images.map(img => (
+                                                <div key={img.id} className="border border-surface-border rounded-2xl overflow-hidden bg-surface-muted hover:border-brand-500/50 hover:shadow-lg hover:shadow-brand-500/10 transition-all group flex flex-col">
+                                                    <div className="aspect-video bg-ink/5 overflow-hidden">
+                                                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                        <img
+                                                            src={imageUrl(img.file_path)}
+                                                            alt={img.caption}
+                                                            className="w-full h-full object-cover"
+                                                            loading="lazy"
+                                                        />
+                                                    </div>
+                                                    <div className="p-4 flex items-start justify-between gap-3">
+                                                        <p className="text-sm text-ink font-medium leading-snug flex-1">{img.caption}</p>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleDeleteImage(img.id)}
+                                                            className="p-2 text-ink-soft hover:text-red-600 hover:bg-red-50 rounded-xl opacity-0 group-hover:opacity-100 transition-all flex-shrink-0"
+                                                            title="Delete image"
+                                                        >
+                                                            <Trash2 className="w-4 h-4" />
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
                             </div>
 
                             {/* Integrations — HTTP Request Tools */}
@@ -979,6 +1107,88 @@ export default function Agents() {
                     </div>
                 </div>
             )}
+
+            {/* IMAGE UPLOAD MODAL */}
+            {isImageModalOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/60 backdrop-blur-md animate-in fade-in duration-200">
+                    <div className="bg-surface border border-surface-border rounded-3xl shadow-soft w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
+                        <div className="px-8 py-6 border-b border-surface-border flex justify-between items-center bg-surface-muted/50">
+                            <h3 className="text-xl font-bold text-ink tracking-tight">Add Image</h3>
+                            <button onClick={() => setIsImageModalOpen(false)} className="p-2 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-colors">
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
+                        <form onSubmit={handleImageUpload} className="p-8 space-y-6">
+                            <div>
+                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Caption <span className="text-brand-500">*</span></label>
+                                <textarea
+                                    required
+                                    value={imageCaption}
+                                    onChange={e => setImageCaption(e.target.value)}
+                                    rows={3}
+                                    maxLength={500}
+                                    placeholder="e.g. Product packaging — green box, 250ml bottle"
+                                    className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium placeholder:text-ink-faint transition-all resize-none custom-scrollbar"
+                                />
+                                <p className="text-[10px] text-ink-soft font-medium mt-2">The agent reads this to decide when to send the image. Be specific.</p>
+                            </div>
+
+                            <div className="pt-2">
+                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-3">Image <span className="text-brand-500">*</span></label>
+                                <div className="border-2 border-dashed border-surface-border rounded-2xl p-10 text-center hover:border-brand-500/50 hover:bg-brand-500/5 transition-all cursor-pointer group relative bg-surface-muted">
+                                    <input
+                                        type="file"
+                                        required
+                                        onChange={e => setImageFile(e.target.files?.[0] || null)}
+                                        className="absolute inset-0 opacity-0 cursor-pointer z-10"
+                                        accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                                    />
+                                    {imageFile ? (
+                                        <div className="flex flex-col items-center">
+                                            <div className="w-12 h-12 bg-emerald-50 text-emerald-700 rounded-xl flex items-center justify-center mb-3 ring-1 ring-emerald-500/20">
+                                                <CheckCircle2 className="w-6 h-6" />
+                                            </div>
+                                            <p className="text-base font-bold text-ink truncate max-w-[200px] tracking-wide mb-1">{imageFile.name}</p>
+                                            <p className="text-[10px] text-brand-600 font-bold tracking-widest uppercase">{(imageFile.size / 1024).toFixed(1)} KB</p>
+                                        </div>
+                                    ) : (
+                                        <div className="flex flex-col items-center">
+                                            <div className="w-12 h-12 bg-surface-muted text-ink-soft rounded-xl flex items-center justify-center mb-3 group-hover:text-brand-600 group-hover:bg-brand-500/10 transition-colors">
+                                                <ImageIcon className="w-6 h-6" />
+                                            </div>
+                                            <p className="text-sm font-bold text-ink tracking-wide">PNG, JPEG, or WebP</p>
+                                            <p className="text-[10px] text-ink-soft font-bold uppercase tracking-widest mt-2">MAX 5MB</p>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+
+                            <div className="pt-6 flex space-x-4">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsImageModalOpen(false)}
+                                    className="flex-1 px-5 py-3.5 text-sm font-bold text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-all"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    disabled={isImageUploading || !imageFile || !imageCaption.trim()}
+                                    type="submit"
+                                    className="flex-1 px-5 py-3.5 bg-brand-600 hover:bg-brand-500 disabled:bg-surface-sunken disabled:text-ink-soft text-white text-sm font-bold rounded-xl shadow-lg shadow-brand-500/30 disabled:shadow-none transition-all flex items-center justify-center active:scale-95"
+                                >
+                                    {isImageUploading ? (
+                                        <>
+                                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                            Uploading...
+                                        </>
+                                    ) : 'Save Image'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
             {/* TOOL MODAL */}
             {isToolModalOpen && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/60 backdrop-blur-md animate-in fade-in duration-200">

@@ -167,7 +167,18 @@ func CreateTenantSchema(tenantID string) error {
 			embedding vector(1536),
 			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 		);
-	`, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName)
+
+		CREATE TABLE IF NOT EXISTS %s.agent_images (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			agent_id UUID REFERENCES %s.ai_agents(id) ON DELETE CASCADE,
+			file_path TEXT NOT NULL,
+			caption TEXT NOT NULL,
+			mime_type VARCHAR(64) NOT NULL,
+			size_bytes BIGINT NOT NULL,
+			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE INDEX IF NOT EXISTS agent_images_agent_id_idx ON %s.agent_images(agent_id);
+	`, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName)
 
 	_, err = tx.Exec(tables)
 	if err != nil {
