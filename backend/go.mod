@@ -1,4 +1,4 @@
-module github.com/satuchat/backend
+module github.com/bimamaulanaaa/WHY/backend
 
 go 1.21
 

@@ -7,8 +7,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jmoiron/sqlx"
-	"github.com/satuchat/backend/internal/database"
-	"github.com/satuchat/backend/internal/gateway_wa"
+	"github.com/bimamaulanaaa/WHY/backend/internal/database"
+	"github.com/bimamaulanaaa/WHY/backend/internal/gateway_wa"
 )
 
 type Handler struct{}

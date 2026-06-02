@@ -1,6 +1,6 @@
-# SatuChat (WhatsApp AI Platform)
+# WHY (WhatsApp AI Platform)
 
-SatuChat is a comprehensive Customer Relationship Management (CRM) and AI Agent platform specifically designed for businesses to integrate and automate operations over WhatsApp. 
+WHY is a comprehensive Customer Relationship Management (CRM) and AI Agent platform specifically designed for businesses to integrate and automate operations over WhatsApp. 
 
 It features a cutting-edge GoWA integration for WhatsApp Web (Unofficial) connections via QR codes, a sleek Next.js frontend, a high-performance Go-based backend broker, and built-in AI Auto-Reply capabilities powered by OpenRouter LLMs.
 
@@ -50,8 +50,8 @@ This application is fully containerized using Docker, allowing you to spin up th
 
 ### Step 1: Clone the Repository
 ```bash
-git clone https://github.com/bimamaulanaaa/WhatsappAI.git
-cd WhatsappAI
+git clone https://github.com/bimamaulanaaa/WHY.git
+cd WHY
 ```
 
 ### Step 2: Environment Variables
@@ -80,7 +80,7 @@ Once the containers finish building and booting, access the web dashboard:
 ---
 
 ## 🏗 Architecture & Contribution
-SatuChat's backend is modularly structured:
+WHY's backend is modularly structured:
 * `cmd/api`: The entrypoint routing REST requests.
 * `internal/broker`: Handles inbound webhooks from GoWA, checks database schemas, formats conversation history, and invokes the LLM Inference module.
 * `internal/llm`: Manages HTTP payloads sent to OpenRouter API.

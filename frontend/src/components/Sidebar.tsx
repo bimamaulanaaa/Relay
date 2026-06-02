@@ -37,9 +37,9 @@ export default function Sidebar() {
         <div className="w-16 md:w-64 h-screen bg-gray-900 text-white flex flex-col transition-all duration-300 shrink-0">
             <div className="h-16 flex items-center justify-center md:justify-start md:px-6 border-b border-gray-800">
                 <span className="text-xl font-bold tracking-tight text-white hidden md:block">
-                    {workspace?.name || 'SatuChat'}
+                    {workspace?.name || 'WHY'}
                 </span>
-                <span className="text-xl font-bold tracking-tight text-brand-400 md:hidden">SC</span>
+                <span className="text-xl font-bold tracking-tight text-brand-400 md:hidden">WHY</span>
             </div>
 
             <div className="flex-1 py-4 overflow-y-auto overflow-x-hidden">
