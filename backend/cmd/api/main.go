@@ -9,14 +9,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
 
-	"github.com/satuchat/backend/internal/agents"
-	"github.com/satuchat/backend/internal/auth"
-	"github.com/satuchat/backend/internal/broker"
-	"github.com/satuchat/backend/internal/dashboard"
-	"github.com/satuchat/backend/internal/database"
-	"github.com/satuchat/backend/internal/gateway_wa"
-	"github.com/satuchat/backend/internal/inbox"
-	"github.com/satuchat/backend/internal/tenant"
+	"github.com/bimamaulanaaa/WHY/backend/internal/agents"
+	"github.com/bimamaulanaaa/WHY/backend/internal/auth"
+	"github.com/bimamaulanaaa/WHY/backend/internal/broker"
+	"github.com/bimamaulanaaa/WHY/backend/internal/dashboard"
+	"github.com/bimamaulanaaa/WHY/backend/internal/database"
+	"github.com/bimamaulanaaa/WHY/backend/internal/gateway_wa"
+	"github.com/bimamaulanaaa/WHY/backend/internal/inbox"
+	"github.com/bimamaulanaaa/WHY/backend/internal/tenant"
 )
 
 func main() {

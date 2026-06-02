@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/satuchat/backend/internal/database"
-	"github.com/satuchat/backend/internal/llm"
+	"github.com/bimamaulanaaa/WHY/backend/internal/database"
+	"github.com/bimamaulanaaa/WHY/backend/internal/llm"
 )
 
 var SendOutboundWA func(phone string, text string, mediaURL string, deviceID string) error

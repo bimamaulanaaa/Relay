@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satuchat/backend/internal/broker"
+	"github.com/bimamaulanaaa/WHY/backend/internal/broker"
 )
 
 // SyncHistory fetches recent chats and their messages from GoWA

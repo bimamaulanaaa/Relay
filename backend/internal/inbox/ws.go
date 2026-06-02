@@ -7,7 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 
-	"github.com/satuchat/backend/internal/database"
+	"github.com/bimamaulanaaa/WHY/backend/internal/database"
 )
 
 var upgrader = websocket.Upgrader{

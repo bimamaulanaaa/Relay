@@ -5,7 +5,7 @@ export default function Home() {
         <div className="min-h-screen bg-brand-50 flex flex-col justify-center items-center p-4">
             <div className="max-w-md w-full bg-white rounded-2xl shadow-xl overflow-hidden">
                 <div className="bg-brand-600 p-8 text-center">
-                    <h1 className="text-3xl font-bold text-white mb-2">SatuChat</h1>
+                    <h1 className="text-3xl font-bold text-white mb-2">WHY</h1>
                     <p className="text-brand-100">Omnichannel Inbox for Enterprise</p>
                 </div>
 
