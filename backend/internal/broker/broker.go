@@ -486,6 +486,7 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 			// follow up with a text reply after the image is delivered).
 			if tc.Function.Name == sendImageToolName {
 				toolResult := executeSendImageTool(tenantID, tenantSchema, convID, agentID, agent.Name, customerPhone, actualDeviceID, tc.Function.Arguments)
+				logToolCall(tenantSchema, convID, sendImageToolName, true)
 				llmMessages = append(llmMessages, llm.Message{
 					Role:       "tool",
 					Content:    toolResult,
@@ -497,6 +498,7 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 
 			if integ, ok := integrationMap[tc.Function.Name]; ok {
 				toolResult := executeHTTPTool(integ.Config, integ.Credentials, tc.Function.Arguments)
+				logToolCall(tenantSchema, convID, tc.Function.Name, true)
 				llmMessages = append(llmMessages, llm.Message{
 					Role:       "tool",
 					Content:    toolResult,
@@ -505,6 +507,7 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 				})
 				continue
 			} else {
+				logToolCall(tenantSchema, convID, tc.Function.Name, false)
 				llmMessages = append(llmMessages, llm.Message{
 					Role:       "tool",
 					Content:    `{"error": "unknown tool"}`,
@@ -538,7 +541,10 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 		log.Printf("[AI:%s] Sending auto-reply to %s via WA (device: %s)", tenantID, customerPhone, actualDeviceID)
 		err = SendOutboundWA(customerPhone, finalReply, "", actualDeviceID)
 		if err == nil {
-			database.DB.Exec(`INSERT INTO `+tenantSchema+`.messages (conversation_id, direction, content, timestamp) VALUES ($1, 'OUTBOUND', $2, CURRENT_TIMESTAMP)`, convID, finalReply)
+			// Stamp the AI agent's id on the OUTBOUND row so the dashboard can
+			// tell AI replies apart from operator-typed ones when computing
+			// the median AI response time.
+			database.DB.Exec(`INSERT INTO `+tenantSchema+`.messages (conversation_id, direction, content, agent_id, timestamp) VALUES ($1, 'OUTBOUND', $2, $3, CURRENT_TIMESTAMP)`, convID, finalReply, agentID)
 			database.DB.Exec(`UPDATE `+tenantSchema+`.conversations SET last_message=$1, last_message_at=CURRENT_TIMESTAMP WHERE id=$2`, finalReply, convID)
 
 			payload, _ := json.Marshal(map[string]interface{}{
@@ -672,11 +678,17 @@ func processOrchestration(tenantID, convID, userMessage, channelID, customerPhon
 	}
 
 	// 7. Send the reply
-	sendOrchestrationReply(tenantID, tenantSchema, convID, channelID, customerPhone, channelType, targetAgent.Name, finalReply)
+	sendOrchestrationReply(tenantID, tenantSchema, convID, channelID, customerPhone, channelType, targetAgent.ID, targetAgent.Name, finalReply)
 }
 
 // escalateToHuman sends a WhatsApp notification to the configured fallback number
 func escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, reason string) {
+	// Always record the escalation up front — even when SendOutboundWA is
+	// nil or no fallback_number is configured we still want the dashboard
+	// to see that the AI gave up on this conversation. Otherwise the
+	// AI-handling-rate panel paints a falsely rosy picture.
+	logEscalation(database.FormatTenantSchema(tenantID), convID, "", reason)
+
 	if channelType != "WHATSAPP_UNOFFICIAL" || SendOutboundWA == nil {
 		log.Printf("[Escalation:%s] Cannot escalate: channelType=%s", tenantID, channelType)
 		return
@@ -1089,6 +1101,7 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 
 			if tc.Function.Name == sendImageToolName {
 				toolResult := executeSendImageTool(tenantID, tenantSchema, convID, agent.ID, agent.Name, customerPhone, deviceID, tc.Function.Arguments)
+				logToolCall(tenantSchema, convID, sendImageToolName, true)
 				messages = append(messages, llm.Message{
 					Role:       "tool",
 					Content:    toolResult,
@@ -1110,6 +1123,7 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 			}
 
 			if tc.Function.Name == "ask_other_agent" {
+				logToolCall(tenantSchema, convID, "ask_other_agent", true)
 				// Parse the tool call arguments
 				var args struct {
 					AgentName string `json:"agent_name"`
@@ -1165,7 +1179,7 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 	return finalReply
 }
 
-func sendOrchestrationReply(tenantID, tenantSchema, convID, channelID, customerPhone, channelType, agentName, reply string) {
+func sendOrchestrationReply(tenantID, tenantSchema, convID, channelID, customerPhone, channelType, agentID, agentName, reply string) {
 	// Broadcast typing indicator
 	typingPayload, _ := json.Marshal(map[string]interface{}{
 		"type":            "typing",
@@ -1185,7 +1199,9 @@ func sendOrchestrationReply(tenantID, tenantSchema, convID, channelID, customerP
 		log.Printf("[Orchestrator:%s] Sending orchestrated reply via WA (device: %s)", tenantID, actualDeviceID)
 		err := SendOutboundWA(customerPhone, reply, "", actualDeviceID)
 		if err == nil {
-			database.DB.Exec(`INSERT INTO `+tenantSchema+`.messages (conversation_id, direction, content, timestamp) VALUES ($1, 'OUTBOUND', $2, CURRENT_TIMESTAMP)`, convID, reply)
+			// Stamp the orchestrating specialist's agent_id so dashboard's
+			// median-response-time and per-agent stats can group by agent.
+			database.DB.Exec(`INSERT INTO `+tenantSchema+`.messages (conversation_id, direction, content, agent_id, timestamp) VALUES ($1, 'OUTBOUND', $2, $3, CURRENT_TIMESTAMP)`, convID, reply, agentID)
 			database.DB.Exec(`UPDATE `+tenantSchema+`.conversations SET last_message=$1, last_message_at=CURRENT_TIMESTAMP WHERE id=$2`, reply, convID)
 
 			payload, _ := json.Marshal(map[string]interface{}{

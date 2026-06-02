@@ -178,7 +178,34 @@ func CreateTenantSchema(tenantID string) error {
 			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS agent_images_agent_id_idx ON %s.agent_images(agent_id);
-	`, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName)
+
+		-- Dashboard tracking: one row per time the AI handed off to a human.
+		-- Powers the AI-handling-rate, escalation count/trend, and top-reasons
+		-- panels. agent_id can be NULL (e.g. orchestration router escalation).
+		CREATE TABLE IF NOT EXISTS %s.escalations (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			conversation_id UUID NOT NULL REFERENCES %s.conversations(id) ON DELETE CASCADE,
+			agent_id UUID,
+			reason TEXT NOT NULL,
+			escalated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE INDEX IF NOT EXISTS escalations_conversation_idx ON %s.escalations(conversation_id);
+		CREATE INDEX IF NOT EXISTS escalations_time_idx ON %s.escalations(escalated_at);
+
+		-- Dashboard tracking: one row per LLM tool dispatch. Powers the
+		-- tool-usage panel. Kept lean — args/output not stored, just the
+		-- name + outcome + timing. Don't grow this without a retention plan.
+		CREATE TABLE IF NOT EXISTS %s.tool_calls (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			conversation_id UUID REFERENCES %s.conversations(id) ON DELETE CASCADE,
+			tool_name VARCHAR(128) NOT NULL,
+			succeeded BOOLEAN NOT NULL DEFAULT true,
+			called_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE INDEX IF NOT EXISTS tool_calls_time_idx ON %s.tool_calls(called_at);
+		CREATE INDEX IF NOT EXISTS tool_calls_name_idx ON %s.tool_calls(tool_name);
+	`, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName,
+		schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName)
 
 	_, err = tx.Exec(tables)
 	if err != nil {
