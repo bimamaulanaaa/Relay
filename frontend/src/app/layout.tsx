@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-    title: 'SatuChat - Omnichannel Platform',
+    title: 'WHY - Omnichannel Platform',
     description: 'Enterprise omnichannel inbox for WhatsApp, Instagram, and more',
 };
 

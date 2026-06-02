@@ -4,7 +4,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/satuchat/backend/internal/database"
+	"github.com/bimamaulanaaa/WHY/backend/internal/database"
 )
 
 type HistoricalMessage struct {

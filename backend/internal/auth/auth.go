@@ -10,7 +10,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/satuchat/backend/internal/database"
+	"github.com/bimamaulanaaa/WHY/backend/internal/database"
 )
 
 type Handler struct{}

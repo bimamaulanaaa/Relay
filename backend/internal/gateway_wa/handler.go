@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/satuchat/backend/internal/broker"
-	"github.com/satuchat/backend/internal/database"
+	"github.com/bimamaulanaaa/WHY/backend/internal/broker"
+	"github.com/bimamaulanaaa/WHY/backend/internal/database"
 )
 
 var gowaBaseURL = func() string {

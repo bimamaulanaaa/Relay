@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/satuchat/backend/internal/database"
+	"github.com/bimamaulanaaa/WHY/backend/internal/database"
 )
 
 type Handler struct{}
