@@ -3,11 +3,20 @@ package database
 import (
 	"fmt"
 	"log"
+	"regexp"
+	"strings"
 )
+
+// tenantIDPattern matches lowercase UUIDs (8-4-4-4-12 hex). FormatTenantSchema
+// rejects anything else so a malformed tenant_id can never become part of a
+// dynamically built SQL statement.
+var tenantIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // InitializePublicSchema creates the base tables if they don't exist
 func InitializePublicSchema() error {
 	schema := `
+	CREATE EXTENSION IF NOT EXISTS vector;
+
 	CREATE TABLE IF NOT EXISTS public.tenants (
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 		name VARCHAR(255) NOT NULL,
@@ -21,11 +30,19 @@ func InitializePublicSchema() error {
 		tenant_id UUID REFERENCES public.tenants(id) ON DELETE CASCADE,
 		name VARCHAR(255) NOT NULL,
 		email VARCHAR(255) UNIQUE NOT NULL,
-		password_hash VARCHAR(255) NOT NULL,
+		password_hash VARCHAR(255),
 		role VARCHAR(50) DEFAULT 'AGENT',
+		provider VARCHAR(50) DEFAULT 'local',
+		provider_id VARCHAR(255),
+		avatar_url TEXT,
 		created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
 		updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 	);
+
+	ALTER TABLE public.users ALTER COLUMN password_hash DROP NOT NULL;
+	ALTER TABLE public.users ADD COLUMN IF NOT EXISTS provider VARCHAR(50) DEFAULT 'local';
+	ALTER TABLE public.users ADD COLUMN IF NOT EXISTS provider_id VARCHAR(255);
+	ALTER TABLE public.users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
 
 	CREATE TABLE IF NOT EXISTS public.channels (
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -35,6 +52,7 @@ func InitializePublicSchema() error {
 		status VARCHAR(50) DEFAULT 'DISCONNECTED',
 		config JSONB DEFAULT '{}',
 		ai_agent_id UUID,
+		orchestration_mode BOOLEAN DEFAULT false,
 		created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 	);
 
@@ -82,6 +100,8 @@ func CreateTenantSchema(tenantID string) error {
 			last_message_at TIMESTAMP WITH TIME ZONE,
 			unread_count INT DEFAULT 0,
 			agent_id UUID,
+			is_name_manual BOOLEAN DEFAULT false,
+			contact_avatar TEXT,
 			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
 			updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
 			UNIQUE(external_id, channel_id)
@@ -98,12 +118,14 @@ func CreateTenantSchema(tenantID string) error {
 			status VARCHAR(50) DEFAULT 'SENT',
 			agent_id UUID,
 			timestamp TIMESTAMP WITH TIME ZONE,
-			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(conversation_id, external_id)
 		);
 
 		CREATE TABLE IF NOT EXISTS %s.ai_agents (
 			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 			name VARCHAR(255) NOT NULL,
+			description TEXT,
 			system_prompt TEXT,
 			knowledge_base TEXT,
 			status BOOLEAN DEFAULT true,
@@ -115,10 +137,37 @@ func CreateTenantSchema(tenantID string) error {
 			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 			agent_id UUID REFERENCES %s.ai_agents(id) ON DELETE CASCADE,
 			type VARCHAR(50) NOT NULL,
+			name VARCHAR(255) NOT NULL DEFAULT '',
 			credentials JSONB DEFAULT '{}',
+			config JSONB DEFAULT '{}',
+			tool_name VARCHAR(100) DEFAULT '',
+			tool_description TEXT DEFAULT '',
+			tool_parameters JSONB DEFAULT '{}',
+			permissions VARCHAR(50) DEFAULT 'read_only',
+			status BOOLEAN DEFAULT true,
 			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 		);
-	`, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName)
+
+		CREATE TABLE IF NOT EXISTS %s.documents (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			agent_id UUID REFERENCES %s.ai_agents(id) ON DELETE CASCADE,
+			title VARCHAR(255) NOT NULL,
+			description TEXT,
+			purpose VARCHAR(255),
+			file_url TEXT,
+			status VARCHAR(50) DEFAULT 'PROCESSING',
+			progress INT DEFAULT 0,
+			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+		);
+
+		CREATE TABLE IF NOT EXISTS %s.document_chunks (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			document_id UUID REFERENCES %s.documents(id) ON DELETE CASCADE,
+			content TEXT NOT NULL,
+			embedding vector(1536),
+			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+		);
+	`, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName, schemaName)
 
 	_, err = tx.Exec(tables)
 	if err != nil {
@@ -139,6 +188,18 @@ func replaceAllDashes(s string) string {
 	return string(result)
 }
 
+// ValidTenantID reports whether tenantID is a syntactically valid UUID.
+func ValidTenantID(tenantID string) bool {
+	return tenantIDPattern.MatchString(strings.ToLower(strings.TrimSpace(tenantID)))
+}
+
+// FormatTenantSchema returns the per-tenant schema name. It returns "" when
+// tenantID is not a valid UUID — every caller must check and refuse the request
+// rather than building a query with an empty schema name.
 func FormatTenantSchema(tenantID string) string {
-	return "tenant_" + replaceAllDashes(tenantID)
+	id := strings.ToLower(strings.TrimSpace(tenantID))
+	if !tenantIDPattern.MatchString(id) {
+		return ""
+	}
+	return "tenant_" + replaceAllDashes(id)
 }

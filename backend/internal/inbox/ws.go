@@ -7,11 +7,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 
+	"github.com/bimamaulanaaa/WHY/backend/internal/auth"
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
 )
 
 var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true },
+	CheckOrigin: func(r *http.Request) bool {
+		return auth.IsAllowedOrigin(r.Header.Get("Origin"))
+	},
 }
 
 func (h *Handler) HandleWebSocket(c *gin.Context) {

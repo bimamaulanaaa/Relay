@@ -12,10 +12,12 @@ type HistoricalMessage struct {
 	Direction  string
 	Content    string
 	Timestamp  time.Time
+	MsgType    string
+	MediaURL   string
 }
 
 // InsertHistoricalSync bulk inserts historical chats and messages from GoWA
-func InsertHistoricalSync(tenantID, channelID, contactID, contactName string, msgs []HistoricalMessage) error {
+func InsertHistoricalSync(tenantID, channelID, contactID, contactName, contactAvatar string, msgs []HistoricalMessage) error {
 	if len(msgs) == 0 {
 		return nil
 	}
@@ -41,14 +43,16 @@ func InsertHistoricalSync(tenantID, channelID, contactID, contactName string, ms
 	var convID string
 	queryConv := `
 		INSERT INTO ` + schema + `.conversations 
-		(external_id, channel_id, contact_id, contact_name, last_message, last_message_at, unread_count)
-		VALUES ($1, $2, $3, $4, $5, $6, 0)
+		(external_id, channel_id, contact_id, contact_name, contact_phone, contact_avatar, last_message, last_message_at, unread_count)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0)
 		ON CONFLICT (external_id, channel_id) 
 		DO UPDATE SET 
-			contact_name = EXCLUDED.contact_name
+			contact_name = CASE WHEN ` + schema + `.conversations.is_name_manual = true THEN ` + schema + `.conversations.contact_name ELSE EXCLUDED.contact_name END,
+			contact_phone = EXCLUDED.contact_phone,
+			contact_avatar = EXCLUDED.contact_avatar
 		RETURNING id
 	`
-	err = tx.QueryRow(queryConv, contactID, channelID, contactID, contactName, newest.Content, newest.Timestamp).Scan(&convID)
+	err = tx.QueryRow(queryConv, contactID, channelID, contactID, contactName, contactID, contactAvatar, newest.Content, newest.Timestamp).Scan(&convID)
 	if err != nil {
 		log.Printf("Failed to upsert historical conv for %s: %v", contactID, err)
 		return err
@@ -68,10 +72,10 @@ func InsertHistoricalSync(tenantID, channelID, contactID, contactName string, ms
 		if err == nil && !exists {
 			queryMsg := `
 				INSERT INTO ` + schema + `.messages
-				(conversation_id, external_id, direction, msg_type, content, timestamp)
-				VALUES ($1, $2, $3, 'TEXT', $4, $5)
+				(conversation_id, external_id, direction, msg_type, content, media_url, timestamp)
+				VALUES ($1, $2, $3, $4, $5, $6, $7)
 			`
-			tx.Exec(queryMsg, convID, m.ExternalID, m.Direction, m.Content, m.Timestamp)
+			tx.Exec(queryMsg, convID, m.ExternalID, m.Direction, m.MsgType, m.Content, m.MediaURL, m.Timestamp)
 		}
 	}
 

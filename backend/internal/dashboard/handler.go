@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
@@ -14,7 +15,16 @@ func NewHandler() *Handler { return &Handler{} }
 func (h *Handler) GetStats(c *gin.Context) {
 	tenantID := c.GetString("tenant_id")
 	schema := database.FormatTenantSchema(tenantID)
-	period := c.DefaultQuery("period", "7") // days
+	if schema == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid tenant"})
+		return
+	}
+
+	periodDays, err := strconv.Atoi(c.DefaultQuery("period", "7"))
+	if err != nil || periodDays < 1 || periodDays > 365 {
+		periodDays = 7
+	}
+	period := strconv.Itoa(periodDays) // safe to interpolate
 
 	// 1. Total chats per day for the period
 	var dailyChats []struct {

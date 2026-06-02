@@ -8,6 +8,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/bimamaulanaaa/WHY/backend/internal/database"
 )
 
 func Middleware() gin.HandlerFunc {
@@ -38,13 +40,22 @@ func Middleware() gin.HandlerFunc {
 			return
 		}
 
-		c.Set("user_id", claims["sub"])
-		c.Set("tenant_id", claims["tenant_id"])
+		tenantID, _ := claims["tenant_id"].(string)
+		userID, _ := claims["sub"].(string)
+		if userID == "" || !database.ValidTenantID(tenantID) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Invalid token claims"})
+			return
+		}
+		c.Set("user_id", userID)
+		c.Set("tenant_id", strings.ToLower(strings.TrimSpace(tenantID)))
 		c.Next()
 	}
 }
 
-// WsMiddleware for websockets using query param token
+// WsMiddleware for websockets using query param token.
+// NOTE: query-string tokens leak into proxy/access logs and browser history.
+// This is kept for backward compatibility — prefer Sec-WebSocket-Protocol or a
+// short-lived ticket fetched via authenticated POST.
 func WsMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tokenString := c.Query("token")
@@ -65,9 +76,19 @@ func WsMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		claims, _ := token.Claims.(jwt.MapClaims)
-		c.Set("user_id", claims["sub"])
-		c.Set("tenant_id", claims["tenant_id"])
+		claims, ok := token.Claims.(jwt.MapClaims)
+		if !ok {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Invalid token claims"})
+			return
+		}
+		tenantID, _ := claims["tenant_id"].(string)
+		userID, _ := claims["sub"].(string)
+		if userID == "" || !database.ValidTenantID(tenantID) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Invalid token claims"})
+			return
+		}
+		c.Set("user_id", userID)
+		c.Set("tenant_id", strings.ToLower(strings.TrimSpace(tenantID)))
 		c.Next()
 	}
 }

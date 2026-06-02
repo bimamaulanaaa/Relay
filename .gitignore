@@ -16,7 +16,21 @@ frontend/.next/
 
 # Environment variables
 .env
-.env.local
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+
+# Build artefacts
+backend/api
+backend/cmd/api/api
 
 # Docker logs
 *.log
+
+# Claude Code personal settings (project skills are committed; local overrides are not)
+.claude/settings.local.json

@@ -1,10 +1,21 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import Toaster from '@/components/Toaster';
 
 export const metadata: Metadata = {
     title: 'WHY - Omnichannel Platform',
     description: 'Enterprise omnichannel inbox for WhatsApp, Instagram, and more',
 };
+
+const themeInitScript = `
+(function() {
+    try {
+        var t = localStorage.getItem('theme');
+        if (!t) t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        if (t === 'dark') document.documentElement.classList.add('dark');
+    } catch (e) {}
+})();
+`;
 
 export default function RootLayout({
     children,
@@ -12,8 +23,14 @@ export default function RootLayout({
     children: React.ReactNode;
 }) {
     return (
-        <html lang="en">
-            <body className="antialiased min-h-screen bg-gray-50">{children}</body>
+        <html lang="en" suppressHydrationWarning>
+            <head>
+                <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+            </head>
+            <body className="antialiased min-h-screen bg-surface-muted">
+                {children}
+                <Toaster />
+            </body>
         </html>
     );
 }

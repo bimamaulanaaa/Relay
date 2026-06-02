@@ -3,12 +3,16 @@ package inbox
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"log"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/jmoiron/sqlx"
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
 	"github.com/bimamaulanaaa/WHY/backend/internal/gateway_wa"
+	"path/filepath"
+	"time"
 )
 
 type Handler struct{}
@@ -21,24 +25,42 @@ func (h *Handler) ListConversations(c *gin.Context) {
 	tenantID := c.GetString("tenant_id")
 	schema := database.FormatTenantSchema(tenantID)
 	channelID := c.Query("channel_id")
+	search := c.Query("search")
 	
+	// Hide conversations whose channel was disconnected — otherwise the
+	// "All Channels" view keeps showing chats from removed/replaced channels
+	// even though the channel selector dropdown no longer lists them.
 	query := `
-		SELECT c.id::text as id, c.external_id, c.status, c.contact_name, c.last_message, c.last_message_at, c.unread_count, ch.type as channel_type, ch.id::text as channel_id, ch.name as channel_name
+		SELECT c.id::text as id, c.external_id, c.status, c.contact_name, c.contact_phone, c.contact_avatar, c.last_message, c.last_message_at, c.unread_count, ch.type as channel_type, ch.id::text as channel_id, ch.name as channel_name
 		FROM ` + schema + `.conversations c
-		JOIN public.channels ch ON c.channel_id = ch.id
+		JOIN public.channels ch ON c.channel_id = ch.id AND ch.tenant_id = $1 AND ch.status = 'CONNECTED'
 	`
-	
-	var rows *sqlx.Rows
-	var err error
-	
+
+	var conditions []string
+	args := []interface{}{tenantID}
+	argIdx := 2
+
 	if channelID != "" {
-		query += " WHERE c.channel_id = $1 "
-		query += " ORDER BY c.last_message_at DESC "
-		rows, err = database.DB.Queryx(query, channelID)
-	} else {
-		query += " ORDER BY c.last_message_at DESC "
-		rows, err = database.DB.Queryx(query)
+		conditions = append(conditions, fmt.Sprintf("c.channel_id = $%d", argIdx))
+		args = append(args, channelID)
+		argIdx++
 	}
+	if search != "" {
+		conditions = append(conditions, fmt.Sprintf("(c.contact_name ILIKE $%d OR c.contact_phone ILIKE $%d)", argIdx, argIdx))
+		args = append(args, "%"+search+"%")
+		argIdx++
+	}
+	
+	if len(conditions) > 0 {
+		query += " WHERE " + conditions[0]
+		for i := 1; i < len(conditions); i++ {
+			query += " AND " + conditions[i]
+		}
+	}
+	
+	query += " ORDER BY c.last_message_at DESC NULLS LAST"
+	
+	rows, err := database.DB.Queryx(query, args...)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch conversations"})
 		return
@@ -88,7 +110,134 @@ func (h *Handler) GetConversation(c *gin.Context) {
 }
 
 type SendReq struct {
-	Content string `json:"content" binding:"required"`
+	Content  string `json:"content"`
+	MsgType  string `json:"msg_type"`
+	MediaURL string `json:"media_url"`
+}
+
+// allowedInboxExt is the extension allowlist for chat-attachment uploads.
+var allowedInboxExt = map[string]bool{
+	".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".webp": true,
+	".mp4": true, ".mov": true, ".webm": true, ".mp3": true, ".m4a": true,
+	".ogg": true, ".pdf": true,
+}
+
+const maxInboxUploadBytes = 25 * 1024 * 1024 // 25 MB
+
+func (h *Handler) UploadFile(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxInboxUploadBytes)
+
+	file, err := c.FormFile("file")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "No file uploaded or file too large"})
+		return
+	}
+	if file.Size > maxInboxUploadBytes {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "File exceeds 25MB limit"})
+		return
+	}
+
+	ext := strings.ToLower(filepath.Ext(file.Filename))
+	if !allowedInboxExt[ext] {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Unsupported file type"})
+		return
+	}
+
+	filename := fmt.Sprintf("%d%s", time.Now().UnixNano(), ext)
+
+	dest := filepath.Join("./uploads", filename)
+	if err := c.SaveUploadedFile(file, dest); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save file"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"url": "/uploads/" + filename})
+}
+
+type StartConvReq struct {
+	Phone     string `json:"phone" binding:"required"`
+	ChannelID string `json:"channel_id" binding:"required"`
+	Name      string `json:"name"`
+}
+
+func (h *Handler) StartConversation(c *gin.Context) {
+	tenantID := c.GetString("tenant_id")
+	schema := database.FormatTenantSchema(tenantID)
+
+	var req StartConvReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	contactName := req.Name
+	if contactName == "" {
+		contactName = req.Phone
+	}
+
+	var convID string
+	err := database.DB.QueryRow(`
+		INSERT INTO `+schema+`.conversations (external_id, channel_id, contact_id, contact_phone, contact_name, status)
+		VALUES ($1, $2, $3, $4, $5, 'OPEN')
+		ON CONFLICT (external_id, channel_id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP
+		RETURNING id
+	`, req.Phone+"@s.whatsapp.net", req.ChannelID, req.Phone, req.Phone, contactName).Scan(&convID)
+
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to start conversation"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"success": true, "conversation_id": convID})
+}
+
+type UpdateConvReq struct {
+	ContactName string `json:"contact_name"`
+	Status      string `json:"status"`
+}
+
+func (h *Handler) UpdateConversation(c *gin.Context) {
+	tenantID := c.GetString("tenant_id")
+	convID := c.Param("id")
+	schema := database.FormatTenantSchema(tenantID)
+
+	var req UpdateConvReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	var updates []string
+	var args []interface{}
+	argIdx := 1
+
+	if req.ContactName != "" {
+		updates = append(updates, fmt.Sprintf("contact_name = $%d, is_name_manual = true", argIdx))
+		args = append(args, req.ContactName)
+		argIdx++
+	}
+
+	if req.Status != "" {
+		updates = append(updates, fmt.Sprintf("status = $%d", argIdx))
+		args = append(args, req.Status)
+		argIdx++
+	}
+
+	if len(updates) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Nothing to update"})
+		return
+	}
+
+	args = append(args, convID)
+	query := fmt.Sprintf("UPDATE %s.conversations SET %s, updated_at = CURRENT_TIMESTAMP WHERE id = $%d", schema, strings.Join(updates, ", "), argIdx)
+
+	_, err := database.DB.Exec(query, args...)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update conversation"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
 func (h *Handler) SendMessage(c *gin.Context) {
@@ -128,19 +277,25 @@ func (h *Handler) SendMessage(c *gin.Context) {
 		if deviceID == "" {
 			deviceID = "tenant-" + tenantID // fallback
 		}
-		if err := gateway_wa.SendMessage(conv.ExternalID, req.Content, "", deviceID); err != nil {
+		if err := gateway_wa.SendMessage(conv.ExternalID, req.Content, req.MediaURL, deviceID); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to send to GoWA"})
 			return
 		}
 	}
 
 	// Save Outbound Message
+	msgType := req.MsgType
+	if msgType == "" {
+		msgType = "TEXT"
+	}
+
 	_, err = database.DB.Exec(`
-		INSERT INTO `+schema+`.messages (conversation_id, direction, content, timestamp)
-		VALUES ($1, 'OUTBOUND', $2, CURRENT_TIMESTAMP)
-	`, convID, req.Content)
+		INSERT INTO `+schema+`.messages (conversation_id, direction, msg_type, content, media_url, timestamp)
+		VALUES ($1, 'OUTBOUND', $2, $3, $4, CURRENT_TIMESTAMP)
+	`, convID, msgType, req.Content, req.MediaURL)
 
 	if err != nil {
+		log.Printf("[SendMessage] DB Error: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save message"})
 		return
 	}

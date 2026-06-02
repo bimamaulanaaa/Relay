@@ -3,20 +3,20 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { MessageSquare, LayoutDashboard, Settings, LogOut, Blocks, Bot } from 'lucide-react';
+import { MessageSquare, LayoutDashboard, LogOut, Blocks, Bot, Sun, Moon } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { applyTheme, getStoredTheme, type Theme } from '@/lib/theme';
 
 export default function Sidebar() {
     const pathname = usePathname();
     const router = useRouter();
     const [workspace, setWorkspace] = useState<any>(null);
-    const [agent, setAgent] = useState<any>(null);
+    const [theme, setTheme] = useState<Theme>('light');
 
     useEffect(() => {
         const wsStr = localStorage.getItem('workspace');
-        const agStr = localStorage.getItem('agent');
         if (wsStr) setWorkspace(JSON.parse(wsStr));
-        if (agStr) setAgent(JSON.parse(agStr));
+        setTheme(getStoredTheme());
     }, []);
 
     const handleLogout = () => {
@@ -24,6 +24,12 @@ export default function Sidebar() {
         localStorage.removeItem('workspace');
         localStorage.removeItem('agent');
         router.push('/login');
+    };
+
+    const toggleTheme = () => {
+        const next: Theme = theme === 'dark' ? 'light' : 'dark';
+        applyTheme(next);
+        setTheme(next);
     };
 
     const menu = [
@@ -34,12 +40,14 @@ export default function Sidebar() {
     ];
 
     return (
-        <div className="w-16 md:w-64 h-screen bg-gray-900 text-white flex flex-col transition-all duration-300 shrink-0">
-            <div className="h-16 flex items-center justify-center md:justify-start md:px-6 border-b border-gray-800">
-                <span className="text-xl font-bold tracking-tight text-white hidden md:block">
+        <div className="w-16 md:w-64 h-screen bg-surface text-ink flex flex-col transition-colors duration-300 shrink-0 border-r border-surface-border z-20">
+            <div className="h-20 flex items-center justify-center md:justify-start md:px-6 border-b border-surface-border">
+                <div className="w-9 h-9 rounded-xl bg-brand-500 flex items-center justify-center mr-3 shadow-soft">
+                    <span className="text-sm font-bold text-white">W</span>
+                </div>
+                <span className="text-lg font-semibold tracking-tight text-ink hidden md:block">
                     {workspace?.name || 'WHY'}
                 </span>
-                <span className="text-xl font-bold tracking-tight text-brand-400 md:hidden">WHY</span>
             </div>
 
             <div className="flex-1 py-4 overflow-y-auto overflow-x-hidden">
@@ -51,27 +59,45 @@ export default function Sidebar() {
                                 key={item.href}
                                 href={item.href}
                                 className={cn(
-                                    "flex items-center justify-center md:justify-start px-3 py-3 mx-2 md:mx-0 rounded-lg transition-colors group",
-                                    isActive ? "bg-brand-600 text-white" : "text-gray-400 hover:bg-gray-800 hover:text-white"
+                                    "flex items-center justify-center md:justify-start px-3 py-2.5 rounded-lg transition-colors duration-150 group relative",
+                                    isActive
+                                      ? "bg-brand-50 text-brand-700"
+                                      : "text-ink-soft hover:bg-surface-muted hover:text-ink"
                                 )}
                                 title={item.name}
                             >
-                                <item.icon className={cn("w-5 h-5 flex-shrink-0", isActive ? "text-white" : "text-gray-400 group-hover:text-white")} />
-                                <span className="ml-3 hidden md:block font-medium">{item.name}</span>
+                                <item.icon className={cn("w-5 h-5 flex-shrink-0", isActive ? "text-brand-600" : "text-ink-soft group-hover:text-ink")} />
+                                <span className={cn("ml-3 hidden md:block font-medium text-sm", isActive ? "text-brand-700" : "text-ink-muted group-hover:text-ink")}>
+                                    {item.name}
+                                </span>
+                                {isActive && (
+                                    <div className="absolute left-0 w-1 h-6 bg-brand-500 rounded-r-full md:hidden" />
+                                )}
                             </Link>
                         );
                     })}
                 </nav>
             </div>
 
-            <div className="p-4 border-t border-gray-800">
+            <div className="p-4 border-t border-surface-border space-y-1">
+                <button
+                    onClick={toggleTheme}
+                    className="flex items-center justify-center md:justify-start w-full px-3 py-2.5 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-lg transition-colors"
+                    title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                    aria-label="Toggle theme"
+                >
+                    {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+                    <span className="ml-3 hidden md:block font-medium text-sm">
+                        {theme === 'dark' ? 'Light mode' : 'Dark mode'}
+                    </span>
+                </button>
                 <button
                     onClick={handleLogout}
-                    className="flex items-center justify-center md:justify-start w-full p-2 text-gray-400 hover:text-white hover:bg-gray-800 rounded-lg transition-colors group"
+                    className="flex items-center justify-center md:justify-start w-full px-3 py-2.5 text-ink-soft hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors group"
                     title="Logout"
                 >
                     <LogOut className="w-5 h-5" />
-                    <span className="ml-3 hidden md:block font-medium truncate">Logout</span>
+                    <span className="ml-3 hidden md:block font-medium text-sm">Logout</span>
                 </button>
             </div>
         </div>
