@@ -22,6 +22,7 @@ import (
 	"github.com/bimamaulanaaa/WHY/backend/internal/gateway_wa"
 	"github.com/bimamaulanaaa/WHY/backend/internal/images"
 	"github.com/bimamaulanaaa/WHY/backend/internal/inbox"
+	"github.com/bimamaulanaaa/WHY/backend/internal/integrations"
 	"github.com/bimamaulanaaa/WHY/backend/internal/knowledge"
 	"github.com/bimamaulanaaa/WHY/backend/internal/tenant"
 )
@@ -120,6 +121,23 @@ func main() {
 	// Webhooks (no auth middleware needed, verified separately)
 	r.POST("/webhooks/whatsapp-unofficial", waHandler.HandleWebhook)
 	r.POST("/webhooks/wa-unofficial", waHandler.HandleWebhook) // legacy alias
+
+	// Google OAuth for Workspace integrations (Gmail / Sheets / Docs).
+	// start/status/disconnect are authenticated; /callback is hit by Google's
+	// redirect with only the signed `state` to bind it to a tenant.
+	gIntHandler := integrations.NewHandler()
+	r.GET("/api/integrations/oauth/google/callback", gIntHandler.Callback)
+	intGroup := r.Group("/api/integrations/oauth/google").Use(auth.Middleware())
+	{
+		intGroup.POST("/start", gIntHandler.Start)
+		intGroup.GET("/status", gIntHandler.Status)
+		intGroup.DELETE("/disconnect", gIntHandler.Disconnect)
+	}
+	driveGroup := r.Group("/api/integrations/google/drive").Use(auth.Middleware())
+	{
+		driveGroup.GET("/spreadsheets", gIntHandler.ListSpreadsheets)
+		driveGroup.GET("/documents", gIntHandler.ListDocuments)
+	}
 
 	inboxHandler := inbox.NewHandler()
 	inboxGroup := r.Group("/conversations").Use(auth.Middleware())

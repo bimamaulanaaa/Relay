@@ -67,6 +67,10 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
       AI_DEBOUNCE_SECONDS: "8"
       GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
+      GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:-}"
+      GOOGLE_OAUTH_REDIRECT_URL: "${GOOGLE_OAUTH_REDIRECT_URL:-http://localhost:3000/api/integrations/oauth/google/callback}"
+      FRONTEND_BASE_URL: "${FRONTEND_BASE_URL:-http://localhost:8081}"
+      OAUTH_ENCRYPTION_KEY: "${OAUTH_ENCRYPTION_KEY:-}"
     depends_on:
       - postgres
       - redis

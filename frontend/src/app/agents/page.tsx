@@ -3,9 +3,10 @@
 import { useEffect, useState } from 'react';
 import Sidebar from '@/components/Sidebar';
 import api from '@/lib/api';
+import { cn } from '@/lib/utils';
 import { toast, confirmDialog } from '@/lib/toast';
 import { Bot, Plus, Trash2, Edit2, CheckCircle2, XCircle, Calendar, FileText, Upload, X, Loader2, Info, Globe, ChevronRight, ExternalLink, BookOpen, ImageIcon } from 'lucide-react';
-import { PROVIDERS, PROVIDER_BY_ID, applyCredTemplate, buildToolParameters, type ProviderDef, type ProviderAction } from '@/lib/integrationProviders';
+import { PROVIDERS, PROVIDER_BY_ID, applyCredTemplate, buildToolParameters, scopesForProvider, type ProviderDef, type ProviderAction } from '@/lib/integrationProviders';
 import BrandLogo from '@/components/BrandLogo';
 import ExpandableTextarea from '@/components/ExpandableTextarea';
 
@@ -99,6 +100,22 @@ export default function Agents() {
     const [providerToolDescription, setProviderToolDescription] = useState('');
     const [providerSaving, setProviderSaving] = useState(false);
 
+    // Workspace-level Google OAuth connection, shared across all Google
+    // providers (Gmail/Sheets/Docs). Fetched when a Google provider modal
+    // opens and refreshed after the user returns from the OAuth callback.
+    const [googleConn, setGoogleConn] = useState<{ connected: boolean; email?: string; scopes?: string[] } | null>(null);
+    const [googleAuthLoading, setGoogleAuthLoading] = useState(false);
+
+    // Resource picker (Sheets/Docs) — when the active action declares a
+    // `resource` binding, the operator picks a single Drive file here and its
+    // ID gets baked into the saved integration's URL.
+    type DriveFile = { id: string; name: string; modifiedTime?: string };
+    const [resourceFiles, setResourceFiles] = useState<DriveFile[] | null>(null);
+    const [resourceLoading, setResourceLoading] = useState(false);
+    const [resourceSearch, setResourceSearch] = useState('');
+    const [pickedResource, setPickedResource] = useState<DriveFile | null>(null);
+    const [advancedOpen, setAdvancedOpen] = useState(false);
+
     // Knowledge Base Documents
     const [documents, setDocuments] = useState<Document[]>([]);
     const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
@@ -126,6 +143,108 @@ export default function Agents() {
     useEffect(() => {
         fetchAgents();
     }, []);
+
+    // Handle return from Google OAuth callback: ?connected=google&email=... or ?error=...
+    // Backend redirects here after the consent flow finishes.
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('connected') === 'google') {
+            const email = params.get('email') || '';
+            toast.success(email ? `Connected ${email}` : 'Google account connected');
+            fetchGoogleConn();
+            const url = new URL(window.location.href);
+            url.searchParams.delete('connected');
+            url.searchParams.delete('email');
+            window.history.replaceState({}, '', url.toString());
+        } else if (params.get('error')) {
+            toast.error(`Google connect failed: ${params.get('error')}`);
+            const url = new URL(window.location.href);
+            url.searchParams.delete('error');
+            window.history.replaceState({}, '', url.toString());
+        }
+    }, []);
+
+    // Refresh Google connection status whenever a Google provider modal opens.
+    useEffect(() => {
+        if (activeProvider?.oauthProvider === 'google') {
+            fetchGoogleConn();
+        }
+    }, [activeProvider]);
+
+    const fetchGoogleConn = async () => {
+        try {
+            const res = await api.get('/api/integrations/oauth/google/status');
+            setGoogleConn(res.data);
+        } catch {
+            setGoogleConn({ connected: false });
+        }
+    };
+
+    const startGoogleAuth = async (scopes: string[]) => {
+        setGoogleAuthLoading(true);
+        try {
+            const res = await api.post('/api/integrations/oauth/google/start', { scopes });
+            if (res.data?.auth_url) {
+                window.location.href = res.data.auth_url;
+                return;
+            }
+            toast.error('Server did not return an authorization URL');
+        } catch (err: any) {
+            toast.error(err?.response?.data?.error || 'Failed to start Google authorization');
+        } finally {
+            setGoogleAuthLoading(false);
+        }
+    };
+
+    const disconnectGoogle = async () => {
+        if (!(await confirmDialog({ message: 'Disconnect the workspace Google account? Any integrations relying on it will stop working until reconnected.', danger: true }))) return;
+        try {
+            await api.delete('/api/integrations/oauth/google/disconnect');
+            setGoogleConn({ connected: false });
+            toast.success('Google account disconnected');
+        } catch {
+            toast.error('Failed to disconnect');
+        }
+    };
+
+    // Drive resource picker — fetches the operator's spreadsheets / docs when
+    // the active action declares a `resource` binding.
+    const fetchResources = async (kind: 'spreadsheet' | 'document', q?: string) => {
+        setResourceLoading(true);
+        try {
+            const endpoint = kind === 'spreadsheet' ? 'spreadsheets' : 'documents';
+            const res = await api.get(`/api/integrations/google/drive/${endpoint}${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+            setResourceFiles(res.data?.files || []);
+        } catch (err: any) {
+            // 403 with error=drive_scope_missing → render the Grant button
+            // instead of a list. Other errors fall back to empty list.
+            if (err?.response?.status === 403 && err?.response?.data?.error === 'drive_scope_missing') {
+                setResourceFiles(null);
+            } else {
+                setResourceFiles([]);
+                toast.error(err?.response?.data?.error || 'Failed to load Drive files');
+            }
+        } finally {
+            setResourceLoading(false);
+        }
+    };
+
+    // Reset + refetch resources whenever the active action changes to one
+    // that needs a picker, and we have a Google connection with Drive scope.
+    useEffect(() => {
+        if (!activeAction?.resource) {
+            setResourceFiles(null);
+            setPickedResource(null);
+            setResourceSearch('');
+            return;
+        }
+        if (googleConn?.connected && (googleConn.scopes || []).includes('https://www.googleapis.com/auth/drive.metadata.readonly')) {
+            fetchResources(activeAction.resource.kind);
+        }
+        setPickedResource(null);
+        setResourceSearch('');
+    }, [activeAction, googleConn]);
 
     useEffect(() => {
         let interval: any;
@@ -570,21 +689,55 @@ export default function Agents() {
         if (activeAction.body_transform) config.body_transform = activeAction.body_transform;
 
         const credentials: Record<string, any> = {};
-        if (activeAction.bearer_from) {
+        if (activeProvider.oauthProvider === 'google') {
+            // Static credentials aren't used for Google providers — the broker
+            // resolves a fresh access token from the workspace's OAuth
+            // connection at runtime. Record auth_type so executeHTTPTool's
+            // preprocessing knows to do the swap.
+            if (!googleConn?.connected) {
+                toast.error('Connect a Google account before saving this tool.');
+                return;
+            }
+            const required = activeAction.scopes || [];
+            const missing = required.filter(s => !(googleConn.scopes || []).includes(s));
+            if (missing.length > 0) {
+                toast.error(`Missing Google permission${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}. Click "Grant permission" first.`);
+                return;
+            }
+            credentials.auth_type = 'google_oauth';
+        } else if (activeAction.bearer_from) {
             credentials.auth_type = 'bearer';
             credentials.token = providerCreds[activeAction.bearer_from] || '';
+        }
+
+        // Resource picker: bake the chosen resource ID into the URL as a
+        // literal (replacing the {{spreadsheetId}}/{{documentId}} placeholder)
+        // and strip that parameter out of the AI-facing schema. The AI never
+        // sees the ID; the tool is permanently scoped to this resource.
+        let toolParams = activeAction.parameters;
+        let displayName = `${activeProvider.name} · ${activeAction.name}`;
+        if (activeAction.resource) {
+            if (!pickedResource) {
+                toast.error(`Pick a ${activeAction.resource.kind} first.`);
+                setProviderSaving(false);
+                return;
+            }
+            const paramName = activeAction.resource.parameterFromPicker;
+            config.url = (config.url as string).replace(`{{${paramName}}}`, encodeURIComponent(pickedResource.id));
+            toolParams = activeAction.parameters.filter(p => p.name !== paramName);
+            displayName = `${activeProvider.name} · ${activeAction.name} · ${pickedResource.name}`;
         }
 
         setProviderSaving(true);
         try {
             await api.post(`/agents/${currentAgent.id}/integrations`, {
                 type: activeProvider.id,
-                name: `${activeProvider.name} · ${activeAction.name}`,
+                name: displayName,
                 config,
                 credentials,
                 tool_name: providerToolName.trim().replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase(),
                 tool_description: providerToolDescription.trim() || activeAction.description,
-                tool_parameters: buildToolParameters(activeAction.parameters),
+                tool_parameters: buildToolParameters(toolParams),
                 permissions: 'read_write',
             });
             closeProviderConfig();
@@ -1568,8 +1721,101 @@ export default function Agents() {
                                 <p className="text-[11px] text-ink-soft font-medium mt-2 leading-snug">{activeAction.description}</p>
                             </div>
 
-                            {/* Credentials */}
-                            {activeProvider.credentialFields.length > 0 && (
+                            {/* Connection — OAuth providers use a workspace-level account.
+                                Non-OAuth providers fall through to the static credential inputs. */}
+                            {activeProvider.oauthProvider === 'google' ? (
+                                <div className="space-y-3 pt-2 border-t border-surface-border">
+                                    <h4 className="text-xs font-bold text-brand-600 uppercase tracking-widest pt-3">Google Connection</h4>
+                                    {!googleConn ? (
+                                        <div className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl text-xs text-ink-soft font-medium">Checking connection…</div>
+                                    ) : !googleConn.connected ? (
+                                        <div className="space-y-3">
+                                            <div className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl text-xs text-ink-soft leading-relaxed">
+                                                No Google account is connected to this workspace yet. Sign in with the Google account this agent should act on behalf of. You'll be asked to grant only the permissions needed for "{activeAction.name}" ({(activeAction.scopes || []).length} requested).
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => startGoogleAuth(activeAction.scopes || [])}
+                                                disabled={googleAuthLoading}
+                                                className="w-full px-4 py-3 bg-white hover:bg-surface-muted disabled:bg-surface-sunken border border-surface-border rounded-xl text-sm font-bold text-ink active:scale-[0.99] transition-all flex items-center justify-center gap-3 shadow-soft"
+                                            >
+                                                {googleAuthLoading ? (
+                                                    <><Loader2 className="w-4 h-4 animate-spin" /> Opening Google…</>
+                                                ) : (
+                                                    <>Connect Google Account</>
+                                                )}
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-3">
+                                            <div className="px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-3">
+                                                <CheckCircle2 className="w-4 h-4 text-emerald-700 mt-0.5 flex-shrink-0" />
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="text-xs font-bold text-emerald-700 uppercase tracking-widest">Connected</div>
+                                                    <div className="text-sm font-semibold text-ink truncate">{googleConn.email}</div>
+                                                    <div className="text-[11px] text-ink-soft font-medium mt-0.5">
+                                                        {(googleConn.scopes?.length || 0)} permission{(googleConn.scopes?.length || 0) === 1 ? '' : 's'} granted
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            {(() => {
+                                                const required = activeAction.scopes || [];
+                                                const missing = required.filter(s => !(googleConn.scopes || []).includes(s));
+                                                if (missing.length === 0) {
+                                                    return (
+                                                        <div className="px-4 py-2.5 bg-surface-muted border border-surface-border rounded-xl text-[11px] text-ink-soft font-medium">
+                                                            This action's required permission is already granted.
+                                                        </div>
+                                                    );
+                                                }
+                                                return (
+                                                    <div className="space-y-2">
+                                                        <div className="px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-xl">
+                                                            <div className="flex items-start gap-2">
+                                                                <Info className="w-4 h-4 text-amber-700 mt-0.5 flex-shrink-0" />
+                                                                <div className="text-[11px] text-amber-900 font-medium leading-relaxed">
+                                                                    <span className="font-bold">"{activeAction.name}" needs additional permission{missing.length > 1 ? 's' : ''}:</span>
+                                                                    <ul className="mt-1 ml-3 list-disc font-mono text-[10px]">
+                                                                        {missing.map(s => <li key={s}>{s.replace('https://www.googleapis.com/auth/', '')}</li>)}
+                                                                    </ul>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => startGoogleAuth(required)}
+                                                            disabled={googleAuthLoading}
+                                                            className="w-full px-4 py-3 bg-brand-600 hover:bg-brand-500 disabled:bg-surface-sunken text-white text-sm font-bold rounded-xl transition-all active:scale-[0.99] flex items-center justify-center gap-2"
+                                                        >
+                                                            {googleAuthLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                                                            Grant permission
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })()}
+
+                                            <div className="flex gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => startGoogleAuth(scopesForProvider(activeProvider))}
+                                                    disabled={googleAuthLoading}
+                                                    className="flex-1 px-3 py-2 text-[11px] font-bold text-ink-soft hover:text-ink hover:bg-surface-muted border border-surface-border rounded-lg transition-all uppercase tracking-widest"
+                                                >
+                                                    Reauthorize
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={disconnectGoogle}
+                                                    className="flex-1 px-3 py-2 text-[11px] font-bold text-red-600 hover:bg-red-50 border border-red-200 rounded-lg transition-all uppercase tracking-widest"
+                                                >
+                                                    Disconnect
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            ) : activeProvider.credentialFields.length > 0 ? (
                                 <div className="space-y-4 pt-2 border-t border-surface-border">
                                     <h4 className="text-xs font-bold text-brand-600 uppercase tracking-widest pt-3">Credentials</h4>
                                     {activeProvider.credentialFields.map(f => (
@@ -1590,47 +1836,168 @@ export default function Agents() {
                                         </div>
                                     ))}
                                 </div>
-                            )}
+                            ) : null}
 
-                            {/* Tool naming */}
-                            <div className="pt-2 border-t border-surface-border space-y-4">
-                                <h4 className="text-xs font-bold text-brand-600 uppercase tracking-widest pt-3">Tool Identity</h4>
-                                <div>
-                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Tool Name (function name) <span className="text-brand-500">*</span></label>
-                                    <input
-                                        value={providerToolName}
-                                        onChange={e => setProviderToolName(e.target.value.replace(/[^a-z0-9_]/gi, '_').toLowerCase())}
-                                        className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Description (for the AI)</label>
-                                    <textarea
-                                        value={providerToolDescription}
-                                        onChange={e => setProviderToolDescription(e.target.value)}
-                                        rows={2}
-                                        className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium text-sm resize-none custom-scrollbar"
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Parameters preview */}
-                            <div className="pt-2 border-t border-surface-border">
-                                <h4 className="text-xs font-bold text-brand-600 uppercase tracking-widest pt-3 mb-3">Parameters the AI will extract</h4>
-                                {activeAction.parameters.length === 0 ? (
-                                    <p className="text-[11px] text-ink-soft font-medium">This action takes no parameters.</p>
-                                ) : (
-                                    <div className="space-y-2">
-                                        {activeAction.parameters.map(p => (
-                                            <div key={p.name} className="p-3 bg-surface-muted border border-surface-border rounded-xl">
-                                                <div className="flex items-center gap-2 mb-1">
-                                                    <span className="font-mono text-xs font-bold text-ink">{p.name}</span>
-                                                    <span className="text-[10px] font-bold text-brand-600 bg-brand-500/10 px-1.5 py-0.5 rounded uppercase">{p.type}</span>
-                                                    {p.required && <span className="text-[10px] font-bold text-red-600 uppercase tracking-widest">Required</span>}
+                            {/* Resource picker — only shown for actions that declare a `resource` binding
+                                (Sheets/Docs). The picked file's ID gets baked into the URL on save and
+                                that parameter is hidden from the AI's tool schema. */}
+                            {activeAction.resource && activeProvider.oauthProvider === 'google' && googleConn?.connected && (() => {
+                                const hasDrive = (googleConn.scopes || []).includes('https://www.googleapis.com/auth/drive.metadata.readonly');
+                                const kind = activeAction.resource.kind;
+                                const label = kind === 'spreadsheet' ? 'Spreadsheet' : 'Document';
+                                return (
+                                    <div className="space-y-3 pt-2 border-t border-surface-border">
+                                        <div className="flex items-center justify-between pt-3">
+                                            <h4 className="text-xs font-bold text-brand-600 uppercase tracking-widest">{label} to use <span className="text-brand-500">*</span></h4>
+                                            {hasDrive && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => fetchResources(kind, resourceSearch)}
+                                                    className="text-[10px] font-bold text-ink-soft hover:text-ink uppercase tracking-widest"
+                                                    title="Refresh list"
+                                                >
+                                                    Refresh
+                                                </button>
+                                            )}
+                                        </div>
+                                        {!hasDrive ? (
+                                            <div className="space-y-2">
+                                                <div className="px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2">
+                                                    <Info className="w-4 h-4 text-amber-700 mt-0.5 flex-shrink-0" />
+                                                    <div className="text-[11px] text-amber-900 font-medium leading-relaxed">
+                                                        To pick a {kind} from your Drive, grant <span className="font-mono">drive.metadata.readonly</span> (lists file names only — never reads contents).
+                                                    </div>
                                                 </div>
-                                                <p className="text-[11px] text-ink-soft leading-snug">{p.description}</p>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => startGoogleAuth(activeAction.scopes || [])}
+                                                    disabled={googleAuthLoading}
+                                                    className="w-full px-4 py-3 bg-brand-600 hover:bg-brand-500 disabled:bg-surface-sunken text-white text-sm font-bold rounded-xl transition-all active:scale-[0.99] flex items-center justify-center gap-2"
+                                                >
+                                                    {googleAuthLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                                                    Grant Drive permission
+                                                </button>
                                             </div>
-                                        ))}
+                                        ) : (
+                                            <div className="space-y-2">
+                                                {pickedResource && (
+                                                    <div className="px-3 py-2.5 bg-brand-50 border border-brand-200 rounded-xl flex items-center justify-between gap-2">
+                                                        <div className="min-w-0 flex-1">
+                                                            <div className="text-[10px] font-bold text-brand-700 uppercase tracking-widest">Selected</div>
+                                                            <div className="text-sm font-semibold text-ink truncate">{pickedResource.name}</div>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setPickedResource(null)}
+                                                            className="text-[10px] font-bold text-ink-soft hover:text-red-600 uppercase tracking-widest"
+                                                        >
+                                                            Clear
+                                                        </button>
+                                                    </div>
+                                                )}
+                                                <input
+                                                    type="text"
+                                                    placeholder={`Search ${label.toLowerCase()}s by name…`}
+                                                    value={resourceSearch}
+                                                    onChange={e => {
+                                                        const v = e.target.value;
+                                                        setResourceSearch(v);
+                                                        fetchResources(kind, v);
+                                                    }}
+                                                    className="w-full px-4 py-2.5 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink text-sm placeholder:text-ink-faint"
+                                                />
+                                                <div className="max-h-48 overflow-y-auto custom-scrollbar border border-surface-border rounded-xl divide-y divide-surface-border">
+                                                    {resourceLoading ? (
+                                                        <div className="px-3 py-3 text-[11px] text-ink-soft font-medium flex items-center gap-2">
+                                                            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading…
+                                                        </div>
+                                                    ) : !resourceFiles || resourceFiles.length === 0 ? (
+                                                        <div className="px-3 py-3 text-[11px] text-ink-soft font-medium">
+                                                            No {label.toLowerCase()}s found. Create one in Google {label === 'Spreadsheet' ? 'Sheets' : 'Docs'} first, then refresh.
+                                                        </div>
+                                                    ) : (
+                                                        resourceFiles.map(f => (
+                                                            <button
+                                                                key={f.id}
+                                                                type="button"
+                                                                onClick={() => setPickedResource(f)}
+                                                                className={cn(
+                                                                    "w-full text-left px-3 py-2.5 hover:bg-surface-muted transition-colors flex items-center justify-between gap-3",
+                                                                    pickedResource?.id === f.id && "bg-brand-50"
+                                                                )}
+                                                            >
+                                                                <span className="text-sm font-medium text-ink truncate">{f.name}</span>
+                                                                {pickedResource?.id === f.id && <CheckCircle2 className="w-4 h-4 text-brand-600 flex-shrink-0" />}
+                                                            </button>
+                                                        ))
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })()}
+
+                            {/* Advanced settings — Tool Identity + Parameters preview, hidden by default.
+                                Defaults are auto-derived from the action; most operators never need to look here. */}
+                            <div className="pt-2 border-t border-surface-border">
+                                <button
+                                    type="button"
+                                    onClick={() => setAdvancedOpen(v => !v)}
+                                    className="w-full pt-3 flex items-center justify-between text-xs font-bold text-ink-soft uppercase tracking-widest hover:text-ink transition-colors"
+                                >
+                                    <span>Advanced</span>
+                                    <ChevronRight className={cn("w-4 h-4 transition-transform", advancedOpen && "rotate-90")} />
+                                </button>
+                                {advancedOpen && (
+                                    <div className="mt-4 space-y-4">
+                                        <div>
+                                            <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Tool name (function name) <span className="text-brand-500">*</span></label>
+                                            <input
+                                                value={providerToolName}
+                                                onChange={e => setProviderToolName(e.target.value.replace(/[^a-z0-9_]/gi, '_').toLowerCase())}
+                                                className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm"
+                                            />
+                                            <p className="text-[11px] text-ink-soft mt-1.5 font-medium">The identifier the LLM uses to call this tool. Auto-set from the action; only change if you have duplicate names.</p>
+                                        </div>
+                                        <div>
+                                            <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Description (for the AI)</label>
+                                            <textarea
+                                                value={providerToolDescription}
+                                                onChange={e => setProviderToolDescription(e.target.value)}
+                                                rows={2}
+                                                placeholder={activeAction.description}
+                                                className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium text-sm resize-none custom-scrollbar placeholder:text-ink-faint"
+                                            />
+                                            <p className="text-[11px] text-ink-soft mt-1.5 font-medium">Helps the AI decide when to invoke this tool. Leave blank to use the action's default.</p>
+                                        </div>
+                                        {(() => {
+                                            // Hide the parameter the picker captures — the AI doesn't see it.
+                                            const visibleParams = activeAction.resource
+                                                ? activeAction.parameters.filter(p => p.name !== activeAction.resource!.parameterFromPicker)
+                                                : activeAction.parameters;
+                                            return (
+                                                <div>
+                                                    <div className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Parameters the AI will extract</div>
+                                                    {visibleParams.length === 0 ? (
+                                                        <p className="text-[11px] text-ink-soft font-medium">This action takes no parameters from the AI.</p>
+                                                    ) : (
+                                                        <div className="space-y-2">
+                                                            {visibleParams.map(p => (
+                                                                <div key={p.name} className="p-3 bg-surface-muted border border-surface-border rounded-xl">
+                                                                    <div className="flex items-center gap-2 mb-1">
+                                                                        <span className="font-mono text-xs font-bold text-ink">{p.name}</span>
+                                                                        <span className="text-[10px] font-bold text-brand-600 bg-brand-500/10 px-1.5 py-0.5 rounded uppercase">{p.type}</span>
+                                                                        {p.required && <span className="text-[10px] font-bold text-red-600 uppercase tracking-widest">Required</span>}
+                                                                    </div>
+                                                                    <p className="text-[11px] text-ink-soft leading-snug">{p.description}</p>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })()}
                                     </div>
                                 )}
                             </div>

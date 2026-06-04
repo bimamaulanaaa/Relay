@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
+	"github.com/bimamaulanaaa/WHY/backend/internal/integrations"
 	"github.com/bimamaulanaaa/WHY/backend/internal/knowledge"
 	"github.com/bimamaulanaaa/WHY/backend/internal/llm"
 )
@@ -498,7 +499,11 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 					logToolCall(tenantSchema, convID, sendImageToolName, true)
 				default:
 					if integ, ok := integrationMap[tc.Function.Name]; ok {
-						toolResult = executeHTTPTool(integ.Config, integ.Credentials, tc.Function.Arguments)
+						// resolveOAuthCreds swaps auth_type:"google_oauth"
+						// for a fresh bearer token from the tenant's Google
+						// connection. Pass-through for any other auth type.
+						resolvedCreds := resolveOAuthCreds(tenantID, integ.Credentials)
+						toolResult = executeHTTPTool(integ.Config, resolvedCreds, tc.Function.Arguments)
 						logToolCall(tenantSchema, convID, tc.Function.Name, true)
 					} else {
 						logToolCall(tenantSchema, convID, tc.Function.Name, false)
@@ -732,6 +737,34 @@ func escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, re
 	} else {
 		log.Printf("[Escalation:%s] ✅ Human operator notified at %s", tenantID, fallbackNumber)
 	}
+}
+
+// resolveOAuthCreds swaps an `auth_type:"google_oauth"` credentials blob for a
+// regular bearer one by looking up the tenant's connected Google account and
+// refreshing the access token if it's near expiry. Anything else passes through
+// unchanged. Failure is fail-closed: an empty bearer token reaches Google and
+// surfaces as a 401 in the tool result instead of a silent stale token.
+func resolveOAuthCreds(tenantID string, raw []byte) []byte {
+	if len(raw) == 0 {
+		return raw
+	}
+	var m map[string]interface{}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return raw
+	}
+	if t, _ := m["auth_type"].(string); t != "google_oauth" {
+		return raw
+	}
+	token, err := integrations.GoogleAccessTokenForTenant(tenantID)
+	if err != nil {
+		log.Printf("[oauth/google] resolve for tenant %s failed: %v", tenantID, err)
+		token = ""
+	}
+	resolved, _ := json.Marshal(map[string]string{
+		"auth_type": "bearer",
+		"token":     token,
+	})
+	return resolved
 }
 
 // executeHTTPTool builds and fires an HTTP request based on integration config.
@@ -1104,6 +1137,10 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 			log.Printf("[Orchestrator:%s] Agent '%s' requested %d tool call(s)", tenantID, agent.Name, len(replyMsg.ToolCalls))
 			messages = append(messages, replyMsg)
 
+			// Multi-tool-call protocol: append exactly one tool message per id.
+			// Specialists in orchestration mode don't get HTTP integration
+			// tools (those live in single-agent mode only), so no
+			// resolveOAuthCreds wrapping here.
 			escalated := false
 			for _, tc := range replyMsg.ToolCalls {
 				log.Printf("[Orchestrator:%s]   tool[%s]: %s", tenantID, tc.ID, tc.Function.Name)
