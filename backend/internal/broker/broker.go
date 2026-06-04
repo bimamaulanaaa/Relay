@@ -468,54 +468,58 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 		}
 
 		if len(replyMsg.ToolCalls) > 0 {
-			tc := replyMsg.ToolCalls[0]
-			log.Printf("[AI:%s] LLM requested tool call: %s(%s)", tenantID, tc.Function.Name, tc.Function.Arguments)
+			log.Printf("[AI:%s] LLM requested %d tool call(s)", tenantID, len(replyMsg.ToolCalls))
 			llmMessages = append(llmMessages, replyMsg)
 
-			// Built-in escalation first: fire and bail. No further text reply
-			// goes to the customer — escalateToHuman pings the operator at
-			// the channel's fallback_number and a human takes over silently.
-			if tc.Function.Name == escalateToolName {
-				reason := parseEscalateReason(tc.Function.Arguments)
-				log.Printf("[AI:%s] escalate_to_human called for conv %s: %s", tenantID, convID, reason)
-				escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, "Single Agent mode - "+reason)
+			// OpenAI protocol: an assistant message carrying N tool_calls MUST
+			// be followed by N tool messages keyed by tool_call_id. Skipping
+			// any (e.g. only dispatching ToolCalls[0]) causes the next
+			// /chat/completions call to fail with 400 invalid_request_error
+			// — "tool_call_ids did not have response messages". Dispatch every
+			// call in order, appending exactly one tool message per id.
+			shouldReturn := false
+			for _, tc := range replyMsg.ToolCalls {
+				log.Printf("[AI:%s]   tool[%s]: %s(%s)", tenantID, tc.ID, tc.Function.Name, tc.Function.Arguments)
+
+				var toolResult string
+				switch {
+				case tc.Function.Name == escalateToolName:
+					// Fire escalation and flag for early return after the rest
+					// of the tool messages are appended (otherwise the
+					// in-memory llmMessages history is left dangling, but
+					// since we never reuse it after return that's fine).
+					reason := parseEscalateReason(tc.Function.Arguments)
+					log.Printf("[AI:%s] escalate_to_human called for conv %s: %s", tenantID, convID, reason)
+					escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, "Single Agent mode - "+reason)
+					toolResult = `{"escalated": true}`
+					shouldReturn = true
+				case tc.Function.Name == sendImageToolName:
+					toolResult = executeSendImageTool(tenantID, tenantSchema, convID, agentID, agent.Name, customerPhone, actualDeviceID, tc.Function.Arguments)
+					logToolCall(tenantSchema, convID, sendImageToolName, true)
+				default:
+					if integ, ok := integrationMap[tc.Function.Name]; ok {
+						toolResult = executeHTTPTool(integ.Config, integ.Credentials, tc.Function.Arguments)
+						logToolCall(tenantSchema, convID, tc.Function.Name, true)
+					} else {
+						logToolCall(tenantSchema, convID, tc.Function.Name, false)
+						toolResult = `{"error": "unknown tool"}`
+					}
+				}
+
+				llmMessages = append(llmMessages, llm.Message{
+					Role:       "tool",
+					Content:    toolResult,
+					ToolCallID: tc.ID,
+					Name:       tc.Function.Name,
+				})
+			}
+
+			if shouldReturn {
+				// Escalation already notified the operator; suppress the AI's
+				// follow-up text reply to the customer entirely.
 				return
 			}
-
-			// Built-in image send: dispatch then continue the loop (LLM may
-			// follow up with a text reply after the image is delivered).
-			if tc.Function.Name == sendImageToolName {
-				toolResult := executeSendImageTool(tenantID, tenantSchema, convID, agentID, agent.Name, customerPhone, actualDeviceID, tc.Function.Arguments)
-				logToolCall(tenantSchema, convID, sendImageToolName, true)
-				llmMessages = append(llmMessages, llm.Message{
-					Role:       "tool",
-					Content:    toolResult,
-					ToolCallID: tc.ID,
-					Name:       tc.Function.Name,
-				})
-				continue
-			}
-
-			if integ, ok := integrationMap[tc.Function.Name]; ok {
-				toolResult := executeHTTPTool(integ.Config, integ.Credentials, tc.Function.Arguments)
-				logToolCall(tenantSchema, convID, tc.Function.Name, true)
-				llmMessages = append(llmMessages, llm.Message{
-					Role:       "tool",
-					Content:    toolResult,
-					ToolCallID: tc.ID,
-					Name:       tc.Function.Name,
-				})
-				continue
-			} else {
-				logToolCall(tenantSchema, convID, tc.Function.Name, false)
-				llmMessages = append(llmMessages, llm.Message{
-					Role:       "tool",
-					Content:    `{"error": "unknown tool"}`,
-					ToolCallID: tc.ID,
-					Name:       tc.Function.Name,
-				})
-				continue
-			}
+			continue
 		}
 
 		finalReply = replyMsg.Content
@@ -1092,84 +1096,73 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 			return ""
 		}
 
-		// Handle tool calls
+		// Handle tool calls. See processAIAutoReply for the protocol note: an
+		// assistant message with N tool_calls MUST be followed by N tool
+		// messages keyed by tool_call_id, else the next /chat/completions POST
+		// returns 400.
 		if len(replyMsg.ToolCalls) > 0 {
-			tc := replyMsg.ToolCalls[0]
-			log.Printf("[Orchestrator:%s] Agent '%s' requested tool: %s", tenantID, agent.Name, tc.Function.Name)
-
+			log.Printf("[Orchestrator:%s] Agent '%s' requested %d tool call(s)", tenantID, agent.Name, len(replyMsg.ToolCalls))
 			messages = append(messages, replyMsg)
 
-			if tc.Function.Name == sendImageToolName {
-				toolResult := executeSendImageTool(tenantID, tenantSchema, convID, agent.ID, agent.Name, customerPhone, deviceID, tc.Function.Arguments)
-				logToolCall(tenantSchema, convID, sendImageToolName, true)
+			escalated := false
+			for _, tc := range replyMsg.ToolCalls {
+				log.Printf("[Orchestrator:%s]   tool[%s]: %s", tenantID, tc.ID, tc.Function.Name)
+
+				var toolResult string
+				switch {
+				case tc.Function.Name == escalateToolName:
+					// Specialist escalation: bail to the legacy sentinel so
+					// processOrchestration's "couldn't answer" path fires
+					// escalateToHuman exactly once with channel context.
+					reason := parseEscalateReason(tc.Function.Arguments)
+					log.Printf("[Orchestrator:%s] Agent '%s' called escalate_to_human: %s", tenantID, agent.Name, reason)
+					toolResult = `{"escalated": true}`
+					escalated = true
+				case tc.Function.Name == sendImageToolName:
+					toolResult = executeSendImageTool(tenantID, tenantSchema, convID, agent.ID, agent.Name, customerPhone, deviceID, tc.Function.Arguments)
+					logToolCall(tenantSchema, convID, sendImageToolName, true)
+				case tc.Function.Name == "ask_other_agent":
+					logToolCall(tenantSchema, convID, "ask_other_agent", true)
+					var args struct {
+						AgentName string `json:"agent_name"`
+						Question  string `json:"question"`
+					}
+					json.Unmarshal([]byte(tc.Function.Arguments), &args)
+
+					var subAgent *agentInfo
+					for j := range allAgents {
+						if strings.EqualFold(allAgents[j].Name, args.AgentName) {
+							subAgent = &allAgents[j]
+							break
+						}
+					}
+
+					if subAgent != nil {
+						log.Printf("[Orchestrator:%s] Inter-agent call: '%s' → '%s' question: '%s'", tenantID, agent.Name, subAgent.Name, args.Question)
+						subMessages := []llm.Message{{Role: "user", Content: args.Question}}
+						toolResult = executeSpecialistAgent(tenantID, tenantSchema, subAgent, allAgents, subMessages, args.Question, depth+1, "", "", "")
+						if toolResult == "" || toolResult == "LOW_CONFIDENCE_FALLBACK" {
+							toolResult = "The agent could not provide an answer to this question."
+						}
+					} else {
+						toolResult = fmt.Sprintf("Agent '%s' was not found.", args.AgentName)
+					}
+				default:
+					toolResult = `{"error": "unknown tool"}`
+				}
+
 				messages = append(messages, llm.Message{
 					Role:       "tool",
 					Content:    toolResult,
 					ToolCallID: tc.ID,
 					Name:       tc.Function.Name,
 				})
-				continue
 			}
 
-			// Built-in escalation: bail out with the legacy sentinel so the
-			// orchestration parent's existing "specialist couldn't answer"
-			// path takes over and calls escalateToHuman with the right channel
-			// context. This avoids threading channelID/channelType all the way
-			// down into the specialist for a single call site.
-			if tc.Function.Name == escalateToolName {
-				reason := parseEscalateReason(tc.Function.Arguments)
-				log.Printf("[Orchestrator:%s] Agent '%s' called escalate_to_human: %s", tenantID, agent.Name, reason)
+			if escalated {
 				return "LOW_CONFIDENCE_FALLBACK"
 			}
-
-			if tc.Function.Name == "ask_other_agent" {
-				logToolCall(tenantSchema, convID, "ask_other_agent", true)
-				// Parse the tool call arguments
-				var args struct {
-					AgentName string `json:"agent_name"`
-					Question  string `json:"question"`
-				}
-				json.Unmarshal([]byte(tc.Function.Arguments), &args)
-
-				// Find the target agent
-				var subAgent *agentInfo
-				for j := range allAgents {
-					if strings.EqualFold(allAgents[j].Name, args.AgentName) {
-						subAgent = &allAgents[j]
-						break
-					}
-				}
-
-				var subAnswer string
-				if subAgent != nil {
-					log.Printf("[Orchestrator:%s] Inter-agent call: '%s' → '%s' question: '%s'", tenantID, agent.Name, subAgent.Name, args.Question)
-					// Recursive call with incremented depth
-					subMessages := []llm.Message{{Role: "user", Content: args.Question}}
-					subAnswer = executeSpecialistAgent(tenantID, tenantSchema, subAgent, allAgents, subMessages, args.Question, depth+1, "", "", "")
-					if subAnswer == "" || subAnswer == "LOW_CONFIDENCE_FALLBACK" {
-						subAnswer = "The agent could not provide an answer to this question."
-					}
-				} else {
-					subAnswer = fmt.Sprintf("Agent '%s' was not found.", args.AgentName)
-				}
-
-				messages = append(messages, llm.Message{
-					Role:       "tool",
-					Content:    subAnswer,
-					ToolCallID: tc.ID,
-					Name:       tc.Function.Name,
-				})
-				continue
-			} else {
-				// Unknown tool
-				messages = append(messages, llm.Message{
-					Role:       "tool",
-					Content:    `{"error": "unknown tool"}`,
-					ToolCallID: tc.ID,
-					Name:       tc.Function.Name,
-				})
-				continue
-			}
+			continue
 		}
 
 		finalReply = replyMsg.Content
