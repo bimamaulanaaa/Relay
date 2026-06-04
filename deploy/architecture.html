@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>WHY — App & Infrastructure Architecture</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.0/dist/mermaid.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 32px 24px 80px;
+      color: #1e1e1e;
+      background: #fafafa;
+      line-height: 1.55;
+    }
+    h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: -0.02em; }
+    h2 {
+      font-size: 20px;
+      margin: 48px 0 8px;
+      padding-top: 24px;
+      border-top: 1px solid #e5e5e5;
+      letter-spacing: -0.01em;
+    }
+    h3 { font-size: 15px; color: #555; margin: 24px 0 8px; text-transform: uppercase; letter-spacing: 0.05em; }
+    p { margin: 0 0 12px; }
+    .subtitle { color: #666; margin-bottom: 8px; }
+    .meta { color: #888; font-size: 12px; margin-bottom: 32px; }
+    .diagram-wrap {
+      background: white;
+      border: 1px solid #e5e5e5;
+      border-radius: 12px;
+      padding: 24px;
+      margin: 16px 0 24px;
+      overflow-x: auto;
+    }
+    .legend {
+      font-size: 13px;
+      color: #555;
+      background: #f5f5f5;
+      border-left: 3px solid #94a3b8;
+      padding: 12px 16px;
+      border-radius: 6px;
+      margin: 12px 0;
+    }
+    .legend code {
+      background: #e5e7eb;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 12px;
+    }
+    code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .pill {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 12px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      vertical-align: middle;
+      margin-right: 6px;
+    }
+    .pill-state { background: #fef3c7; color: #92400e; }
+    .pill-stateless { background: #dbeafe; color: #1e40af; }
+    .pill-external { background: #fce7f3; color: #9d174d; }
+    .pill-data { background: #d1fae5; color: #065f46; }
+    ul { padding-left: 22px; margin: 6px 0 16px; }
+    ul li { margin: 4px 0; }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      margin: 12px 0;
+      font-size: 13px;
+    }
+    th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #e5e5e5; }
+    th { background: #f5f5f5; font-weight: 600; }
+  </style>
+</head>
+<body>
+
+<h1>WHY — Architecture Diagrams</h1>
+<p class="subtitle">Multi-tenant WhatsApp CRM + AI auto-reply SaaS</p>
+<p class="meta">Branch: <code>feat/deploy-aws</code> · Target: AWS ap-southeast-3 (Jakarta), ~$47/mo</p>
+
+<!-- ============================================================== -->
+<h2>1. Application architecture <span class="pill pill-stateless">runtime</span></h2>
+<p>
+  How an inbound WhatsApp message becomes an AI reply. Shows the runtime
+  components, data flow, and where the persistent state lives.
+</p>
+
+<div class="diagram-wrap">
+<pre class="mermaid">
+flowchart TD
+    Customer["📱 Customer phone<br/>(WhatsApp)"]
+    WAServers["WhatsApp Web servers<br/>(Meta-operated)"]
+    GoWA["gowa<br/>WhatsApp Web Multidevice<br/>session-bearing"]
+    Webhook["/webhooks/whatsapp-unofficial<br/>HMAC verify<br/>(api)"]
+    Broker["broker.ProcessInboundMessage<br/>channel routing<br/>by device_id"]
+    DBOps["upsert conversation<br/>insert message"]
+    Pub["Redis Pub/Sub<br/>ws_broadcast_{tenant_id}"]
+    WS["/ws WebSocket<br/>(operator inbox UI)"]
+    Debounce["aiReplyDebouncer<br/>per-conversation timer<br/>AI_DEBOUNCE_SECONDS"]
+    Mode{"channel mode?"}
+    Single["processAIAutoReply<br/>(single agent)"]
+    Orch["processOrchestration<br/>router → specialist"]
+    RAG["RAG retrieval<br/>pgvector cosine sim<br/>top-4 chunks"]
+    LLM["llm.GenerateReply<br/>(OpenRouter)<br/>tool-call loop ≤ 5"]
+    Tools["executeHTTPTool<br/>integration runtime<br/>+ google_oauth resolver"]
+    Reply["SendOutboundWA<br/>via gowa REST"]
+    OpUI["Operator inbox UI<br/>(Next.js)"]
+
+    Customer <--> WAServers
+    WAServers <--> GoWA
+    GoWA -- POST webhook --> Webhook
+    Webhook --> Broker
+    Broker --> DBOps
+    Broker --> Pub
+    Pub --> WS
+    WS --> OpUI
+    Broker --> Debounce
+    Debounce -- timer fires --> Mode
+    Mode -- single --> Single
+    Mode -- orchestration --> Orch
+    Single --> RAG
+    Orch --> RAG
+    RAG --> LLM
+    LLM <--> Tools
+    LLM --> Reply
+    Reply --> GoWA
+
+    %% Data stores
+    Postgres[("Postgres + pgvector<br/>schema-per-tenant<br/>conversations / messages /<br/>ai_agents / documents / chunks /<br/>oauth_connections")]
+    S3[("S3 bucket<br/>uploads/ (KB docs, agent images)<br/>backups/ (nightly pg_dump)")]
+    Redis[("Redis<br/>pubsub channel only<br/>(no app state)")]
+
+    DBOps <--> Postgres
+    RAG <--> Postgres
+    Tools <--> Postgres
+    Pub <--> Redis
+
+    %% External services
+    OR["OpenRouter<br/>LLM + embeddings"]
+    LP["LlamaCloud<br/>LlamaParse (PDF→text)"]
+    GAPI["Google APIs<br/>Gmail / Sheets / Docs<br/>via OAuth"]
+
+    LLM <--> OR
+    Tools <--> GAPI
+
+    Upload["Operator upload<br/>(KB docs, agent images)"]
+    Upload --> S3
+    Upload --> LP
+    LP -- chunks + embeddings --> Postgres
+
+    classDef stateless fill:#dbeafe,stroke:#1e40af,color:#1e3a8a;
+    classDef stateful fill:#fef3c7,stroke:#92400e,color:#78350f;
+    classDef external fill:#fce7f3,stroke:#9d174d,color:#831843;
+    classDef datastore fill:#d1fae5,stroke:#065f46,color:#064e3b;
+
+    class GoWA,Webhook,Broker,DBOps,Pub,Debounce,Mode,Single,Orch,RAG,LLM,Tools,Reply,WS,OpUI,Upload stateless;
+    class Postgres,Redis,S3 datastore;
+    class Customer,WAServers,OR,LP,GAPI external;
+</pre>
+</div>
+
+<div class="legend">
+  <strong>Read this flow:</strong> a customer texts (top-left) → WhatsApp's
+  servers push to gowa → gowa POSTs a webhook to our api → the broker routes
+  the message to the right tenant, persists it, broadcasts via Redis pubsub
+  to the operator's inbox UI, and schedules an AI reply through the debouncer.
+  When the debounce timer fires we either run a single agent or the
+  orchestration router, both with RAG retrieval against the tenant's
+  pgvector-stored knowledge base. The LLM may call HTTP tools (Gmail / Sheets /
+  Docs) via the executeHTTPTool path before producing a final reply, which
+  goes back out through gowa to the customer.
+</div>
+
+<h3>Component legend</h3>
+<table>
+  <tr><th>Color</th><th>Means</th><th>Examples</th></tr>
+  <tr><td><span class="pill pill-stateless">blue</span></td><td>Stateless runtime — code that runs in api / web / gowa containers</td><td>broker, RAG, executeHTTPTool</td></tr>
+  <tr><td><span class="pill pill-data">green</span></td><td>Persistent data — survives container restarts</td><td>Postgres, Redis, S3</td></tr>
+  <tr><td><span class="pill pill-external">pink</span></td><td>External services we depend on</td><td>WhatsApp, OpenRouter, LlamaCloud, Google APIs</td></tr>
+</table>
+
+<!-- ============================================================== -->
+<h2>2. AWS infrastructure topology <span class="pill pill-state">infra</span></h2>
+<p>
+  Physical/cloud-resource view. Maps the components above onto two EC2
+  instances split by trust level: a stateless tier with internet access and
+  a stateful tier locked into a private subnet.
+</p>
+
+<div class="diagram-wrap">
+<pre class="mermaid">
+flowchart TD
+    Internet(("🌐 Internet"))
+    DNS["External DNS<br/>(your registrar)<br/>app.YOUR-DOMAIN → EIP<br/>api.YOUR-DOMAIN → EIP"]
+    Customer["📱 WhatsApp customer<br/>(via Meta servers)"]
+    WAServers["WhatsApp Web servers"]
+
+    subgraph VPC ["AWS VPC · ap-southeast-3 · 10.0.0.0/16"]
+        direction TB
+
+        subgraph Public ["Public subnet · 10.0.1.0/24"]
+            EIP["Elastic IP<br/>(only public IP)"]
+            subgraph Stateless ["EC2 t3.small why-stateless"]
+                NginxHost["nginx (host)<br/>TLS via Let's Encrypt"]
+                subgraph DockerStateless ["docker compose"]
+                    Web["web<br/>Next.js :8081"]
+                    API["api<br/>Go :3000"]
+                    GoWAc["gowa<br/>WhatsApp gateway"]
+                end
+                EBSStateless[("EBS root<br/>30 GB gp3")]
+            end
+        end
+
+        subgraph Private ["Private subnet · 10.0.2.0/24"]
+            subgraph Stateful ["EC2 t3.small why-stateful<br/>no public IP · no IGW route"]
+                subgraph DockerStateful ["docker compose"]
+                    PG["postgres<br/>pgvector :5432<br/>TLS"]
+                    RD["redis<br/>:6379 TLS"]
+                end
+                EBSStateful[("EBS<br/>50 GB gp3<br/>postgres data + AOF")]
+            end
+        end
+
+        IGW["Internet Gateway"]
+        S3Endpoint["VPC Gateway Endpoint<br/>com.amazonaws.ap-southeast-3.s3<br/>(free, in-VPC routing)"]
+
+        SGStateless["SG: stateless-sg<br/>in: 22 (ssh), 80, 443<br/>out: all"]
+        SGStateful["SG: stateful-sg<br/>in: 5432 + 6379 from stateless-sg<br/>22 from stateless-sg (ssh jump)<br/>out: only to S3 (via endpoint)"]
+    end
+
+    S3[("S3 bucket<br/>why-prod-data<br/>uploads/ + backups/")]
+    OR["OpenRouter API"]
+    LP["LlamaCloud API"]
+    GAPI["Google APIs<br/>(Gmail/Sheets/Docs)"]
+
+    Customer <--> WAServers
+    Internet --> DNS
+    DNS --> EIP
+    EIP --> NginxHost
+    NginxHost -- app.* --> Web
+    NginxHost -- api.* --> API
+    API <--> GoWAc
+    GoWAc <--> WAServers
+    GoWAc <--> Internet
+
+    API -- "postgres TLS<br/>sslmode=require" --> PG
+    API -- "redis TLS<br/>rediss://" --> RD
+
+    API -- "S3 SDK<br/>(IAM role)" --> S3
+    API --> OR
+    API --> LP
+    API --> GAPI
+
+    PG -- "pg_dump nightly" --> S3Endpoint
+    S3Endpoint --> S3
+
+    Stateless -.-> |belongs to| SGStateless
+    Stateful -.-> |belongs to| SGStateful
+    Stateless -.-> |routes via| IGW
+    IGW --> Internet
+
+    classDef vpc fill:#f3f4f6,stroke:#6b7280;
+    classDef subnet fill:#fff,stroke:#9ca3af,stroke-dasharray:4 3;
+    classDef stateless fill:#dbeafe,stroke:#1e40af,color:#1e3a8a;
+    classDef stateful fill:#fef3c7,stroke:#92400e,color:#78350f;
+    classDef external fill:#fce7f3,stroke:#9d174d,color:#831843;
+    classDef datastore fill:#d1fae5,stroke:#065f46,color:#064e3b;
+    classDef sg fill:#e0e7ff,stroke:#4f46e5,color:#312e81,stroke-dasharray:2 2;
+
+    class Stateless,NginxHost,Web,API,GoWAc,EIP stateless;
+    class Stateful,PG,RD stateful;
+    class EBSStateless,EBSStateful,S3 datastore;
+    class Customer,WAServers,OR,LP,GAPI,Internet,DNS external;
+    class SGStateless,SGStateful sg;
+</pre>
+</div>
+
+<h3>Resource summary</h3>
+<table>
+  <tr><th>AWS resource</th><th>Spec</th><th>Role</th><th>~$/mo</th></tr>
+  <tr><td>EC2 stateless</td><td>t3.small, 30 GB gp3</td><td>nginx, web, api, gowa — all internet-facing things</td><td>$20</td></tr>
+  <tr><td>EC2 stateful</td><td>t3.small, 50 GB gp3</td><td>postgres + redis only — no internet</td><td>$20</td></tr>
+  <tr><td>Elastic IP</td><td>attached</td><td>Stable public IP for stateless</td><td>$0</td></tr>
+  <tr><td>VPC Gateway Endpoint</td><td>S3 endpoint</td><td>Stateful → S3 without internet</td><td>$0</td></tr>
+  <tr><td>S3 bucket</td><td>why-prod-data</td><td>Uploads + nightly DB backups</td><td>&lt;$2</td></tr>
+  <tr><td>EBS snapshots</td><td>daily, 7-day retention</td><td>Disaster recovery</td><td>~$2</td></tr>
+  <tr><td>Data transfer + misc</td><td>—</td><td>—</td><td>~$3</td></tr>
+  <tr><td colspan="3"><strong>Total</strong></td><td><strong>~$47</strong></td></tr>
+</table>
+
+<h3>Security boundaries</h3>
+<ul>
+  <li><strong>Public internet → only stateless's 80/443</strong> reach the network. Everything else is dropped at the SG.</li>
+  <li><strong>Stateless → stateful</strong> only on 5432 (postgres) and 6379 (redis), both TLS. Allowed because <code>stateful-sg</code> permits inbound from <code>stateless-sg</code>.</li>
+  <li><strong>Stateful → internet: blocked.</strong> No route to IGW, no NAT. Only reaches S3 via the gateway endpoint (private VPC routing) and the OS-update yum repos (S3-backed on Amazon Linux 2023).</li>
+  <li><strong>WhatsApp number sticky to the stateless instance.</strong> If the stateless EBS is lost, the connected number must re-pair (5 min per number). Daily EBS snapshots mitigate.</li>
+</ul>
+
+<h3>What's not on this diagram (intentional v1 simplifications)</h3>
+<ul>
+  <li>No Multi-AZ. Single-AZ for both instances. Acceptable for solo / a few tenants; upgrade when SLA matters.</li>
+  <li>No ALB. nginx terminates TLS on the host. Saves $18/mo. Adding ALB later is a topology change, not a code change.</li>
+  <li>No managed RDS. Postgres runs on the stateful EC2. Saves $18/mo. Operator handles backups (pg_dump → S3).</li>
+  <li>No CI/CD pipeline. Deploys are <code>git pull && docker compose up</code> on the stateless instance (planned: GitHub Actions wraps this).</li>
+  <li>No monitoring / alerting. CloudWatch alarms + Uptime Robot are a follow-up.</li>
+</ul>
+
+<script>
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: 'base',
+    themeVariables: {
+      primaryColor: '#dbeafe',
+      primaryTextColor: '#1e3a8a',
+      primaryBorderColor: '#1e40af',
+      lineColor: '#374151',
+      secondaryColor: '#fef3c7',
+      tertiaryColor: '#f3f4f6',
+      fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif',
+      fontSize: '13px'
+    },
+    flowchart: {
+      curve: 'basis',
+      htmlLabels: true,
+      useMaxWidth: true,
+      padding: 20
+    }
+  });
+</script>
+
+</body>
+</html>

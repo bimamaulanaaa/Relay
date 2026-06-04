@@ -1,0 +1,96 @@
+# Stateless tier — runs on the public-facing EC2 (t3.small).
+# Holds: web, api, gowa. NO data services (postgres/redis live on stateful).
+#
+# Boot order (see deploy/README.md):
+#   1. bootstrap-stateless.sh installs Docker + nginx + certbot, clones repo.
+#   2. SCP populated .env to /opt/why/.env (DATABASE_URL points at the
+#      stateful instance's private IP with sslmode=require).
+#   3. docker compose -f docker-compose.stateless.yml up -d --build
+#   4. nginx site config + certbot for TLS (see deploy/nginx/why.conf).
+
+services:
+  gowa:
+    image: aldinokemal2104/go-whatsapp-web-multidevice:latest
+    container_name: why_gowa
+    restart: always
+    # Admin UI loopback only — reach via SSH tunnel:
+    #   ssh -L 3001:127.0.0.1:3001 ec2-user@<stateless-eip>
+    ports:
+      - "127.0.0.1:3001:3000"
+    environment:
+      WHATSAPP_WEBHOOK: "http://api:3000/webhooks/whatsapp-unofficial"
+      WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:?WHATSAPP_WEBHOOK_SECRET is required}
+      WHATSAPP_AUTO_MARK_READ: "false"
+      WHATSAPP_PRESENCE_ON_CONNECT: "unavailable"
+      # Override the device label so WhatsApp's Linked Devices shows a normal
+      # browser session rather than the GoWA project banner.
+      APP_OS: "Chrome"
+    volumes:
+      - gowa_data:/data/wa-sessions
+    depends_on:
+      - api
+    logging: &json_log_small
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: why_api
+    restart: always
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      # Connection strings point at the STATEFUL instance over the VPC.
+      # sslmode=require encrypts the wire without verifying the CA — enough
+      # for in-VPC traffic at this scale.
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required (postgres://why:pw@<stateful-private-ip>:5432/why?sslmode=require)}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required (rediss://:pw@<stateful-private-ip>:6379/0)}
+      # gowa is on the SAME instance — local network is fine (no TLS needed
+      # because traffic never leaves the docker bridge).
+      GOWA_BASE_URL: "http://gowa:3000"
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS is required (e.g. https://app.example.com)}
+      PORT: "3000"
+      LLAMACLOUD_API_KEY: ${LLAMACLOUD_API_KEY}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+      AI_DEBOUNCE_SECONDS: "8"
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_OAUTH_REDIRECT_URL: ${GOOGLE_OAUTH_REDIRECT_URL:?GOOGLE_OAUTH_REDIRECT_URL is required (e.g. https://api.example.com/api/integrations/oauth/google/callback)}
+      FRONTEND_BASE_URL: ${FRONTEND_BASE_URL:?FRONTEND_BASE_URL is required}
+      OAUTH_ENCRYPTION_KEY: ${OAUTH_ENCRYPTION_KEY:-}
+      # S3 — uploads (PDFs, agent images) go here instead of local /uploads.
+      AWS_REGION: ${AWS_REGION:?AWS_REGION is required (e.g. ap-southeast-3)}
+      S3_BUCKET: ${S3_BUCKET:?S3_BUCKET is required (e.g. why-prod-data)}
+      # IAM role on the EC2 supplies credentials automatically — no
+      # access keys in .env.
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: why_web
+    restart: always
+    ports:
+      - "127.0.0.1:8081:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL is required (e.g. https://api.example.com)}
+      NEXT_PUBLIC_SOCKET_URL: ${NEXT_PUBLIC_SOCKET_URL:?NEXT_PUBLIC_SOCKET_URL is required (e.g. wss://api.example.com/ws)}
+    depends_on:
+      - api
+    logging: *json_log_small
+
+volumes:
+  # gowa keeps its WhatsApp session here — losing this volume = re-pair every
+  # connected number. Snapshot the EC2 EBS root volume daily.
+  gowa_data:
