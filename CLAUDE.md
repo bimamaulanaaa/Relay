@@ -107,6 +107,11 @@ See `.env.example` for the full list. Notable knobs:
 - `LLAMACLOUD_API_KEY` — required for document ingest (PDF/DOCX/etc parsing).
 - `ALLOWED_ORIGINS` — comma-separated; consulted by CORS middleware and the WS origin check.
 - `GOWA_BASE_URL` — points the API at the GoWA REST endpoint; defaults to `http://gowa:3000` (the docker network hostname).
+- `GOOGLE_CLIENT_ID` — Google OAuth client ID. Reused for both the GIS Sign-in flow in `auth/google.go` and the workspace API OAuth 2.0 flow in `integrations/google.go`.
+- `GOOGLE_CLIENT_SECRET` — server-only secret for the OAuth 2.0 authorization-code exchange. **New for the workspace integrations feature.** Sign-in (ID-token verification) doesn't need this; Gmail/Sheets/Docs do.
+- `GOOGLE_OAUTH_REDIRECT_URL` — where Google redirects back after consent. Must match a redirect URI registered on the OAuth client. Defaults to `http://localhost:3000/api/integrations/oauth/google/callback` for local dev.
+- `FRONTEND_BASE_URL` — where the OAuth callback redirects the user after writing the connection. Defaults to `http://localhost:8081`.
+- `OAUTH_ENCRYPTION_KEY` — base64-encoded 32 bytes used by `integrations/crypto.go` to AES-GCM wrap refresh + access tokens stored in `public.oauth_connections`. Generate with `openssl rand -base64 32`. Without it the integrations crypto fails closed.
 
 ## Domain knowledge worth carrying forward
 

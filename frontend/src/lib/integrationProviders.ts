@@ -44,6 +44,20 @@ export interface ProviderAction {
     defaultToolName?: string;
     // Per-action link to the official endpoint documentation.
     docsUrl?: string;
+    // OAuth scopes required by this action. When present, the provider uses
+    // OAuth instead of static credentials; the operator connects their Google
+    // account once at the workspace level and the backend resolves the access
+    // token at runtime.
+    scopes?: string[];
+    // When set, this action binds to a single Drive resource that the operator
+    // picks at configuration time. The picked resource ID is baked into the
+    // URL on save (literal, not template) and the corresponding LLM parameter
+    // (`parameterFromPicker`) is removed from the AI-facing tool schema so the
+    // AI can't reach other files in Drive.
+    resource?: {
+        kind: 'spreadsheet' | 'document';
+        parameterFromPicker: string;
+    };
 }
 
 export interface ProviderDef {
@@ -55,6 +69,11 @@ export interface ProviderDef {
     docsUrl?: string;
     credentialFields: CredentialField[];
     actions: ProviderAction[];
+    // When set, this provider uses workspace-level OAuth instead of static
+    // credentials. The UI shows a "Connect" button per provider; saved
+    // integrations get auth_type=google_oauth and the broker resolves a fresh
+    // access token at runtime.
+    oauthProvider?: 'google';
 }
 
 // -------------------- helpers used by callers --------------------
@@ -82,17 +101,10 @@ export const PROVIDERS: ProviderDef[] = [
         name: 'Gmail',
         color: 'text-red-600',
         bgColor: 'bg-red-50',
-        description: 'Send and read email through your Gmail account.',
+        description: 'Send and read email through the workspace Google account.',
         docsUrl: 'https://developers.google.com/gmail/api/reference/rest',
-        credentialFields: [
-            {
-                key: 'access_token',
-                label: 'OAuth Access Token',
-                placeholder: 'ya29.a0...',
-                secret: true,
-                helper: 'Generate via Google OAuth Playground with the gmail.modify scope.',
-            },
-        ],
+        oauthProvider: 'google',
+        credentialFields: [],
         actions: [
             {
                 id: 'send_email',
@@ -100,10 +112,10 @@ export const PROVIDERS: ProviderDef[] = [
                 description: 'Send an email from the connected Gmail account.',
                 method: 'POST',
                 url: 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
-                bearer_from: 'access_token',
                 body_transform: 'gmail_send',
                 defaultToolName: 'gmail_send_email',
                 docsUrl: 'https://developers.google.com/gmail/api/reference/rest/v1/users.messages/send',
+                scopes: ['https://www.googleapis.com/auth/gmail.send'],
                 parameters: [
                     { name: 'to', type: 'string', description: 'Recipient email address.', required: true },
                     { name: 'subject', type: 'string', description: 'Subject line.', required: true },
@@ -116,9 +128,9 @@ export const PROVIDERS: ProviderDef[] = [
                 description: 'Search the inbox for messages matching a query (Gmail search syntax).',
                 method: 'GET',
                 url: 'https://gmail.googleapis.com/gmail/v1/users/me/messages',
-                bearer_from: 'access_token',
                 defaultToolName: 'gmail_search_messages',
                 docsUrl: 'https://developers.google.com/gmail/api/reference/rest/v1/users.messages/list',
+                scopes: ['https://www.googleapis.com/auth/gmail.readonly'],
                 parameters: [
                     { name: 'q', type: 'string', description: 'Gmail search query, e.g. "from:alice is:unread".', required: true },
                     { name: 'maxResults', type: 'number', description: 'Maximum messages to return (default 10).' },
@@ -130,9 +142,9 @@ export const PROVIDERS: ProviderDef[] = [
                 description: 'Retrieve the full contents of a specific message by ID.',
                 method: 'GET',
                 url: 'https://gmail.googleapis.com/gmail/v1/users/me/messages/{{id}}?format=full',
-                bearer_from: 'access_token',
                 defaultToolName: 'gmail_get_message',
                 docsUrl: 'https://developers.google.com/gmail/api/reference/rest/v1/users.messages/get',
+                scopes: ['https://www.googleapis.com/auth/gmail.readonly'],
                 parameters: [
                     { name: 'id', type: 'string', description: 'Gmail message ID.', required: true },
                 ],
@@ -147,15 +159,8 @@ export const PROVIDERS: ProviderDef[] = [
         bgColor: 'bg-emerald-50',
         description: 'Read, append, and update rows in spreadsheets.',
         docsUrl: 'https://developers.google.com/sheets/api/reference/rest',
-        credentialFields: [
-            {
-                key: 'access_token',
-                label: 'OAuth Access Token',
-                placeholder: 'ya29.a0...',
-                secret: true,
-                helper: 'Use the spreadsheets scope from Google OAuth Playground.',
-            },
-        ],
+        oauthProvider: 'google',
+        credentialFields: [],
         actions: [
             {
                 id: 'read_range',
@@ -163,9 +168,13 @@ export const PROVIDERS: ProviderDef[] = [
                 description: 'Read values from a sheet range, e.g. "Sheet1!A1:D10".',
                 method: 'GET',
                 url: 'https://sheets.googleapis.com/v4/spreadsheets/{{spreadsheetId}}/values/{{range}}',
-                bearer_from: 'access_token',
                 defaultToolName: 'sheets_read_range',
                 docsUrl: 'https://developers.google.com/sheets/api/reference/rest/v4/spreadsheets.values/get',
+                scopes: [
+                    'https://www.googleapis.com/auth/spreadsheets.readonly',
+                    'https://www.googleapis.com/auth/drive.metadata.readonly',
+                ],
+                resource: { kind: 'spreadsheet', parameterFromPicker: 'spreadsheetId' },
                 parameters: [
                     { name: 'spreadsheetId', type: 'string', description: 'Spreadsheet ID from the URL.', required: true },
                     { name: 'range', type: 'string', description: 'A1 notation range, e.g. "Sheet1!A1:D10".', required: true },
@@ -177,10 +186,14 @@ export const PROVIDERS: ProviderDef[] = [
                 description: 'Append a row of comma-separated values to a sheet.',
                 method: 'POST',
                 url: 'https://sheets.googleapis.com/v4/spreadsheets/{{spreadsheetId}}/values/{{range}}:append?valueInputOption=USER_ENTERED',
-                bearer_from: 'access_token',
                 body_template: '{"values":[[{{values}}]]}',
                 defaultToolName: 'sheets_append_row',
                 docsUrl: 'https://developers.google.com/sheets/api/reference/rest/v4/spreadsheets.values/append',
+                scopes: [
+                    'https://www.googleapis.com/auth/spreadsheets',
+                    'https://www.googleapis.com/auth/drive.metadata.readonly',
+                ],
+                resource: { kind: 'spreadsheet', parameterFromPicker: 'spreadsheetId' },
                 parameters: [
                     { name: 'spreadsheetId', type: 'string', description: 'Spreadsheet ID from the URL.', required: true },
                     { name: 'range', type: 'string', description: 'Sheet/range to append into, e.g. "Sheet1!A1".', required: true },
@@ -197,15 +210,8 @@ export const PROVIDERS: ProviderDef[] = [
         bgColor: 'bg-blue-50',
         description: 'Read documents, create new ones, insert text.',
         docsUrl: 'https://developers.google.com/docs/api/reference/rest',
-        credentialFields: [
-            {
-                key: 'access_token',
-                label: 'OAuth Access Token',
-                placeholder: 'ya29.a0...',
-                secret: true,
-                helper: 'Use the documents scope from Google OAuth Playground.',
-            },
-        ],
+        oauthProvider: 'google',
+        credentialFields: [],
         actions: [
             {
                 id: 'get_document',
@@ -213,9 +219,13 @@ export const PROVIDERS: ProviderDef[] = [
                 description: 'Fetch the contents of a Google Doc by ID.',
                 method: 'GET',
                 url: 'https://docs.googleapis.com/v1/documents/{{documentId}}',
-                bearer_from: 'access_token',
                 defaultToolName: 'docs_get_document',
                 docsUrl: 'https://developers.google.com/docs/api/reference/rest/v1/documents/get',
+                scopes: [
+                    'https://www.googleapis.com/auth/documents.readonly',
+                    'https://www.googleapis.com/auth/drive.metadata.readonly',
+                ],
+                resource: { kind: 'document', parameterFromPicker: 'documentId' },
                 parameters: [
                     { name: 'documentId', type: 'string', description: 'Google Doc ID from the URL.', required: true },
                 ],
@@ -226,10 +236,10 @@ export const PROVIDERS: ProviderDef[] = [
                 description: 'Create a new empty Google Doc with the given title.',
                 method: 'POST',
                 url: 'https://docs.googleapis.com/v1/documents',
-                bearer_from: 'access_token',
                 body_template: '{"title":"{{title}}"}',
                 defaultToolName: 'docs_create_document',
                 docsUrl: 'https://developers.google.com/docs/api/reference/rest/v1/documents/create',
+                scopes: ['https://www.googleapis.com/auth/documents'],
                 parameters: [
                     { name: 'title', type: 'string', description: 'Document title.', required: true },
                 ],
@@ -240,10 +250,14 @@ export const PROVIDERS: ProviderDef[] = [
                 description: 'Append text to the end of an existing Google Doc.',
                 method: 'POST',
                 url: 'https://docs.googleapis.com/v1/documents/{{documentId}}:batchUpdate',
-                bearer_from: 'access_token',
                 body_template: '{"requests":[{"insertText":{"endOfSegmentLocation":{},"text":"{{text}}"}}]}',
                 defaultToolName: 'docs_append_text',
                 docsUrl: 'https://developers.google.com/docs/api/reference/rest/v1/documents/batchUpdate',
+                scopes: [
+                    'https://www.googleapis.com/auth/documents',
+                    'https://www.googleapis.com/auth/drive.metadata.readonly',
+                ],
+                resource: { kind: 'document', parameterFromPicker: 'documentId' },
                 parameters: [
                     { name: 'documentId', type: 'string', description: 'Google Doc ID.', required: true },
                     { name: 'text', type: 'string', description: 'Text to append. Embed \\n for newlines.', required: true },
@@ -253,6 +267,16 @@ export const PROVIDERS: ProviderDef[] = [
     },
 
 ];
+
+// Helper exposed for the agents UI: union of all scopes across actions of a
+// provider. Useful for "Reauthorize for everything Gmail can do."
+export function scopesForProvider(p: ProviderDef): string[] {
+    const all = new Set<string>();
+    for (const a of p.actions) {
+        (a.scopes ?? []).forEach((s) => all.add(s));
+    }
+    return Array.from(all);
+}
 
 export const PROVIDER_BY_ID: Record<string, ProviderDef> = Object.fromEntries(
     PROVIDERS.map((p) => [p.id, p]),

@@ -57,6 +57,21 @@ func InitializePublicSchema() error {
 	);
 
 	CREATE UNIQUE INDEX IF NOT EXISTS channels_tenant_device_unique ON public.channels (tenant_id, type, (config->>'device_id'));
+
+	CREATE TABLE IF NOT EXISTS public.oauth_connections (
+		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+		tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+		provider VARCHAR(50) NOT NULL,
+		account_sub VARCHAR(255) NOT NULL,
+		account_email VARCHAR(255) NOT NULL,
+		access_token_enc BYTEA NOT NULL,
+		refresh_token_enc BYTEA NOT NULL,
+		expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+		scopes TEXT[] NOT NULL DEFAULT '{}',
+		created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE (tenant_id, provider)
+	);
 	`
 	_, err := DB.Exec(schema)
 	if err != nil {
