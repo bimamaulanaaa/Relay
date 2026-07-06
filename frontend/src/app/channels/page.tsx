@@ -17,7 +17,11 @@ export default function Channels() {
     // New channel name input
     const [newChannelName, setNewChannelName] = useState('');
     const [showNameInput, setShowNameInput] = useState(false);
-    
+
+    // Per-channel scoped-orchestration editor. undefined => editor closed;
+    // an array (possibly empty) => editor open with that working selection.
+    const [scopedEditor, setScopedEditor] = useState<Record<string, string[] | undefined>>({});
+
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
@@ -122,6 +126,16 @@ export default function Channels() {
         }
     };
 
+    const parseScopedIds = (raw: any): string[] => {
+        if (!raw) return [];
+        try {
+            const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : [];
+        } catch {
+            return [];
+        }
+    };
+
     const handleAssignAgent = async (channelId: string, agentId: string) => {
         try {
             await api.put(`/tenants/channels/${channelId}/agent`, { ai_agent_id: agentId });
@@ -131,12 +145,81 @@ export default function Channels() {
         }
     };
 
+    // Called when the mode <select> changes. Selecting "scoped" opens the
+    // agent picker instead of hitting the API — we need a selection first.
+    const handleModeChange = (channel: any, value: string) => {
+        if (value === 'scoped') {
+            const existing = parseScopedIds(channel.orchestration_agent_ids);
+            setScopedEditor(prev => ({
+                ...prev,
+                [channel.id]: existing.length ? existing : agents.map(a => a.id),
+            }));
+            return;
+        }
+        setScopedEditor(prev => ({ ...prev, [channel.id]: undefined }));
+        handleAssignAgent(channel.id, value);
+    };
+
+    const toggleScopedAgent = (channelId: string, agentId: string) => {
+        setScopedEditor(prev => {
+            const cur = prev[channelId] || [];
+            return {
+                ...prev,
+                [channelId]: cur.includes(agentId)
+                    ? cur.filter(id => id !== agentId)
+                    : [...cur, agentId],
+            };
+        });
+    };
+
+    const handleSaveScoped = async (channelId: string) => {
+        const agentIds = scopedEditor[channelId] || [];
+        if (agentIds.length === 0) {
+            toast.error('Pick at least one agent for smart routing.');
+            return;
+        }
+        try {
+            await api.put(`/tenants/channels/${channelId}/agent`, { agent_ids: agentIds });
+            toast.success(`Smart routing across ${agentIds.length} agent${agentIds.length > 1 ? 's' : ''}.`);
+            setScopedEditor(prev => ({ ...prev, [channelId]: undefined }));
+            fetchChannels();
+        } catch (err) {
+            toast.error('Failed to update smart routing');
+        }
+    };
+
     const handleSetFallbackNumber = async (channelId: string, fallbackNumber: string) => {
         try {
             await api.put(`/tenants/channels/${channelId}/config`, { fallback_number: fallbackNumber });
             fetchChannels();
         } catch (err) {
             toast.error('Failed to set fallback number');
+        }
+    };
+
+    const handleToggleTestMode = async (channel: any, enable: boolean) => {
+        const channelId = channel.id;
+        // Going live means the AI replies to EVERY incoming number — confirm first.
+        if (!enable) {
+            // Human fallback is mandatory before going live so escalations have
+            // somewhere to go.
+            if (!channel.fallback_number || !String(channel.fallback_number).trim()) {
+                toast.error('Set a Human Fallback number before going live — the AI needs someone to hand off to.');
+                return;
+            }
+            const ok = await confirmDialog({
+                message: 'Go live? Your AI will start replying to ALL incoming WhatsApp messages on this number, not just your allowlisted test numbers.',
+                confirmLabel: 'Go live',
+                danger: true,
+            });
+            if (!ok) return;
+        }
+        try {
+            await api.put(`/tenants/channels/${channelId}/config`, { test_mode: enable });
+            toast.success(enable ? 'Test mode on — AI only replies to allowed numbers.' : 'Live — AI now replies to everyone.');
+            fetchChannels();
+        } catch (err) {
+            toast.error('Failed to update test mode');
         }
     };
 
@@ -210,43 +293,131 @@ export default function Channels() {
                                 )}
 
                                 <div className="space-y-3">
+                                    {(() => {
+                                        const scopedIds = parseScopedIds(channel.orchestration_agent_ids);
+                                        const editorSelection = scopedEditor[channel.id];
+                                        const editorOpen = editorSelection !== undefined;
+                                        const currentMode = channel.orchestration_mode
+                                            ? (scopedIds.length > 0 ? 'scoped' : 'orchestration')
+                                            : (channel.ai_agent_id || '');
+                                        const selectValue = editorOpen ? 'scoped' : currentMode;
+                                        const isOrchestrated = channel.orchestration_mode || editorOpen;
+                                        return (
                                     <div>
                                         <label className="text-[10px] font-semibold text-ink-soft flex items-center uppercase tracking-wider mb-1.5">
                                             <Bot className="w-3 h-3 mr-1.5 text-brand-600" />
                                             Assigned Agent
                                         </label>
                                         <select
-                                            value={channel.orchestration_mode ? 'orchestration' : (channel.ai_agent_id || '')}
-                                            onChange={(e) => handleAssignAgent(channel.id, e.target.value)}
-                                            className={`w-full text-sm py-2 px-2.5 bg-surface border rounded-lg focus:ring-2 focus:ring-brand-200 focus:border-brand-500 outline-none cursor-pointer ${channel.orchestration_mode ? 'border-brand-500/50 text-brand-600' : 'border-surface-border text-ink'}`}
+                                            value={selectValue}
+                                            onChange={(e) => handleModeChange(channel, e.target.value)}
+                                            className={`w-full text-sm py-2 px-2.5 bg-surface border rounded-lg focus:ring-2 focus:ring-brand-200 focus:border-brand-500 outline-none cursor-pointer ${isOrchestrated ? 'border-brand-500/50 text-brand-600' : 'border-surface-border text-ink'}`}
                                         >
                                             <option value="">🧑 Human Only</option>
                                             <option value="orchestration">⚡ Orchestration (All Agents)</option>
+                                            <option value="scoped">🎯 Smart Routing (Choose Agents)</option>
                                             <optgroup label="Single Agent">
                                                 {agents.map(agent => (
                                                     <option key={agent.id} value={agent.id}>{agent.name}</option>
                                                 ))}
                                             </optgroup>
                                         </select>
-                                        {channel.orchestration_mode && (
+
+                                        {editorOpen ? (
+                                            <div className="mt-2 p-2.5 bg-surface-muted border border-brand-500/30 rounded-lg space-y-2">
+                                                <p className="text-[10px] font-semibold text-ink-soft uppercase tracking-wider">Route among</p>
+                                                <div className="space-y-1 max-h-40 overflow-auto custom-scrollbar">
+                                                    {agents.length === 0 && (
+                                                        <p className="text-[11px] text-ink-soft">No agents yet — create one first.</p>
+                                                    )}
+                                                    {agents.map(agent => {
+                                                        const checked = (editorSelection || []).includes(agent.id);
+                                                        return (
+                                                            <label key={agent.id} className="flex items-center gap-2 text-sm text-ink cursor-pointer py-0.5">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={checked}
+                                                                    onChange={() => toggleScopedAgent(channel.id, agent.id)}
+                                                                    className="rounded border-surface-border text-brand-600 focus:ring-brand-200"
+                                                                />
+                                                                <span className="truncate">{agent.name}</span>
+                                                            </label>
+                                                        );
+                                                    })}
+                                                </div>
+                                                <div className="flex items-center gap-2 pt-1">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleSaveScoped(channel.id)}
+                                                        className="flex-1 py-1.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold rounded-md transition-colors"
+                                                    >
+                                                        Save
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setScopedEditor(prev => ({ ...prev, [channel.id]: undefined }))}
+                                                        className="flex-1 py-1.5 bg-surface text-ink-muted hover:text-ink border border-surface-border text-xs font-semibold rounded-md transition-colors"
+                                                    >
+                                                        Cancel
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        ) : channel.orchestration_mode && scopedIds.length > 0 ? (
+                                            <p className="text-[10px] text-brand-600/80 mt-1">
+                                                Smart routing across {scopedIds.length} agent{scopedIds.length > 1 ? 's' : ''}.
+                                            </p>
+                                        ) : channel.orchestration_mode ? (
                                             <p className="text-[10px] text-brand-600/80 mt-1">Auto-routed to the best agent.</p>
-                                        )}
+                                        ) : null}
                                     </div>
+                                        );
+                                    })()}
 
                                     <div>
                                         <label className="text-[10px] font-semibold text-ink-soft flex items-center uppercase tracking-wider mb-1.5">
                                             <AlertTriangle className="w-3 h-3 mr-1.5 text-yellow-500" />
                                             Human Fallback
+                                            <span className="ml-1 text-red-500">*</span>
                                         </label>
                                         <div className="relative">
                                             <span className="absolute inset-y-0 left-0 flex items-center pl-2.5 text-ink-soft text-sm">+</span>
                                             <input
                                                 type="text"
-                                                placeholder="6281234567890"
+                                                placeholder="6281234567890 (required)"
                                                 defaultValue={channel.fallback_number || ''}
                                                 onBlur={(e) => handleSetFallbackNumber(channel.id, e.target.value)}
-                                                className="w-full text-sm py-2 pl-6 pr-2.5 bg-surface border border-surface-border rounded-lg focus:ring-2 focus:ring-brand-200 focus:border-brand-500 outline-none text-ink placeholder:text-ink-faint"
+                                                className={`w-full text-sm py-2 pl-6 pr-2.5 bg-surface border rounded-lg focus:ring-2 focus:ring-brand-200 focus:border-brand-500 outline-none text-ink placeholder:text-ink-faint ${channel.fallback_number ? 'border-surface-border' : 'border-red-300'}`}
                                             />
+                                        </div>
+                                        {!channel.fallback_number && (
+                                            <p className="text-[10px] text-red-500 mt-1">Required before you can go live.</p>
+                                        )}
+                                    </div>
+
+                                    <div>
+                                        <label className="text-[10px] font-semibold text-ink-soft flex items-center uppercase tracking-wider mb-1.5">
+                                            <Wifi className="w-3 h-3 mr-1.5 text-brand-600" />
+                                            AI Replies
+                                        </label>
+                                        <div className={`flex items-center justify-between gap-3 px-3 py-2.5 bg-surface border rounded-lg ${channel.test_mode ? 'border-red-300' : 'border-emerald-300'}`}>
+                                            <div className="min-w-0">
+                                                <p className={`text-sm font-semibold ${channel.test_mode ? 'text-red-600' : 'text-emerald-600'}`}>{channel.test_mode ? 'Test mode' : 'Live'}</p>
+                                                <p className="text-[10px] text-ink-soft leading-tight">
+                                                    {channel.test_mode
+                                                        ? 'Only replies to allowed numbers.'
+                                                        : 'Replies to everyone.'}
+                                                </p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                role="switch"
+                                                aria-checked={channel.test_mode}
+                                                onClick={() => handleToggleTestMode(channel, !channel.test_mode)}
+                                                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${channel.test_mode ? 'bg-red-500' : 'bg-emerald-500'}`}
+                                                title={channel.test_mode ? 'Turn off test mode (go live)' : 'Turn on test mode'}
+                                            >
+                                                <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${channel.test_mode ? 'translate-x-6' : 'translate-x-1'}`} />
+                                            </button>
                                         </div>
                                     </div>
 

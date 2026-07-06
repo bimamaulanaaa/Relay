@@ -5,7 +5,7 @@ import Sidebar from '@/components/Sidebar';
 import api from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { toast, confirmDialog } from '@/lib/toast';
-import { Bot, Plus, Trash2, Edit2, CheckCircle2, XCircle, Calendar, FileText, Upload, X, Loader2, Info, Globe, ChevronRight, ExternalLink, BookOpen, ImageIcon } from 'lucide-react';
+import { Bot, Plus, Trash2, Edit2, CheckCircle2, XCircle, Calendar, FileText, Upload, X, Loader2, Info, Globe, ChevronRight, ExternalLink, BookOpen, ImageIcon, Sparkles, Send, Paperclip } from 'lucide-react';
 import { PROVIDERS, PROVIDER_BY_ID, applyCredTemplate, buildToolParameters, scopesForProvider, type ProviderDef, type ProviderAction } from '@/lib/integrationProviders';
 import BrandLogo from '@/components/BrandLogo';
 import ExpandableTextarea from '@/components/ExpandableTextarea';
@@ -50,6 +50,15 @@ interface Integration {
     permissions: string;
     status: boolean;
 }
+
+// Friendly labels for integration IDs the wizard can suggest. Mirrors the
+// provider catalog plus the custom HTTP tile.
+const INTEGRATION_LABELS: Record<string, string> = {
+    GMAIL: 'Gmail',
+    GOOGLE_SHEETS: 'Google Sheets',
+    GOOGLE_DOCS: 'Google Docs',
+    HTTP_REQUEST: 'Custom API',
+};
 
 export default function Agents() {
     const [agents, setAgents] = useState<Agent[]>([]);
@@ -105,6 +114,9 @@ export default function Agents() {
     // opens and refreshed after the user returns from the OAuth callback.
     const [googleConn, setGoogleConn] = useState<{ connected: boolean; email?: string; scopes?: string[] } | null>(null);
     const [googleAuthLoading, setGoogleAuthLoading] = useState(false);
+    // After returning from the Google OAuth callback we reopen the edit form of
+    // the agent the operator was configuring, instead of dumping them on the list.
+    const [reopenAgentId, setReopenAgentId] = useState<string | null>(null);
 
     // Resource picker (Sheets/Docs) — when the active action declares a
     // `resource` binding, the operator picks a single Drive file here and its
@@ -114,7 +126,6 @@ export default function Agents() {
     const [resourceLoading, setResourceLoading] = useState(false);
     const [resourceSearch, setResourceSearch] = useState('');
     const [pickedResource, setPickedResource] = useState<DriveFile | null>(null);
-    const [advancedOpen, setAdvancedOpen] = useState(false);
 
     // Knowledge Base Documents
     const [documents, setDocuments] = useState<Document[]>([]);
@@ -140,6 +151,112 @@ export default function Agents() {
     const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
     const imageUrl = (filePath: string) => `${apiBase}/${filePath}`;
 
+    // Chatbot-driven agent creation — the conversational alternative to the form.
+    // `content` is sent to the AI; `display` (when set) is what we show in the
+    // bubble — used to keep extracted document text out of the visible chat.
+    type WizardMsg = { role: 'user' | 'assistant'; content: string; display?: string };
+    const [isWizardOpen, setIsWizardOpen] = useState(false);
+    const [wizardMessages, setWizardMessages] = useState<WizardMsg[]>([]);
+    const [wizardInput, setWizardInput] = useState('');
+    const [wizardSending, setWizardSending] = useState(false);
+    const [wizardReadingDoc, setWizardReadingDoc] = useState(false);
+    // When the assistant has gathered enough to draft an agent, we stash the
+    // draft here and surface an explicit "Create Agent" button. The operator
+    // stays in control — nothing is created until they click it, so they can
+    // keep refining in the chat as long as they want.
+    type WizardDraft = {
+        name?: string;
+        description?: string;
+        system_prompt?: string;
+        knowledge_base?: string;
+        suggested_integrations?: string[];
+        suggested_channel_hint?: string;
+    };
+    const [wizardDraft, setWizardDraft] = useState<WizardDraft | null>(null);
+    // When set, the wizard is refining an EXISTING agent ("Edit with AI") rather
+    // than creating a new one. On hand-off we update this agent instead of
+    // creating a fresh row.
+    const [wizardEditingAgent, setWizardEditingAgent] = useState<Agent | null>(null);
+    // Carried from the wizard draft into the edit form: which integrations the
+    // operator said they want, and which channel they described. Surfaced as a
+    // "recommended next steps" banner after the agent is saved. No credentials
+    // ever flow through here.
+    const [suggestedIntegrations, setSuggestedIntegrations] = useState<string[]>([]);
+    const [suggestedChannelHint, setSuggestedChannelHint] = useState('');
+    // Files the user attaches inside the wizard chat. The AI never reads them;
+    // they're stashed here and auto-uploaded to the agent's documents/images
+    // after the agent is saved (uploading needs an agent id). Images carry a
+    // caption (defaults to the filename) since the agent uses it to decide when
+    // to send the image.
+    type WizardAttachment = { id: string; file: File; kind: 'document' | 'image'; caption: string };
+    const [wizardAttachments, setWizardAttachments] = useState<WizardAttachment[]>([]);
+    const [announcedAttachmentIds, setAnnouncedAttachmentIds] = useState<string[]>([]);
+    // Documents that have already been sent into the chat leave the composer
+    // (item: attachment disappears after submit) but are still carried here so
+    // they get uploaded to the agent on save. Images stay in the composer so the
+    // operator can keep editing their caption until save.
+    const [carriedAttachments, setCarriedAttachments] = useState<WizardAttachment[]>([]);
+    const [pendingAttachments, setPendingAttachments] = useState<WizardAttachment[]>([]);
+
+    const addWizardFiles = (files: FileList | null) => {
+        if (!files) return;
+        const added: WizardAttachment[] = Array.from(files).map(f => ({
+            id: `${f.name}-${f.size}-${Math.random().toString(36).slice(2)}`,
+            file: f,
+            kind: f.type.startsWith('image/') ? 'image' : 'document',
+            caption: f.name.replace(/\.[^.]+$/, ''),
+        }));
+        setWizardAttachments(prev => [...prev, ...added]);
+    };
+    const removeWizardAttachment = (id: string) =>
+        setWizardAttachments(prev => prev.filter(a => a.id !== id));
+    const setAttachmentCaption = (id: string, caption: string) =>
+        setWizardAttachments(prev => prev.map(a => (a.id === id ? { ...a, caption } : a)));
+
+    // Files attached directly in the create form (before the agent has an id).
+    // Stashed in pendingAttachments and uploaded on save, same as the wizard's.
+    const addPendingFiles = (files: FileList | null) => {
+        if (!files) return;
+        const added: WizardAttachment[] = Array.from(files).map(f => ({
+            id: `${f.name}-${f.size}-${Math.random().toString(36).slice(2)}`,
+            file: f,
+            kind: f.type.startsWith('image/') ? 'image' : 'document',
+            caption: f.name.replace(/\.[^.]+$/, ''),
+        }));
+        setPendingAttachments(prev => [...prev, ...added]);
+    };
+    const removePendingAttachment = (id: string) =>
+        setPendingAttachments(prev => prev.filter(a => a.id !== id));
+    const setPendingCaption = (id: string, caption: string) =>
+        setPendingAttachments(prev => prev.map(a => (a.id === id ? { ...a, caption } : a)));
+
+    // Upload everything the wizard stashed to a freshly-created agent. Failures
+    // are surfaced per-file but don't abort the rest.
+    const uploadPendingAttachments = async (agentId: string, atts: WizardAttachment[]) => {
+        for (const att of atts) {
+            try {
+                const fd = new FormData();
+                fd.append('file', att.file);
+                if (att.kind === 'image') {
+                    fd.append('caption', att.caption.trim() || att.file.name);
+                    await api.post(`/agents/${agentId}/images`, fd, {
+                        headers: { 'Content-Type': 'multipart/form-data' },
+                    });
+                } else {
+                    fd.append('title', att.caption.trim() || att.file.name);
+                    fd.append('description', '');
+                    fd.append('purpose', '');
+                    await api.post(`/agents/${agentId}/documents`, fd, {
+                        headers: { 'Content-Type': 'multipart/form-data' },
+                    });
+                }
+            } catch (e) {
+                console.error('Failed to upload attachment', att.file.name, e);
+                toast.error(`Could not upload ${att.file.name}`);
+            }
+        }
+    };
+
     useEffect(() => {
         fetchAgents();
     }, []);
@@ -153,9 +270,12 @@ export default function Agents() {
             const email = params.get('email') || '';
             toast.success(email ? `Connected ${email}` : 'Google account connected');
             fetchGoogleConn();
+            const agentId = params.get('agent');
+            if (agentId) setReopenAgentId(agentId);
             const url = new URL(window.location.href);
             url.searchParams.delete('connected');
             url.searchParams.delete('email');
+            url.searchParams.delete('agent');
             window.history.replaceState({}, '', url.toString());
         } else if (params.get('error')) {
             toast.error(`Google connect failed: ${params.get('error')}`);
@@ -172,6 +292,17 @@ export default function Agents() {
         }
     }, [activeProvider]);
 
+    // Once agents have loaded after an OAuth return, reopen the edit form for
+    // the agent the operator was configuring.
+    useEffect(() => {
+        if (!reopenAgentId || agents.length === 0) return;
+        const agent = agents.find(a => a.id === reopenAgentId);
+        if (agent) {
+            openEditForm(agent);
+            setReopenAgentId(null);
+        }
+    }, [reopenAgentId, agents]);
+
     const fetchGoogleConn = async () => {
         try {
             const res = await api.get('/api/integrations/oauth/google/status');
@@ -184,7 +315,7 @@ export default function Agents() {
     const startGoogleAuth = async (scopes: string[]) => {
         setGoogleAuthLoading(true);
         try {
-            const res = await api.post('/api/integrations/oauth/google/start', { scopes });
+            const res = await api.post('/api/integrations/oauth/google/start', { scopes, agent_id: currentAgent?.id || '' });
             if (res.data?.auth_url) {
                 window.location.href = res.data.auth_url;
                 return;
@@ -369,6 +500,14 @@ export default function Agents() {
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
+        const confirmed = await confirmDialog({
+            title: currentAgent ? 'Save changes?' : 'Create this agent?',
+            message: currentAgent
+                ? 'Save your changes to this AI agent?'
+                : 'Create this AI agent with the settings you entered?',
+            confirmLabel: currentAgent ? 'Save Changes' : 'Create Agent',
+        });
+        if (!confirmed) return;
         try {
             const payload = {
                 name,
@@ -380,11 +519,19 @@ export default function Agents() {
 
             if (currentAgent) {
                 await api.put(`/agents/${currentAgent.id}`, payload);
+                if (pendingAttachments.length) {
+                    await uploadPendingAttachments(currentAgent.id, pendingAttachments);
+                }
                 toast.success('Agent updated successfully!');
             } else {
-                await api.post('/agents/', payload);
+                const res = await api.post('/agents/', payload);
+                const newId: string | undefined = res.data?.id;
+                if (newId && pendingAttachments.length) {
+                    await uploadPendingAttachments(newId, pendingAttachments);
+                }
                 toast.success('Agent created successfully!');
             }
+            setPendingAttachments([]);
             setIsEditing(false);
             fetchAgents();
         } catch (err) {
@@ -777,6 +924,9 @@ export default function Agents() {
         setSystemPrompt('You are a helpful customer support agent for our business. Always be polite and concise.');
         setKnowledgeBase('');
         setStatus(true);
+        setSuggestedIntegrations([]);
+        setSuggestedChannelHint('');
+        setPendingAttachments([]);
         setIsEditing(true);
     };
 
@@ -787,7 +937,178 @@ export default function Agents() {
         setSystemPrompt(agent.system_prompt || '');
         setKnowledgeBase(agent.knowledge_base || '');
         setStatus(agent.status);
+        setSuggestedIntegrations([]);
+        setSuggestedChannelHint('');
+        setPendingAttachments([]);
         setIsEditing(true);
+    };
+
+    // Launch the existing secure setup UI for an integration the wizard
+    // suggested. OAuth/credentials are entered there, never in the chat.
+    const openSuggestedIntegration = (id: string) => {
+        if (id === 'HTTP_REQUEST') {
+            setIsToolModalOpen(true);
+            return;
+        }
+        const provider = PROVIDER_BY_ID[id];
+        if (provider) handlePickProvider(provider);
+    };
+
+    const dismissSuggestion = (id: string) => {
+        setSuggestedIntegrations(prev => prev.filter(s => s !== id));
+    };
+
+    const openWizard = () => {
+        setWizardMessages([
+            {
+                role: 'assistant',
+                content:
+                    "Hi! I can help you build any kind of AI agent for your WhatsApp — support, sales, bookings, an FAQ bot, a personal assistant, whatever you have in mind. Tell me what you'd like it to do, in your own words. You can also attach documents or images to give it knowledge.",
+            },
+        ]);
+        setWizardInput('');
+        setWizardAttachments([]);
+        setAnnouncedAttachmentIds([]);
+        setCarriedAttachments([]);
+        setWizardDraft(null);
+        setWizardEditingAgent(null);
+        setIsWizardOpen(true);
+    };
+
+    // "Edit with AI" for an existing agent: open the same chat wizard, but seed
+    // it with the agent's current configuration so the AI can refine it. The
+    // config lives in the first assistant message's `content` (fed to the LLM)
+    // while `display` shows the operator a clean greeting. On hand-off we PUT to
+    // update this agent rather than creating a new one.
+    const openEditWithAI = (agent: Agent) => {
+        const configSummary =
+            `I'm helping you edit your existing WhatsApp AI agent. Here is its current configuration:\n\n` +
+            `Name: ${agent.name}\n` +
+            `Description: ${agent.description || '(none)'}\n` +
+            `Instructions:\n${agent.system_prompt || '(none)'}\n\n` +
+            `Knowledge:\n${agent.knowledge_base || '(none)'}\n\n` +
+            `Keep everything the operator doesn't ask to change. When they request a change, re-emit an updated draft reflecting it. What would they like to adjust?`;
+        setWizardMessages([
+            {
+                role: 'assistant',
+                content: configSummary,
+                display: `You're editing "${agent.name}". Tell me what you'd like to adjust — its tone, what it knows, how it replies, anything — and I'll update the draft for you.`,
+            },
+        ]);
+        setWizardInput('');
+        setWizardAttachments([]);
+        setAnnouncedAttachmentIds([]);
+        setCarriedAttachments([]);
+        setWizardDraft(null);
+        setWizardEditingAgent(agent);
+        setIsWizardOpen(true);
+    };
+
+    // Explicit hand-off: the operator clicked "Create Agent". Prefill the form
+    // from the current draft, carry attachments over, and switch to the edit
+    // view where they review and save.
+    const createAgentFromWizard = () => {
+        if (!wizardDraft) return;
+        const editing = wizardEditingAgent;
+        // When editing, keep currentAgent set so Save issues a PUT (update) and
+        // the existing docs/integrations/images stay attached. Fall back to the
+        // agent's own values for any field the draft left blank.
+        setCurrentAgent(editing);
+        setName(wizardDraft.name || editing?.name || 'My Assistant');
+        setDescription(wizardDraft.description ?? editing?.description ?? '');
+        setSystemPrompt(wizardDraft.system_prompt || editing?.system_prompt || '');
+        setKnowledgeBase(wizardDraft.knowledge_base ?? editing?.knowledge_base ?? '');
+        setStatus(editing ? editing.status : true);
+        setSuggestedIntegrations(wizardDraft.suggested_integrations || []);
+        setSuggestedChannelHint(wizardDraft.suggested_channel_hint || '');
+        setPendingAttachments([...carriedAttachments, ...wizardAttachments]);
+        setIsWizardOpen(false);
+        setIsEditing(true);
+        toast.success(editing ? 'Changes ready — review and save your agent.' : 'Draft ready — review and save your agent.');
+    };
+
+    const sendWizardMessage = async () => {
+        if (wizardSending) return;
+        const text = wizardInput.trim();
+        // New (un-announced) attachments since the last turn. Documents get their
+        // text extracted server-side and fed to the AI inline so it can actually
+        // read them; images can't be read here, so we only announce their names.
+        const newAtts = wizardAttachments.filter(a => !announcedAttachmentIds.includes(a.id));
+        if (!text && newAtts.length === 0) return;
+
+        setWizardInput('');
+        if (newAtts.length > 0) setAnnouncedAttachmentIds(prev => [...prev, ...newAtts.map(a => a.id)]);
+        setWizardSending(true);
+
+        const blocks: string[] = [];
+        const hasDocs = newAtts.some(a => a.kind === 'document');
+        if (hasDocs) setWizardReadingDoc(true);
+        for (const att of newAtts) {
+            if (att.kind === 'image') {
+                blocks.push(`[Attached image: ${att.file.name}]`);
+                continue;
+            }
+            try {
+                const fd = new FormData();
+                fd.append('file', att.file);
+                const pr = await api.post('/agents/wizard/parse', fd, {
+                    headers: { 'Content-Type': 'multipart/form-data' },
+                });
+                const docText: string = (pr.data?.text || '').trim();
+                const trunc = pr.data?.truncated ? '\n[...document truncated...]' : '';
+                blocks.push(docText
+                    ? `[Attached document: ${att.file.name}]\n${docText}${trunc}`
+                    : `[Attached document: ${att.file.name}] (no readable text found)`);
+            } catch (e) {
+                console.error('Failed to parse wizard document', att.file.name, e);
+                blocks.push(`[Attached document: ${att.file.name}] (could not be read automatically)`);
+            }
+        }
+
+        if (hasDocs) setWizardReadingDoc(false);
+
+        const content = [text, ...blocks].filter(Boolean).join('\n\n');
+        // Short bubble text: never dump the extracted document body into the chat.
+        let display = content;
+        if (newAtts.length > 0) {
+            const names = newAtts.map(a => a.file.name).join(', ');
+            const note = `[Attached ${newAtts.length === 1 ? 'file' : 'files'}: ${names}]`;
+            display = text ? `${text}\n\n${note}` : note;
+        }
+        const nextHistory: WizardMsg[] = [...wizardMessages, { role: 'user', content, display }];
+        setWizardMessages(nextHistory);
+        // Sent documents leave the composer but are kept for upload-on-save.
+        const sentDocs = newAtts.filter(a => a.kind === 'document');
+        if (sentDocs.length > 0) {
+            setCarriedAttachments(prev => [...prev, ...sentDocs]);
+            setWizardAttachments(prev => prev.filter(a => !sentDocs.some(d => d.id === a.id)));
+        }
+        try {
+            const res = await api.post('/agents/wizard/chat', {
+                messages: nextHistory.map(m => ({ role: m.role, content: m.content })),
+            });
+            const reply: string = res.data?.reply || '';
+            const draft = res.data?.draft as {
+                name?: string;
+                description?: string;
+                system_prompt?: string;
+                knowledge_base?: string;
+                suggested_integrations?: string[];
+                suggested_channel_hint?: string;
+            } | null;
+            if (reply) setWizardMessages(prev => [...prev, { role: 'assistant', content: reply }]);
+            // When the assistant signals it has enough, keep the draft ready but
+            // DON'T create the agent — the operator decides when via the button.
+            if (draft && draft.system_prompt) {
+                setWizardDraft(draft);
+            }
+        } catch (err) {
+            toast.error('Could not reach the setup assistant. Please try again.');
+            console.error(err);
+        } finally {
+            setWizardSending(false);
+            setWizardReadingDoc(false);
+        }
     };
 
     return (
@@ -802,13 +1123,22 @@ export default function Agents() {
                                 <h1 className="text-3xl font-bold text-ink mb-2 tracking-tight">AI Agents</h1>
                                 <p className="text-ink-soft font-medium">Configure auto-reply agents with custom knowledge bases.</p>
                             </div>
-                            <button
-                                onClick={openCreateForm}
-                                className="px-5 py-3 bg-brand-600 hover:bg-brand-500 text-white font-bold rounded-xl transition-all shadow-lg shadow-brand-500/30 flex items-center active:scale-95"
-                            >
-                                <Plus className="w-5 h-5 mr-2" />
-                                Create Agent
-                            </button>
+                            <div className="flex items-center gap-3">
+                                <button
+                                    onClick={openWizard}
+                                    className="px-5 py-3 bg-surface border border-brand-500/30 text-brand-700 hover:bg-brand-500/5 font-bold rounded-xl transition-all shadow-soft flex items-center active:scale-95"
+                                >
+                                    <Sparkles className="w-5 h-5 mr-2" />
+                                    Build with AI
+                                </button>
+                                <button
+                                    onClick={openCreateForm}
+                                    className="px-5 py-3 bg-brand-600 hover:bg-brand-500 text-white font-bold rounded-xl transition-all shadow-lg shadow-brand-500/30 flex items-center active:scale-95"
+                                >
+                                    <Plus className="w-5 h-5 mr-2" />
+                                    Create Agent
+                                </button>
+                            </div>
                         </div>
 
                         {loading ? (
@@ -818,9 +1148,14 @@ export default function Agents() {
                                 <Bot className="w-16 h-16 text-ink-faint mx-auto mb-6" />
                                 <h3 className="text-xl font-bold text-ink mb-2">No AI Agents</h3>
                                 <p className="text-ink-soft mb-6 font-medium">You haven't created any AI agents yet.</p>
-                                <button onClick={openCreateForm} className="text-brand-600 font-bold hover:text-brand-700 transition-colors uppercase tracking-widest text-sm">
-                                    Create your first agent &rarr;
-                                </button>
+                                <div className="flex items-center justify-center gap-3">
+                                    <button onClick={openWizard} className="px-5 py-2.5 bg-brand-600 hover:bg-brand-500 text-white font-bold rounded-xl transition-all shadow-lg shadow-brand-500/30 flex items-center active:scale-95">
+                                        <Sparkles className="w-4 h-4 mr-2" /> Build with AI
+                                    </button>
+                                    <button onClick={openCreateForm} className="text-brand-600 font-bold hover:text-brand-700 transition-colors uppercase tracking-widest text-sm">
+                                        Or create manually &rarr;
+                                    </button>
+                                </div>
                             </div>
                         ) : (
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -831,10 +1166,13 @@ export default function Agents() {
                                                 <Bot className="w-7 h-7" />
                                             </div>
                                             <div className="flex space-x-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                                                <button onClick={() => openEditForm(agent)} className="p-2 text-ink-soft hover:text-brand-600 hover:bg-brand-500/10 rounded-xl transition-all bg-surface-muted border border-surface-border">
+                                                <button onClick={() => openEditWithAI(agent)} title="Edit with AI" className="p-2 text-ink-soft hover:text-brand-600 hover:bg-brand-500/10 rounded-xl transition-all bg-surface-muted border border-surface-border">
+                                                    <Sparkles className="w-4 h-4" />
+                                                </button>
+                                                <button onClick={() => openEditForm(agent)} title="Edit manually" className="p-2 text-ink-soft hover:text-brand-600 hover:bg-brand-500/10 rounded-xl transition-all bg-surface-muted border border-surface-border">
                                                     <Edit2 className="w-4 h-4" />
                                                 </button>
-                                                <button onClick={() => handleDelete(agent.id)} className="p-2 text-ink-soft hover:text-red-600 hover:bg-red-50 rounded-xl transition-all bg-surface-muted border border-surface-border">
+                                                <button onClick={() => handleDelete(agent.id)} title="Delete" className="p-2 text-ink-soft hover:text-red-600 hover:bg-red-50 rounded-xl transition-all bg-surface-muted border border-surface-border">
                                                     <Trash2 className="w-4 h-4" />
                                                 </button>
                                             </div>
@@ -871,6 +1209,62 @@ export default function Agents() {
                                 {currentAgent ? 'Edit AI Agent' : 'Create AI Agent'}
                             </h1>
                         </div>
+
+                        {(suggestedIntegrations.length > 0 || suggestedChannelHint) && (
+                            <div className="mb-6 bg-brand-500/5 border border-brand-500/20 rounded-3xl p-6">
+                                <div className="flex items-start gap-3">
+                                    <div className="w-9 h-9 rounded-xl bg-brand-500/10 text-brand-600 flex items-center justify-center ring-1 ring-brand-500/20 shrink-0">
+                                        <Sparkles className="w-5 h-5" />
+                                    </div>
+                                    <div className="flex-1">
+                                        <h3 className="text-sm font-bold text-ink">Recommended next steps</h3>
+                                        <p className="text-xs text-ink-soft font-medium mt-0.5">
+                                            {currentAgent
+                                                ? 'Based on your chat, set up these securely — you’ll connect accounts here, never in the chat.'
+                                                : 'Save your agent first, then come back here to connect these securely.'}
+                                        </p>
+
+                                        {suggestedIntegrations.length > 0 && (
+                                            <div className="flex flex-wrap gap-2 mt-4">
+                                                {suggestedIntegrations.map(id => (
+                                                    <div key={id} className="flex items-center gap-1.5 bg-surface border border-surface-border rounded-xl pl-1.5 pr-1 py-1 shadow-soft">
+                                                        <button
+                                                            type="button"
+                                                            disabled={!currentAgent}
+                                                            onClick={() => openSuggestedIntegration(id)}
+                                                            className="flex items-center gap-2 px-2.5 py-1.5 text-xs font-bold text-ink hover:text-brand-600 disabled:text-ink-faint disabled:cursor-not-allowed transition-colors"
+                                                        >
+                                                            {id === 'HTTP_REQUEST'
+                                                                ? <Globe className="w-4 h-4" />
+                                                                : <BrandLogo providerId={id} className="w-4 h-4" />}
+                                                            Connect {INTEGRATION_LABELS[id] || id}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => dismissSuggestion(id)}
+                                                            title="Dismiss"
+                                                            className="p-1 text-ink-faint hover:text-ink hover:bg-surface-muted rounded-lg transition-colors"
+                                                        >
+                                                            <X className="w-3.5 h-3.5" />
+                                                        </button>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+
+                                        {suggestedChannelHint && (
+                                            <div className="mt-4 flex items-center gap-2 text-xs text-ink-soft font-medium">
+                                                <Info className="w-4 h-4 text-brand-600 shrink-0" />
+                                                <span>
+                                                    You mentioned this agent should answer on <span className="font-bold text-ink">{suggestedChannelHint}</span>. Assign it on the{' '}
+                                                    <a href="/channels" className="text-brand-600 font-bold hover:text-brand-700 underline underline-offset-2">Channels</a> page once saved.
+                                                </span>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
 
                         <form onSubmit={handleSave} className="space-y-6">
                             {/* Basic Info */}
@@ -954,7 +1348,7 @@ export default function Agents() {
                                             <h3 className="text-sm font-bold text-ink uppercase tracking-wider">Documents</h3>
                                             <p className="text-xs text-ink-soft font-medium mt-1">Upload PDFs, Docs, or PPTs for deep semantic knowledge.</p>
                                         </div>
-                                        {currentAgent && (
+                                        {currentAgent ? (
                                             <button
                                                 type="button"
                                                 onClick={() => setIsUploadModalOpen(true)}
@@ -963,13 +1357,52 @@ export default function Agents() {
                                                 <Upload className="w-4 h-4 mr-2" />
                                                 Add Document
                                             </button>
+                                        ) : (
+                                            <label className="px-4 py-2 bg-brand-500/10 text-brand-600 hover:bg-brand-500/20 hover:text-ink border border-brand-500/20 text-xs font-bold rounded-xl transition-all flex items-center shadow-lg shadow-brand-500/5 active:scale-95 cursor-pointer">
+                                                <Upload className="w-4 h-4 mr-2" />
+                                                Add Document
+                                                <input
+                                                    type="file"
+                                                    multiple
+                                                    accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.md,.csv"
+                                                    className="hidden"
+                                                    onChange={e => { addPendingFiles(e.target.files); e.target.value = ''; }}
+                                                />
+                                            </label>
                                         )}
                                     </div>
 
                                     {!currentAgent ? (
-                                        <div className="p-10 border-2 border-dashed border-surface-border rounded-2xl text-center bg-surface-muted/50">
-                                            <p className="text-sm text-brand-600/60 font-bold tracking-wide">Save the agent first to upload documents.</p>
-                                        </div>
+                                        pendingAttachments.filter(a => a.kind === 'document').length === 0 ? (
+                                            <div className="p-10 border-2 border-dashed border-surface-border rounded-2xl text-center bg-surface-muted/50 hover:border-brand-500/30 transition-colors">
+                                                <FileText className="w-10 h-10 text-ink-faint mx-auto mb-3" />
+                                                <p className="text-sm text-ink-soft font-bold tracking-wide">No documents added yet.</p>
+                                                <p className="text-xs text-ink-faint mt-1 font-medium">Added files upload automatically when you save the agent.</p>
+                                            </div>
+                                        ) : (
+                                            <div className="space-y-3">
+                                                {pendingAttachments.filter(a => a.kind === 'document').map(att => (
+                                                    <div key={att.id} className="p-4 border border-surface-border rounded-2xl flex items-center justify-between bg-surface-muted group">
+                                                        <div className="flex items-center space-x-4 overflow-hidden">
+                                                            <div className="w-11 h-11 bg-brand-500/10 text-brand-600 rounded-xl flex items-center justify-center flex-shrink-0 ring-1 ring-brand-500/20">
+                                                                <FileText className="w-5 h-5" />
+                                                            </div>
+                                                            <div className="overflow-hidden">
+                                                                <h4 className="text-sm font-bold text-ink truncate">{att.file.name}</h4>
+                                                                <span className="text-[10px] text-amber-600 font-bold uppercase tracking-widest">Uploads on save</span>
+                                                            </div>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => removePendingAttachment(att.id)}
+                                                            className="p-3 text-ink-soft hover:text-red-600 hover:bg-red-50 rounded-xl opacity-0 group-hover:opacity-100 transition-all"
+                                                        >
+                                                            <Trash2 className="w-5 h-5" />
+                                                        </button>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )
                                     ) : documents.length === 0 ? (
                                         <div className="p-10 border-2 border-dashed border-surface-border rounded-2xl text-center bg-surface-muted/50 hover:border-brand-500/30 transition-colors">
                                             <FileText className="w-10 h-10 text-ink-faint mx-auto mb-3" />
@@ -1027,7 +1460,7 @@ export default function Agents() {
                                             <h3 className="text-sm font-bold text-ink uppercase tracking-wider">Images</h3>
                                             <p className="text-xs text-ink-soft font-medium mt-1">PNG, JPEG, or WebP. The agent sends the image whose caption best matches the customer&apos;s request.</p>
                                         </div>
-                                        {currentAgent && (
+                                        {currentAgent ? (
                                             <button
                                                 type="button"
                                                 onClick={() => setIsImageModalOpen(true)}
@@ -1036,13 +1469,57 @@ export default function Agents() {
                                                 <Upload className="w-4 h-4 mr-2" />
                                                 Add Image
                                             </button>
+                                        ) : (
+                                            <label className="px-4 py-2 bg-brand-500/10 text-brand-600 hover:bg-brand-500/20 hover:text-ink border border-brand-500/20 text-xs font-bold rounded-xl transition-all flex items-center shadow-lg shadow-brand-500/5 active:scale-95 cursor-pointer">
+                                                <Upload className="w-4 h-4 mr-2" />
+                                                Add Image
+                                                <input
+                                                    type="file"
+                                                    multiple
+                                                    accept="image/*"
+                                                    className="hidden"
+                                                    onChange={e => { addPendingFiles(e.target.files); e.target.value = ''; }}
+                                                />
+                                            </label>
                                         )}
                                     </div>
 
                                     {!currentAgent ? (
-                                        <div className="p-10 border-2 border-dashed border-surface-border rounded-2xl text-center bg-surface-muted/50">
-                                            <p className="text-sm text-brand-600/60 font-bold tracking-wide">Save the agent first to upload images.</p>
-                                        </div>
+                                        pendingAttachments.filter(a => a.kind === 'image').length === 0 ? (
+                                            <div className="p-10 border-2 border-dashed border-surface-border rounded-2xl text-center bg-surface-muted/50 hover:border-brand-500/30 transition-colors">
+                                                <ImageIcon className="w-10 h-10 text-ink-faint mx-auto mb-3" />
+                                                <p className="text-sm text-ink-soft font-bold tracking-wide">No images added yet.</p>
+                                                <p className="text-xs text-ink-faint mt-1 font-medium">Added images upload automatically when you save the agent.</p>
+                                            </div>
+                                        ) : (
+                                            <div className="space-y-3">
+                                                {pendingAttachments.filter(a => a.kind === 'image').map(att => (
+                                                    <div key={att.id} className="p-4 border border-surface-border rounded-2xl flex items-center gap-4 bg-surface-muted group">
+                                                        <div className="w-14 h-14 rounded-xl overflow-hidden bg-ink/5 flex-shrink-0">
+                                                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                            <img src={URL.createObjectURL(att.file)} alt={att.file.name} className="w-full h-full object-cover" />
+                                                        </div>
+                                                        <div className="flex-1 overflow-hidden">
+                                                            <input
+                                                                type="text"
+                                                                value={att.caption}
+                                                                onChange={e => setPendingCaption(att.id, e.target.value)}
+                                                                placeholder="Caption (when should the agent send this?)"
+                                                                className="w-full px-3 py-2 bg-surface border border-surface-border rounded-lg text-sm focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none"
+                                                            />
+                                                            <span className="text-[10px] text-amber-600 font-bold uppercase tracking-widest">Uploads on save</span>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => removePendingAttachment(att.id)}
+                                                            className="p-2 text-ink-soft hover:text-red-600 hover:bg-red-50 rounded-xl opacity-0 group-hover:opacity-100 transition-all flex-shrink-0"
+                                                        >
+                                                            <Trash2 className="w-4 h-4" />
+                                                        </button>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )
                                     ) : images.length === 0 ? (
                                         <div className="p-10 border-2 border-dashed border-surface-border rounded-2xl text-center bg-surface-muted/50 hover:border-brand-500/30 transition-colors">
                                             <ImageIcon className="w-10 h-10 text-ink-faint mx-auto mb-3" />
@@ -1938,77 +2415,6 @@ export default function Agents() {
                                 );
                             })()}
 
-                            {/* Advanced settings — Tool Identity + Parameters preview, hidden by default.
-                                Defaults are auto-derived from the action; most operators never need to look here. */}
-                            <div className="pt-2 border-t border-surface-border">
-                                <button
-                                    type="button"
-                                    onClick={() => setAdvancedOpen(v => !v)}
-                                    className="w-full pt-3 flex items-center justify-between text-xs font-bold text-ink-soft uppercase tracking-widest hover:text-ink transition-colors"
-                                >
-                                    <span>Advanced</span>
-                                    <ChevronRight className={cn("w-4 h-4 transition-transform", advancedOpen && "rotate-90")} />
-                                </button>
-                                {advancedOpen && (
-                                    <div className="mt-4 space-y-4">
-                                        <div>
-                                            <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Tool name (function name) <span className="text-brand-500">*</span></label>
-                                            <input
-                                                value={providerToolName}
-                                                onChange={e => setProviderToolName(e.target.value.replace(/[^a-z0-9_]/gi, '_').toLowerCase())}
-                                                className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm"
-                                            />
-                                            <p className="text-[11px] text-ink-soft mt-1.5 font-medium">The identifier the LLM uses to call this tool. Auto-set from the action; only change if you have duplicate names.</p>
-                                        </div>
-                                        <div>
-                                            <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Description (for the AI)</label>
-                                            <textarea
-                                                value={providerToolDescription}
-                                                onChange={e => setProviderToolDescription(e.target.value)}
-                                                rows={2}
-                                                placeholder={activeAction.description}
-                                                className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium text-sm resize-none custom-scrollbar placeholder:text-ink-faint"
-                                            />
-                                            <p className="text-[11px] text-ink-soft mt-1.5 font-medium">Helps the AI decide when to invoke this tool. Leave blank to use the action's default.</p>
-                                        </div>
-                                        {(() => {
-                                            // Hide the parameter the picker captures — the AI doesn't see it.
-                                            const visibleParams = activeAction.resource
-                                                ? activeAction.parameters.filter(p => p.name !== activeAction.resource!.parameterFromPicker)
-                                                : activeAction.parameters;
-                                            return (
-                                                <div>
-                                                    <div className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Parameters the AI will extract</div>
-                                                    {visibleParams.length === 0 ? (
-                                                        <p className="text-[11px] text-ink-soft font-medium">This action takes no parameters from the AI.</p>
-                                                    ) : (
-                                                        <div className="space-y-2">
-                                                            {visibleParams.map(p => (
-                                                                <div key={p.name} className="p-3 bg-surface-muted border border-surface-border rounded-xl">
-                                                                    <div className="flex items-center gap-2 mb-1">
-                                                                        <span className="font-mono text-xs font-bold text-ink">{p.name}</span>
-                                                                        <span className="text-[10px] font-bold text-brand-600 bg-brand-500/10 px-1.5 py-0.5 rounded uppercase">{p.type}</span>
-                                                                        {p.required && <span className="text-[10px] font-bold text-red-600 uppercase tracking-widest">Required</span>}
-                                                                    </div>
-                                                                    <p className="text-[11px] text-ink-soft leading-snug">{p.description}</p>
-                                                                </div>
-                                                            ))}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            );
-                                        })()}
-                                    </div>
-                                )}
-                            </div>
-
-                            {/* Endpoint preview */}
-                            <div className="pt-2 border-t border-surface-border">
-                                <h4 className="text-xs font-bold text-ink-soft uppercase tracking-widest pt-3 mb-2">Endpoint</h4>
-                                <div className="px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg font-mono text-[11px] text-ink-muted break-all">
-                                    <span className="text-brand-600 font-bold">{activeAction.method}</span> {activeAction.url}
-                                </div>
-                            </div>
                         </div>
 
                         <div className="px-8 py-5 border-t border-surface-border flex space-x-3 bg-surface-muted/30">
@@ -2021,6 +2427,140 @@ export default function Agents() {
                             >
                                 {providerSaving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : 'Save Tool'}
                             </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {isWizardOpen && (
+                <div className="fixed inset-0 bg-ink/60 backdrop-blur-md flex items-center justify-center z-50 p-4 animate-in fade-in duration-200">
+                    <div className="bg-surface rounded-3xl border border-surface-border shadow-soft w-full max-w-2xl h-[80vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+                        <div className="px-6 py-4 border-b border-surface-border flex items-center justify-between bg-surface-muted/50">
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-2xl bg-brand-500/10 text-brand-600 flex items-center justify-center ring-1 ring-brand-500/20">
+                                    <Sparkles className="w-5 h-5" />
+                                </div>
+                                <div>
+                                    <h2 className="text-lg font-bold text-ink tracking-tight">{wizardEditingAgent ? `Edit "${wizardEditingAgent.name}" with AI` : 'Build with AI'}</h2>
+                                    <p className="text-xs text-ink-soft font-medium">{wizardEditingAgent ? 'Tell me what to change — I\'ll update the draft.' : 'Answer a few questions — I\'ll draft the agent for you.'}</p>
+                                </div>
+                            </div>
+                            <button
+                                onClick={() => setIsWizardOpen(false)}
+                                className="p-2 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-colors"
+                            >
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
+
+                        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4 custom-scrollbar">
+                            {wizardMessages.map((m, i) => (
+                                <div key={i} className={cn('flex', m.role === 'user' ? 'justify-end' : 'justify-start')}>
+                                    <div
+                                        className={cn(
+                                            'max-w-[80%] px-4 py-3 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap',
+                                            m.role === 'user'
+                                                ? 'bg-brand-600 text-white rounded-br-md'
+                                                : 'bg-surface-muted text-ink border border-surface-border rounded-bl-md'
+                                        )}
+                                    >
+                                        {m.display ?? m.content}
+                                    </div>
+                                </div>
+                            ))}
+                            {wizardSending && (
+                                <div className="flex justify-start">
+                                    <div className="px-4 py-3 rounded-2xl bg-surface-muted text-ink-soft border border-surface-border flex items-center gap-2">
+                                        <Loader2 className="w-4 h-4 animate-spin" />
+                                        <span className="text-sm font-medium">{wizardReadingDoc ? 'Reading your document…' : 'Thinking…'}</span>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="px-6 py-4 border-t border-surface-border bg-surface-muted/30">
+                            {wizardAttachments.length > 0 && (
+                                <div className="mb-3 space-y-2">
+                                    {wizardAttachments.map(att => (
+                                        <div key={att.id} className="flex items-center gap-2 bg-surface border border-surface-border rounded-xl px-3 py-2">
+                                            {att.kind === 'image' ? (
+                                                <ImageIcon className="w-4 h-4 text-brand-600 shrink-0" />
+                                            ) : (
+                                                <FileText className="w-4 h-4 text-brand-600 shrink-0" />
+                                            )}
+                                            <div className="flex-1 min-w-0">
+                                                <p className="text-xs font-semibold text-ink truncate">{att.file.name}</p>
+                                                {att.kind === 'image' && (
+                                                    <input
+                                                        value={att.caption}
+                                                        onChange={e => setAttachmentCaption(att.id, e.target.value)}
+                                                        placeholder="Caption — when should the agent send this image?"
+                                                        className="mt-1 w-full text-[11px] px-2 py-1 bg-surface-muted border border-surface-border rounded-lg text-ink placeholder:text-ink-faint focus:outline-none focus:ring-1 focus:ring-brand-500/30"
+                                                    />
+                                                )}
+                                            </div>
+                                            <button
+                                                onClick={() => removeWizardAttachment(att.id)}
+                                                className="p-1 text-ink-faint hover:text-ink hover:bg-surface-muted rounded-lg transition-colors shrink-0"
+                                            >
+                                                <X className="w-3.5 h-3.5" />
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                            {wizardDraft && (
+                                <button
+                                    type="button"
+                                    onClick={createAgentFromWizard}
+                                    disabled={wizardSending}
+                                    className="mb-3 w-full px-4 py-3 bg-emerald-600 hover:bg-emerald-500 disabled:bg-surface-sunken disabled:text-ink-soft text-white font-bold rounded-xl shadow-lg shadow-emerald-500/30 disabled:shadow-none transition-all active:scale-95 flex items-center justify-center gap-2"
+                                >
+                                    <CheckCircle2 className="w-4 h-4" />
+                                    {wizardEditingAgent ? 'Apply changes to this agent' : 'Create Agent from this draft'}
+                                </button>
+                            )}
+                            <div className="flex items-end gap-2">
+                                <label className="px-3 py-3 bg-surface border border-surface-border hover:bg-surface-muted text-ink-soft hover:text-ink rounded-xl transition-colors cursor-pointer flex items-center shrink-0" title="Attach documents or images">
+                                    <Paperclip className="w-4 h-4" />
+                                    <input
+                                        type="file"
+                                        multiple
+                                        accept="image/*,.pdf,.doc,.docx,.txt,.md,.csv,.xlsx,.ppt,.pptx"
+                                        className="hidden"
+                                        onChange={e => {
+                                            addWizardFiles(e.target.files);
+                                            e.target.value = '';
+                                        }}
+                                    />
+                                </label>
+                                <textarea
+                                    value={wizardInput}
+                                    onChange={e => setWizardInput(e.target.value)}
+                                    onKeyDown={e => {
+                                        if (e.key === 'Enter' && !e.shiftKey) {
+                                            e.preventDefault();
+                                            sendWizardMessage();
+                                        }
+                                    }}
+                                    placeholder="Describe what you want, or ask a question…"
+                                    rows={1}
+                                    className="flex-1 px-4 py-3 bg-surface border border-surface-border rounded-xl text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 resize-none"
+                                    disabled={wizardSending}
+                                />
+                                <button
+                                    onClick={sendWizardMessage}
+                                    disabled={wizardSending || (!wizardInput.trim() && wizardAttachments.every(a => announcedAttachmentIds.includes(a.id)))}
+                                    className="px-4 py-3 bg-brand-600 hover:bg-brand-500 disabled:bg-surface-sunken disabled:text-ink-soft text-white font-bold rounded-xl shadow-lg shadow-brand-500/30 disabled:shadow-none transition-all active:scale-95 flex items-center"
+                                >
+                                    <Send className="w-4 h-4" />
+                                </button>
+                            </div>
+                            <p className="text-[10px] text-ink-faint mt-2 text-center font-medium">
+                                {wizardDraft
+                                    ? `Keep chatting to refine, or click ${wizardEditingAgent ? 'Apply changes' : 'Create Agent'} when you’re happy. Never share passwords or API keys here.`
+                                    : 'Never share passwords or API keys here — you’ll connect those securely after. Attached files are added to your agent after you save.'}
+                            </p>
                         </div>
                     </div>
                 </div>

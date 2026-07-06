@@ -42,11 +42,12 @@ export default function Sidebar() {
     return (
         <div className="w-16 md:w-64 h-screen bg-surface text-ink flex flex-col transition-colors duration-300 shrink-0 border-r border-surface-border z-20">
             <div className="h-20 flex items-center justify-center md:justify-start md:px-6 border-b border-surface-border">
-                <div className="w-9 h-9 rounded-xl bg-brand-500 flex items-center justify-center mr-3 shadow-soft">
-                    <span className="text-sm font-bold text-white">W</span>
+                <div className="w-9 h-9 rounded-xl bg-white flex items-center justify-center mr-3 shadow-soft overflow-hidden">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src="/logo.png" alt="Relay" className="w-full h-full object-cover scale-150" />
                 </div>
                 <span className="text-lg font-semibold tracking-tight text-ink hidden md:block">
-                    {workspace?.name || 'WHY'}
+                    {workspace?.name || 'Relay'}
                 </span>
             </div>
 

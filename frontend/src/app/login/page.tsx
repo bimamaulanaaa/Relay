@@ -41,11 +41,12 @@ export default function Login() {
             </div>
             <div className="max-w-md w-full bg-surface rounded-2xl shadow-soft p-8 border border-surface-border">
                 <div className="text-center mb-8">
-                    <div className="w-12 h-12 rounded-xl bg-brand-500 mx-auto mb-4 flex items-center justify-center shadow-soft">
-                        <span className="text-white font-bold">SC</span>
+                    <div className="w-12 h-12 rounded-xl bg-white mx-auto mb-4 flex items-center justify-center shadow-soft overflow-hidden">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src="/logo.png" alt="Relay" className="w-full h-full object-cover scale-150" />
                     </div>
                     <h2 className="text-2xl font-semibold text-ink">Sign In</h2>
-                    <p className="text-ink-soft mt-1 text-sm">Welcome back to WHY</p>
+                    <p className="text-ink-soft mt-1 text-sm">Welcome back to Relay</p>
                 </div>
 
                 {error && (

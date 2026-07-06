@@ -3,8 +3,9 @@ import './globals.css';
 import Toaster from '@/components/Toaster';
 
 export const metadata: Metadata = {
-    title: 'WHY - Omnichannel Platform',
-    description: 'Enterprise omnichannel inbox for WhatsApp, Instagram, and more',
+    title: 'Relay - AI Customer Conversations',
+    description: 'AI-powered omnichannel inbox for WhatsApp, Instagram, and more',
+    icons: { icon: '/logo.png' },
 };
 
 const themeInitScript = `
