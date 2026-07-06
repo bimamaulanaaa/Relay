@@ -34,3 +34,17 @@ backend/cmd/api/api
 
 # Claude Code personal settings (project skills are committed; local overrides are not)
 .claude/settings.local.json
+
+# Runtime user uploads (knowledge docs, wizard temp files) — never commit tenant data
+uploads/
+backend/uploads/
+
+# TypeScript incremental build cache
+frontend/tsconfig.tsbuildinfo
+
+# Generated TLS material (deploy/scripts/gen-internal-certs.sh)
+*.pem
+*.crt
+*.key
+*.csr
+deploy/certs/

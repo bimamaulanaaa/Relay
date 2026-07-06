@@ -109,7 +109,7 @@ function AIHandlingCard({ stats }: { stats: Stats }) {
     const pct = Math.round(rate * 100);
     const ringColor = pct >= 80 ? 'text-emerald-500' : pct >= 60 ? 'text-amber-500' : 'text-red-500';
     return (
-        <div className="lg:col-span-2 bg-surface border border-surface-border rounded-3xl shadow-soft p-8">
+        <div className="lg:col-span-2 bg-surface border border-surface-border rounded-2xl shadow-sm p-8">
             <div className="flex items-center justify-between mb-6">
                 <h2 className="text-sm font-bold text-ink-soft uppercase tracking-widest flex items-center gap-2">
                     <Bot className="w-4 h-4" /> AI Handling Rate
@@ -120,12 +120,14 @@ function AIHandlingCard({ stats }: { stats: Stats }) {
                 <div className="relative w-32 h-32 flex-shrink-0">
                     <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
                         <circle cx="50" cy="50" r="42" fill="none" strokeWidth="10" className="stroke-surface-muted" />
-                        <circle
-                            cx="50" cy="50" r="42" fill="none" strokeWidth="10" strokeLinecap="round"
-                            className={ringColor}
-                            stroke="currentColor"
-                            strokeDasharray={`${(pct / 100) * 264} 264`}
-                        />
+                        {pct > 0 && (
+                            <circle
+                                cx="50" cy="50" r="42" fill="none" strokeWidth="10" strokeLinecap="round"
+                                className={ringColor}
+                                stroke="currentColor"
+                                strokeDasharray={`${(pct / 100) * 264} 264`}
+                            />
+                        )}
                     </svg>
                     <div className="absolute inset-0 flex flex-col items-center justify-center">
                         <span className="text-4xl font-bold text-ink tracking-tight">{pct}%</span>
@@ -148,20 +150,20 @@ function EscalationsCard({ stats }: { stats: Stats }) {
     const { count, trend, top_reasons } = stats.escalations;
     const maxTrend = Math.max(1, ...trend.map(t => t.count));
     return (
-        <div className="bg-surface border border-surface-border rounded-3xl shadow-soft p-6 flex flex-col">
+        <div className="bg-surface border border-surface-border rounded-2xl shadow-sm p-6 flex flex-col">
             <div className="flex items-center justify-between mb-4">
                 <h2 className="text-sm font-bold text-ink-soft uppercase tracking-widest flex items-center gap-2">
                     <AlertTriangle className="w-4 h-4" /> Escalations
                 </h2>
                 <span className="text-2xl font-bold text-ink tracking-tight">{count}</span>
             </div>
-            {trend.length > 0 && (
-                <div className="flex items-end gap-1 h-12 mb-4">
+            {trend.length >= 2 && (
+                <div className="flex items-end gap-0.5 h-12 mb-4">
                     {trend.map(t => (
                         <div
                             key={t.date}
-                            className="flex-1 bg-brand-500/30 hover:bg-brand-500/50 rounded-t transition-colors"
-                            style={{ height: `${(t.count / maxTrend) * 100}%` }}
+                            className={`flex-1 rounded-sm transition-colors ${t.count > 0 ? 'bg-brand-500 hover:bg-brand-600' : 'bg-surface-muted'}`}
+                            style={{ height: t.count > 0 ? `${Math.max(12, (t.count / maxTrend) * 100)}%` : '4px' }}
                             title={`${t.date}: ${t.count}`}
                         />
                     ))}
@@ -186,7 +188,7 @@ function EscalationsCard({ stats }: { stats: Stats }) {
 function OpenConversationsCard({ stats }: { stats: Stats }) {
     const { total, unread_total, by_channel } = stats.open_conversations;
     return (
-        <div className="bg-surface border border-surface-border rounded-3xl shadow-soft p-6">
+        <div className="bg-surface border border-surface-border rounded-2xl shadow-sm p-6">
             <div className="flex items-center justify-between mb-4">
                 <h2 className="text-sm font-bold text-ink-soft uppercase tracking-widest flex items-center gap-2">
                     <MessageSquare className="w-4 h-4" /> Open Conversations
@@ -220,7 +222,7 @@ function OpenConversationsCard({ stats }: { stats: Stats }) {
 function ResponseTimeCard({ stats }: { stats: Stats }) {
     const { median_seconds, p90_seconds, sample_size } = stats.response_time;
     return (
-        <div className="bg-surface border border-surface-border rounded-3xl shadow-soft p-6">
+        <div className="bg-surface border border-surface-border rounded-2xl shadow-sm p-6">
             <div className="flex items-center justify-between mb-4">
                 <h2 className="text-sm font-bold text-ink-soft uppercase tracking-widest flex items-center gap-2">
                     <Clock className="w-4 h-4" /> AI Response Time
@@ -253,7 +255,7 @@ function ResponseTimeCard({ stats }: { stats: Stats }) {
 function DevicesCard({ stats }: { stats: Stats }) {
     const { devices } = stats;
     return (
-        <div className="bg-surface border border-surface-border rounded-3xl shadow-soft p-6">
+        <div className="bg-surface border border-surface-border rounded-2xl shadow-sm p-6">
             <div className="flex items-center justify-between mb-4">
                 <h2 className="text-sm font-bold text-ink-soft uppercase tracking-widest flex items-center gap-2">
                     <Smartphone className="w-4 h-4" /> WhatsApp Devices
@@ -290,7 +292,7 @@ function ToolUsageCard({ stats }: { stats: Stats }) {
     const { tool_usage } = stats;
     const max = Math.max(1, ...tool_usage.map(t => t.count));
     return (
-        <div className="lg:col-span-3 bg-surface border border-surface-border rounded-3xl shadow-soft p-6">
+        <div className="lg:col-span-3 bg-surface border border-surface-border rounded-2xl shadow-sm p-6">
             <div className="flex items-center justify-between mb-4">
                 <h2 className="text-sm font-bold text-ink-soft uppercase tracking-widest flex items-center gap-2">
                     <Wrench className="w-4 h-4" /> Tool Usage

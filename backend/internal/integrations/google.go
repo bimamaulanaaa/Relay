@@ -87,6 +87,7 @@ type stateClaims struct {
 	Scopes   []string `json:"s"`
 	Nonce    string   `json:"n"`
 	Exp      int64    `json:"e"`
+	AgentID  string   `json:"a,omitempty"` // agent edit form to reopen after callback
 }
 
 func signState(c stateClaims) (string, error) {
@@ -143,7 +144,8 @@ func newNonce() string {
 // ---- request/response types -------------------------------------------------
 
 type startReq struct {
-	Scopes []string `json:"scopes"`
+	Scopes  []string `json:"scopes"`
+	AgentID string   `json:"agent_id"`
 }
 
 type startResp struct {
@@ -185,6 +187,7 @@ func (h *Handler) Start(c *gin.Context) {
 		Scopes:   req.Scopes, // record what THIS request wanted (for UI)
 		Nonce:    newNonce(),
 		Exp:      time.Now().Add(15 * time.Minute).Unix(),
+		AgentID:  req.AgentID, // reopen this agent's edit form after callback
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -304,7 +307,11 @@ func (h *Handler) Callback(c *gin.Context) {
 		return
 	}
 
-	redirectToFrontend(c, "connected=google&email="+url.QueryEscape(email))
+	qs := "connected=google&email=" + url.QueryEscape(email)
+	if claims.AgentID != "" {
+		qs += "&agent=" + url.QueryEscape(claims.AgentID)
+	}
+	redirectToFrontend(c, qs)
 }
 
 func redirectToFrontend(c *gin.Context, qs string) {

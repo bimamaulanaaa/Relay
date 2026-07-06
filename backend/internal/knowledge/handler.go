@@ -239,6 +239,31 @@ func processDocument(schema, docID, filePath string) {
 	log.Printf("[Knowledge] Completed processing for doc %s", docID)
 }
 
+// ParseFileToText extracts plain text from a document so the agent-creation
+// wizard can let the setup AI read attached files. Plain-text formats are read
+// directly; richer formats (PDF/DOCX/PPTX/XLSX) go through LlamaParse
+// synchronously. Returns an error when LlamaParse isn't configured for those.
+func ParseFileToText(ctx context.Context, filePath string) (string, error) {
+	switch strings.ToLower(filepath.Ext(filePath)) {
+	case ".txt", ".md", ".csv", ".html", ".htm":
+		b, err := os.ReadFile(filePath)
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	}
+
+	apiKey := os.Getenv("LLAMACLOUD_API_KEY")
+	if apiKey == "" {
+		return "", fmt.Errorf("LLAMACLOUD_API_KEY not set")
+	}
+	jobID, err := llamaParseUpload(ctx, filePath, apiKey)
+	if err != nil {
+		return "", err
+	}
+	return llamaParseWaitAndGet(ctx, jobID, apiKey)
+}
+
 func llamaParseUpload(ctx context.Context, filePath, apiKey string) (string, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
@@ -286,11 +311,28 @@ func llamaParseUpload(ctx context.Context, filePath, apiKey string) (string, err
 func llamaParseWaitAndGet(ctx context.Context, jobID, apiKey string) (string, error) {
 	client := &http.Client{Timeout: 60 * time.Second}
 
+	// Poll quickly at first (most small docs finish in 1–3s) then back off so
+	// we don't hammer the API on the rare slow job. The original fixed 5s delay
+	// added latency to every parse, including tiny ones.
+	delay := 800 * time.Millisecond
+	const maxDelay = 5 * time.Second
+	first := true
+
 	for {
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-time.After(5 * time.Second):
+		if first {
+			first = false
+		} else {
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(delay):
+			}
+			if delay < maxDelay {
+				delay += 700 * time.Millisecond
+				if delay > maxDelay {
+					delay = maxDelay
+				}
+			}
 		}
 
 		req, _ := http.NewRequestWithContext(ctx, "GET", "https://api.cloud.llamaindex.ai/api/parsing/job/"+jobID, nil)

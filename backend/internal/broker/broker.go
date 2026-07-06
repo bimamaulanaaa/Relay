@@ -18,6 +18,7 @@ import (
 	"github.com/bimamaulanaaa/WHY/backend/internal/integrations"
 	"github.com/bimamaulanaaa/WHY/backend/internal/knowledge"
 	"github.com/bimamaulanaaa/WHY/backend/internal/llm"
+	"github.com/lib/pq"
 )
 
 var tmplVarRe = regexp.MustCompile(`\{\{\s*([a-zA-Z0-9_\.]+)\s*\}\}`)
@@ -286,10 +287,13 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 		senderID := msg.SenderID
 
 		if channel.OrchestrationMode {
-			log.Printf("[Broker] Scheduling orchestrated reply for tenant %s, conv %s (debounce %s)", tenantID, convID, aiDebounceDelay())
+			// Optional scoping: if config carries orchestration_agent_ids, the
+			// router only picks among that subset. Empty/absent => all agents.
+			allowedAgentIDs := parseOrchestrationAgentIDs(channel.Config)
+			log.Printf("[Broker] Scheduling orchestrated reply for tenant %s, conv %s (debounce %s, scoped=%d agents)", tenantID, convID, aiDebounceDelay(), len(allowedAgentIDs))
 			aiReplyDebouncer.Schedule(convID, aiDebounceDelay(), func() {
 				userMessage := fetchInboundBatch(tenantID, convID)
-				processOrchestration(tenantID, convID, userMessage, channelID, senderID, channelType)
+				processOrchestration(tenantID, convID, userMessage, channelID, senderID, channelType, allowedAgentIDs)
 			})
 		} else if channel.AIAgentID != nil && *channel.AIAgentID != "" {
 			agentID := *channel.AIAgentID
@@ -497,6 +501,11 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 				case tc.Function.Name == sendImageToolName:
 					toolResult = executeSendImageTool(tenantID, tenantSchema, convID, agentID, agent.Name, customerPhone, actualDeviceID, tc.Function.Arguments)
 					logToolCall(tenantSchema, convID, sendImageToolName, true)
+					// The image already goes out with its own caption (the tool's
+					// `text` arg). Returning here prevents the LLM's follow-up turn
+					// from sending a near-identical "Here's the image..." text reply
+					// as a duplicate message.
+					shouldReturn = true
 				default:
 					if integ, ok := integrationMap[tc.Function.Name]; ok {
 						// resolveOAuthCreds swaps auth_type:"google_oauth"
@@ -587,12 +596,42 @@ type agentInfo struct {
 	KnowledgeBase string `db:"knowledge_base"`
 }
 
-func processOrchestration(tenantID, convID, userMessage, channelID, customerPhone, channelType string) {
+// parseOrchestrationAgentIDs extracts the optional orchestration_agent_ids
+// array from a channel's config JSONB. An empty/absent list means "orchestrate
+// among all active agents" (backward compatible with pre-scoping channels).
+func parseOrchestrationAgentIDs(config []byte) []string {
+	if len(config) == 0 {
+		return nil
+	}
+	var cfg map[string]interface{}
+	if err := json.Unmarshal(config, &cfg); err != nil {
+		return nil
+	}
+	raw, ok := cfg["orchestration_agent_ids"].([]interface{})
+	if !ok {
+		return nil
+	}
+	ids := make([]string, 0, len(raw))
+	for _, v := range raw {
+		if s, ok := v.(string); ok && s != "" {
+			ids = append(ids, s)
+		}
+	}
+	return ids
+}
+
+func processOrchestration(tenantID, convID, userMessage, channelID, customerPhone, channelType string, allowedAgentIDs []string) {
 	tenantSchema := database.FormatTenantSchema(tenantID)
 
-	// 1. Fetch ALL active agents for this tenant
+	// 1. Fetch active agents for this tenant. When the channel scopes
+	// orchestration to a subset, filter to just those agent IDs.
 	var agents []agentInfo
-	err := database.DB.Select(&agents, "SELECT id::text, name, COALESCE(description,'') as description, COALESCE(system_prompt,'') as system_prompt, COALESCE(knowledge_base,'') as knowledge_base FROM "+tenantSchema+".ai_agents WHERE status = true")
+	var err error
+	if len(allowedAgentIDs) > 0 {
+		err = database.DB.Select(&agents, "SELECT id::text, name, COALESCE(description,'') as description, COALESCE(system_prompt,'') as system_prompt, COALESCE(knowledge_base,'') as knowledge_base FROM "+tenantSchema+".ai_agents WHERE status = true AND id::text = ANY($1)", pq.Array(allowedAgentIDs))
+	} else {
+		err = database.DB.Select(&agents, "SELECT id::text, name, COALESCE(description,'') as description, COALESCE(system_prompt,'') as system_prompt, COALESCE(knowledge_base,'') as knowledge_base FROM "+tenantSchema+".ai_agents WHERE status = true")
+	}
 	if err != nil || len(agents) == 0 {
 		log.Printf("[Orchestrator:%s] No active agents found: %v", tenantID, err)
 		return
@@ -679,6 +718,13 @@ func processOrchestration(tenantID, convID, userMessage, channelID, customerPhon
 		orchDeviceID = "tenant-" + tenantID
 	}
 	finalReply := executeSpecialistAgent(tenantID, tenantSchema, targetAgent, agents, conversationHistory, userMessage, 0, convID, customerPhone, orchDeviceID)
+
+	if finalReply == imageSentSentinel {
+		// The specialist already delivered an image (with caption) to the
+		// customer; nothing more to send and no escalation needed.
+		log.Printf("[Orchestrator:%s] Specialist answered with an image, reply already sent", tenantID)
+		return
+	}
 
 	if finalReply == "" || finalReply == "LOW_CONFIDENCE_FALLBACK" {
 		log.Printf("[Orchestrator:%s] Specialist returned empty or fallback, escalating to human", tenantID)
@@ -1027,6 +1073,11 @@ INSTRUCTIONS:
 	return prompt
 }
 
+// imageSentSentinel is returned by executeSpecialistAgent when the specialist
+// already delivered its answer as an image (with caption) via send_image, so
+// the caller must NOT send a duplicate text reply nor treat it as a failure.
+const imageSentSentinel = "__IMAGE_ALREADY_SENT__"
+
 // executeSpecialistAgent runs one specialist's tool loop. When called at
 // depth=0 (the agent the router picked), convID/customerPhone/deviceID are
 // populated so the `send_image` tool can deliver to the actual customer.
@@ -1142,6 +1193,7 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 			// tools (those live in single-agent mode only), so no
 			// resolveOAuthCreds wrapping here.
 			escalated := false
+			imageSent := false
 			for _, tc := range replyMsg.ToolCalls {
 				log.Printf("[Orchestrator:%s]   tool[%s]: %s", tenantID, tc.ID, tc.Function.Name)
 
@@ -1158,6 +1210,9 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 				case tc.Function.Name == sendImageToolName:
 					toolResult = executeSendImageTool(tenantID, tenantSchema, convID, agent.ID, agent.Name, customerPhone, deviceID, tc.Function.Arguments)
 					logToolCall(tenantSchema, convID, sendImageToolName, true)
+					// The image ships with its own caption; flag so we return
+					// before the LLM emits a duplicate "Here's the image..." text.
+					imageSent = true
 				case tc.Function.Name == "ask_other_agent":
 					logToolCall(tenantSchema, convID, "ask_other_agent", true)
 					var args struct {
@@ -1198,6 +1253,9 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 
 			if escalated {
 				return "LOW_CONFIDENCE_FALLBACK"
+			}
+			if imageSent {
+				return imageSentSentinel
 			}
 			continue
 		}

@@ -87,6 +87,8 @@ func main() {
 	{
 		agentsGroup.GET("/", agentsHandler.List)
 		agentsGroup.POST("/", agentsHandler.Create)
+		agentsGroup.POST("/wizard/chat", agentsHandler.WizardChat)
+		agentsGroup.POST("/wizard/parse", agentsHandler.WizardParse)
 		agentsGroup.PUT("/:id", agentsHandler.Update)
 		agentsGroup.DELETE("/:id", agentsHandler.Delete)
 		agentsGroup.GET("/:id/integrations", agentsHandler.ListIntegrations)
