@@ -19,6 +19,7 @@ import (
 	"github.com/bimamaulanaaa/WHY/backend/internal/broker"
 	"github.com/bimamaulanaaa/WHY/backend/internal/dashboard"
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
+	"github.com/bimamaulanaaa/WHY/backend/internal/firebase"
 	"github.com/bimamaulanaaa/WHY/backend/internal/gateway_wa"
 	"github.com/bimamaulanaaa/WHY/backend/internal/images"
 	"github.com/bimamaulanaaa/WHY/backend/internal/inbox"
@@ -39,6 +40,11 @@ func main() {
 	if err := database.InitRedis(); err != nil {
 		log.Fatalf("Failed to initialize Redis: %v", err)
 	}
+
+	// Firebase Auth handles register/login/verify/reset on the client side;
+	// this initialises the Admin SDK so the middleware can verify the ID
+	// tokens the client sends on every request.
+	firebase.Init()
 
 	// Setup Router
 	r := gin.Default()
@@ -62,13 +68,13 @@ func main() {
 	})
 
 	// Routes
+	// /auth/register, /login, /google — GONE. Firebase Auth handles account
+	// creation, verification, password reset, and Google sign-in entirely on
+	// the client. The backend only needs /auth/me for the app to fetch the
+	// caller's profile + workspace after Firebase confirms them.
 	authHandler := auth.NewHandler()
 	authGroup := r.Group("/auth")
 	{
-		authGroup.POST("/register", auth.AuthRateLimit(), authHandler.Register)
-		authGroup.POST("/login", auth.AuthRateLimit(), authHandler.Login)
-		authGroup.POST("/google", auth.AuthRateLimit(), authHandler.GoogleLogin)
-		authGroup.GET("/google/config", authHandler.GoogleConfig)
 		authGroup.GET("/me", auth.Middleware(), authHandler.Me)
 	}
 
