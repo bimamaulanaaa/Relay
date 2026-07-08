@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1.6
 
 # ---- Build stage: compile the Go binary ----
-FROM golang:1.21-alpine AS build
+# 1.25 required by Firebase Admin SDK's transitive deps (google-cloud-go bumped).
+FROM golang:1.25-alpine AS build
 WORKDIR /src
 
 # Pre-fetch modules so subsequent builds cache the download layer.
