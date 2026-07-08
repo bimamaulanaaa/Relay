@@ -43,6 +43,13 @@ func InitializePublicSchema() error {
 	ALTER TABLE public.users ADD COLUMN IF NOT EXISTS provider VARCHAR(50) DEFAULT 'local';
 	ALTER TABLE public.users ADD COLUMN IF NOT EXISTS provider_id VARCHAR(255);
 	ALTER TABLE public.users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+	-- firebase_uid links a public.users row to a Firebase Auth account. The
+	-- auth middleware verifies the caller's Firebase ID token and looks up
+	-- the DB user by this column; on first sign-in the middleware auto-
+	-- provisions the row + tenant. Partial unique index because legacy rows
+	-- (pre-Firebase) may still have NULL here.
+	ALTER TABLE public.users ADD COLUMN IF NOT EXISTS firebase_uid VARCHAR(128);
+	CREATE UNIQUE INDEX IF NOT EXISTS users_firebase_uid_key ON public.users(firebase_uid) WHERE firebase_uid IS NOT NULL;
 
 	CREATE TABLE IF NOT EXISTS public.channels (
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
