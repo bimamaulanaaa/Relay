@@ -81,6 +81,11 @@ services:
       GOOGLE_OAUTH_REDIRECT_URL: "${GOOGLE_OAUTH_REDIRECT_URL}"
       FRONTEND_BASE_URL: "${FRONTEND_BASE_URL}"
       OAUTH_ENCRYPTION_KEY: "${OAUTH_ENCRYPTION_KEY:-}"
+      # Firebase Auth Admin: middleware verifies Firebase ID tokens against
+      # this project. Required — the api returns 500 on every request if
+      # unset (its "Firebase Auth disabled: ... unset" startup log line).
+      FIREBASE_PROJECT_ID: "${FIREBASE_PROJECT_ID}"
+      FIREBASE_SERVICE_ACCOUNT_B64: "${FIREBASE_SERVICE_ACCOUNT_B64}"
     depends_on:
       - postgres
       - redis
