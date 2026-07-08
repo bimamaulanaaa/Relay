@@ -1,0 +1,99 @@
+# Production compose — used ONLY on the EC2 box.
+# Local dev keeps using ../docker-compose.yml at the repo root.
+#
+# Differences from dev compose:
+#   - api & web are PULLED from GHCR (built in CI, tagged by git SHA via IMG_TAG)
+#     rather than built on the box.
+#   - api & web bind to 127.0.0.1 only; the host's nginx terminates TLS and
+#     reverse-proxies to them. Ports are NEVER open on the public internet.
+#   - gowa's admin panel port (3001) is bound to 127.0.0.1 as well — its UI is
+#     unauthenticated, so a public port = full WhatsApp account takeover.
+#   - postgres / redis / gowa / uploads live on the separate /mnt/data EBS
+#     volume (bind mounts) so we can snapshot the data disk independently of
+#     the root disk.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg15
+    container_name: relay_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-relay}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-relay}
+    volumes:
+      - /mnt/data/postgres:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    container_name: relay_redis
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-}", "--appendonly", "yes"]
+    volumes:
+      - /mnt/data/redis:/data
+
+  gowa:
+    image: aldinokemal2104/go-whatsapp-web-multidevice:latest
+    container_name: relay_gowa
+    restart: unless-stopped
+    # Same DNS pinning as dev — the host's upstream DNS can go dark and
+    # silently kill web.whatsapp.com resolution.
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    ports:
+      # 127.0.0.1 only: the admin UI is UNAUTHENTICATED. Never expose publicly.
+      - "127.0.0.1:3001:3000"
+    environment:
+      WHATSAPP_WEBHOOK: "http://api:3000/webhooks/whatsapp-unofficial"
+      WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:?WHATSAPP_WEBHOOK_SECRET is required}
+      WHATSAPP_AUTO_MARK_READ: "false"
+      WHATSAPP_PRESENCE_ON_CONNECT: "unavailable"
+      APP_OS: "Chrome"
+    volumes:
+      - /mnt/data/gowa:/data/wa-sessions
+    depends_on:
+      - api
+
+  api:
+    image: ghcr.io/bimamaulanaaa/relay-api:${IMG_TAG:-latest}
+    container_name: relay_api
+    restart: unless-stopped
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    ports:
+      # 127.0.0.1 only: nginx on the host proxies public :443 to here.
+      - "127.0.0.1:3000:3000"
+    environment:
+      DATABASE_URL: "postgres://${POSTGRES_USER:-relay}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-relay}?sslmode=disable"
+      REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+      GOWA_BASE_URL: "http://gowa:3000"
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
+      PORT: "3000"
+      LLAMACLOUD_API_KEY: ${LLAMACLOUD_API_KEY}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+      AI_DEBOUNCE_SECONDS: "8"
+      GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
+      GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:-}"
+      GOOGLE_OAUTH_REDIRECT_URL: "${GOOGLE_OAUTH_REDIRECT_URL}"
+      FRONTEND_BASE_URL: "${FRONTEND_BASE_URL}"
+      OAUTH_ENCRYPTION_KEY: "${OAUTH_ENCRYPTION_KEY:-}"
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      # Knowledge-base uploads live on the data disk so they survive image
+      # replacements and can be snapshotted with the DB.
+      - /mnt/data/uploads:/app/uploads
+
+  web:
+    image: ghcr.io/bimamaulanaaa/relay-web:${IMG_TAG:-latest}
+    container_name: relay_web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8081:3000"
+    depends_on:
+      - api

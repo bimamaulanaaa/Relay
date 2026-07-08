@@ -1,0 +1,114 @@
+name: Deploy to Relay staging
+
+# Fires on every push to main. Concurrency guard cancels an in-flight deploy if
+# a newer commit lands — we never want two overlapping `docker compose up`s.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: relay-staging-deploy
+  cancel-in-progress: true
+
+env:
+  GHCR_REGISTRY: ghcr.io
+  IMAGE_OWNER: ${{ github.repository_owner }}
+  # Public URLs baked into the frontend bundle at build time (Next.js).
+  # Change these if the vhost domain changes.
+  NEXT_PUBLIC_API_URL:    https://relaystaging.duckdns.org/_api
+  NEXT_PUBLIC_SOCKET_URL: wss://relaystaging.duckdns.org/_api/ws
+
+jobs:
+  build-and-push:
+    name: Build + push images to GHCR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # required for pushing to ghcr.io/<owner>/*
+    outputs:
+      sha: ${{ steps.meta.outputs.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set short SHA
+        id: meta
+        run: echo "sha=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.GHCR_REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build + push api image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: true
+          # Lowercase the owner because GHCR requires it (github.actor may be mixed case).
+          tags: |
+            ${{ env.GHCR_REGISTRY }}/${{ env.IMAGE_OWNER }}/relay-api:${{ steps.meta.outputs.sha }}
+            ${{ env.GHCR_REGISTRY }}/${{ env.IMAGE_OWNER }}/relay-api:latest
+          cache-from: type=gha,scope=api
+          cache-to:   type=gha,scope=api,mode=max
+
+      - name: Build + push web image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          push: true
+          build-args: |
+            NEXT_PUBLIC_API_URL=${{ env.NEXT_PUBLIC_API_URL }}
+            NEXT_PUBLIC_SOCKET_URL=${{ env.NEXT_PUBLIC_SOCKET_URL }}
+          tags: |
+            ${{ env.GHCR_REGISTRY }}/${{ env.IMAGE_OWNER }}/relay-web:${{ steps.meta.outputs.sha }}
+            ${{ env.GHCR_REGISTRY }}/${{ env.IMAGE_OWNER }}/relay-web:latest
+          cache-from: type=gha,scope=web
+          cache-to:   type=gha,scope=web,mode=max
+
+  deploy:
+    name: Deploy to EC2
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - name: SSH into EC2 and roll images
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          # Short overall timeout — if a deploy is slower than this something
+          # is wrong (image pull is usually <60s on Jakarta bandwidth).
+          command_timeout: 10m
+          # `envs` sends these values into the ssh session's environment so the
+          # remote script can use them without exposing them in the command line.
+          envs: IMG_TAG,GHCR_USER,GHCR_TOKEN
+          script: |
+            set -euo pipefail
+            cd /home/deploy/relay
+            git fetch --prune origin
+            git reset --hard origin/main
+            # Pass IMG_TAG via the environment for compose interpolation.
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+            IMG_TAG=$IMG_TAG docker compose \
+              --env-file /home/deploy/relay/.env \
+              -f deploy/docker-compose.prod.yml \
+              pull
+            IMG_TAG=$IMG_TAG docker compose \
+              --env-file /home/deploy/relay/.env \
+              -f deploy/docker-compose.prod.yml \
+              up -d --remove-orphans
+            docker image prune -f --filter "until=168h"
+            echo "== deployed IMG_TAG=$IMG_TAG at $(date -Iseconds) =="
+        env:
+          IMG_TAG: ${{ needs.build-and-push.outputs.sha }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
