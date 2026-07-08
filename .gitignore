@@ -24,6 +24,8 @@ backend/.env.*
 frontend/.env
 frontend/.env.*
 !frontend/.env.example
+# Deploy env template is a safe-to-commit reference file (no secrets)
+!deploy/.env.prod.example
 
 # Build artefacts
 backend/api
