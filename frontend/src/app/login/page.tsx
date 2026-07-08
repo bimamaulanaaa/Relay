@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -13,7 +13,18 @@ import { auth } from '@/lib/firebase';
 import ThemeToggle from '@/components/ThemeToggle';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
 
-export default function Login() {
+// useSearchParams() forces this page out of static generation into
+// client-side rendering, and Next.js requires a Suspense boundary around it
+// during the build's page-info pass. LoginBody holds all the actual state.
+export default function LoginPage() {
+    return (
+        <Suspense fallback={null}>
+            <LoginBody />
+        </Suspense>
+    );
+}
+
+function LoginBody() {
     const router = useRouter();
     const searchParams = useSearchParams();
     const [email, setEmail] = useState('');
