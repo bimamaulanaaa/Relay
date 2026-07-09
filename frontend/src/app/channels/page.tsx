@@ -72,11 +72,19 @@ export default function Channels() {
             const data = res.data;
             setQrCodeData(data);
 
-            const interval = setInterval(async () => {
+            // WhatsApp QR codes expire in ~30 seconds. We poll for two things
+            // on separate intervals: status (fast, cheap — 5s) and a fresh QR
+            // (every 20s so it never expires under the user's eyes). Both stop
+            // once the device is connected or after 3 minutes.
+            const stopAt = Date.now() + 3 * 60_000;
+
+            const statusInt = setInterval(async () => {
+                if (Date.now() > stopAt) { clearInterval(statusInt); return; }
                 try {
                     const statusRes = await api.get(`/channels/whatsapp/status?device_id=${data.device_id}`);
                     if (statusRes.data.connected) {
-                        clearInterval(interval);
+                        clearInterval(statusInt);
+                        clearInterval(qrInt);
                         setWaStatuses(prev => ({ ...prev, [data.device_id]: statusRes.data }));
                         setQrCodeData(null);
                         setShowNameInput(false);
@@ -85,9 +93,14 @@ export default function Channels() {
                     }
                 } catch (e) { }
             }, 5000);
-            
-            setTimeout(() => clearInterval(interval), 120000);
-            
+
+            const qrInt = setInterval(async () => {
+                if (Date.now() > stopAt) { clearInterval(qrInt); return; }
+                try {
+                    const r = await api.get(`/channels/whatsapp/qr?device_id=${data.device_id}`);
+                    setQrCodeData(prev => (prev && prev.device_id === data.device_id ? { ...prev, qr: r.data.qr } : prev));
+                } catch (e) { }
+            }, 20000);
         } catch (err) {
             toast.error('Failed to get QR Code. Backend might be down.');
         }
@@ -98,19 +111,31 @@ export default function Channels() {
             const res = await api.get(`/channels/whatsapp/qr?device_id=${device_id}`);
             setQrCodes(prev => ({ ...prev, [device_id]: res.data.qr }));
 
-            const interval = setInterval(async () => {
+            const stopAt = Date.now() + 3 * 60_000;
+
+            const statusInt = setInterval(async () => {
+                if (Date.now() > stopAt) { clearInterval(statusInt); return; }
                 try {
                     const statusRes = await api.get(`/channels/whatsapp/status?device_id=${device_id}`);
                     if (statusRes.data.connected) {
-                        clearInterval(interval);
+                        clearInterval(statusInt);
+                        clearInterval(qrInt);
                         setWaStatuses(prev => ({ ...prev, [device_id]: statusRes.data }));
                         setQrCodes(prev => ({ ...prev, [device_id]: '' }));
-                        fetchChannels(); 
+                        fetchChannels();
                     }
                 } catch (e) { }
             }, 5000);
-            
-            setTimeout(() => clearInterval(interval), 120000);
+
+            // Re-fetch a fresh QR image every 20s so it never expires under
+            // the user's eyes (WhatsApp QRs are valid for ~30s).
+            const qrInt = setInterval(async () => {
+                if (Date.now() > stopAt) { clearInterval(qrInt); return; }
+                try {
+                    const r = await api.get(`/channels/whatsapp/qr?device_id=${device_id}`);
+                    setQrCodes(prev => ({ ...prev, [device_id]: r.data.qr }));
+                } catch (e) { }
+            }, 20000);
         } catch (err) {
             toast.error('Failed to get QR Code. Backend might be down.');
         }
