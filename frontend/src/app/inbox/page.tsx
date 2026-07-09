@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react';
 import api from '@/lib/api';
+import { auth } from '@/lib/firebase';
+import { onAuthStateChanged } from 'firebase/auth';
 import { toast, confirmDialog } from '@/lib/toast';
 import Sidebar from '@/components/Sidebar';
 import ContactPanel from '@/components/ContactPanel';
@@ -61,9 +63,19 @@ export default function Inbox() {
     const messagesEndRef = useRef<HTMLDivElement>(null);
 
     // ───── WebSocket with Auto-Reconnect ─────
-    const initSocket = useCallback(() => {
-        const token = localStorage.getItem('token');
-        if (!token) return;
+    // Firebase ID tokens live ~1h. Browsers can't send Authorization headers
+    // on the WebSocket handshake, so we pass a freshly-issued token in the
+    // query string. The auto-reconnect below re-runs initSocket() and grabs
+    // a new token, so an expired token just triggers a silent reconnect.
+    const initSocket = useCallback(async () => {
+        const user = auth.currentUser;
+        if (!user) return;
+        let token: string;
+        try {
+            token = await user.getIdToken();
+        } catch {
+            return;
+        }
 
         // Clean up existing
         if (socketRef.current) {
@@ -155,8 +167,15 @@ export default function Inbox() {
     useEffect(() => {
         fetchConversations();
         fetchChannels();
-        initSocket();
+        // Wait for Firebase to rehydrate the persisted user before opening
+        // the socket — on a fresh page load `auth.currentUser` can be null
+        // for a moment even though the user IS signed in. Subscribing to
+        // onAuthStateChanged fires as soon as that resolves.
+        const unsub = onAuthStateChanged(auth, user => {
+            if (user) initSocket();
+        });
         return () => {
+            unsub();
             if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
             if (socketRef.current) {
                 socketRef.current.onclose = null;
