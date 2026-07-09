@@ -81,6 +81,11 @@ services:
       GOOGLE_OAUTH_REDIRECT_URL: "${GOOGLE_OAUTH_REDIRECT_URL}"
       FRONTEND_BASE_URL: "${FRONTEND_BASE_URL}"
       OAUTH_ENCRYPTION_KEY: "${OAUTH_ENCRYPTION_KEY:-}"
+      # Public URL the api rewrites gowa's internal QR URL to before handing
+      # it back to the frontend. Defaults to localhost:3001 (useful for dev)
+      # if unset — must be a real https:// URL in prod or the browser will
+      # fail to load the QR image.
+      GOWA_PUBLIC_URL: "${GOWA_PUBLIC_URL}"
       # Firebase Auth Admin: middleware verifies Firebase ID tokens against
       # this project. Required — the api returns 500 on every request if
       # unset (its "Firebase Auth disabled: ... unset" startup log line).
