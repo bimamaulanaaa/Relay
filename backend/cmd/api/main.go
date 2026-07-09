@@ -76,6 +76,7 @@ func main() {
 	authGroup := r.Group("/auth")
 	{
 		authGroup.GET("/me", auth.Middleware(), authHandler.Me)
+		authGroup.PATCH("/me", auth.Middleware(), authHandler.UpdateMe)
 	}
 
 	tenantHandler := tenant.NewHandler()
@@ -86,6 +87,11 @@ func main() {
 		tenantGroup.PUT("/channels/:id/orchestration", tenantHandler.ToggleOrchestration)
 		tenantGroup.GET("/channels/:id/config", tenantHandler.GetChannel)
 		tenantGroup.PUT("/channels/:id/config", tenantHandler.UpdateConfig)
+
+		// Workspace-level settings (edited from the /settings page).
+		tenantGroup.PATCH("/current", tenantHandler.UpdateWorkspace)
+		tenantGroup.POST("/current/wipe", tenantHandler.WipeWorkspace)
+		tenantGroup.DELETE("/current", tenantHandler.DeleteWorkspace)
 	}
 
 	agentsHandler := agents.NewHandler()

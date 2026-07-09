@@ -3,7 +3,9 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { MessageSquare, LayoutDashboard, LogOut, Blocks, Bot, Sun, Moon } from 'lucide-react';
+import { MessageSquare, LayoutDashboard, LogOut, Blocks, Bot, Sun, Moon, Settings as SettingsIcon } from 'lucide-react';
+import { signOut } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
 import { cn } from '@/lib/utils';
 import { applyTheme, getStoredTheme, type Theme } from '@/lib/theme';
 
@@ -19,10 +21,14 @@ export default function Sidebar() {
         setTheme(getStoredTheme());
     }, []);
 
-    const handleLogout = () => {
+    const handleLogout = async () => {
+        // Old JWT flow cached user info in localStorage; the new Firebase flow
+        // doesn't, but clear anything lingering from a prior session just in
+        // case, then sign out of Firebase properly.
         localStorage.removeItem('token');
         localStorage.removeItem('workspace');
         localStorage.removeItem('agent');
+        try { await signOut(auth); } catch { /* ignore */ }
         router.push('/login');
     };
 
@@ -37,6 +43,7 @@ export default function Sidebar() {
         { name: 'Channels', icon: Blocks, href: '/channels' },
         { name: 'AI Agents', icon: Bot, href: '/agents' },
         { name: 'Dashboard', icon: LayoutDashboard, href: '/dashboard' },
+        { name: 'Settings', icon: SettingsIcon, href: '/settings' },
     ];
 
     return (
