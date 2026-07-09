@@ -43,13 +43,38 @@ func (h *Handler) Me(c *gin.Context) {
 	_ = database.DB.Get(&u, "SELECT name, email, role FROM public.users WHERE id=$1", userID)
 
 	var w struct {
-		Name string `db:"name"`
-		Slug string `db:"slug"`
+		Name     string `db:"name"`
+		Slug     string `db:"slug"`
+		Language string `db:"language"`
+		Timezone string `db:"timezone"`
 	}
-	_ = database.DB.Get(&w, "SELECT name, slug FROM public.tenants WHERE id=$1", tenantID)
+	_ = database.DB.Get(&w, "SELECT name, slug, language, timezone FROM public.tenants WHERE id=$1", tenantID)
 
 	c.JSON(http.StatusOK, gin.H{
 		"agent":     gin.H{"id": userID, "name": u.Name, "email": u.Email, "role": u.Role},
-		"workspace": gin.H{"id": tenantID, "name": w.Name, "slug": w.Slug},
+		"workspace": gin.H{"id": tenantID, "name": w.Name, "slug": w.Slug, "language": w.Language, "timezone": w.Timezone},
 	})
+}
+
+// UpdateMe lets the caller edit their own display name. Email is not editable
+// here — that's managed by Firebase and would need a re-verification flow.
+func (h *Handler) UpdateMe(c *gin.Context) {
+	userID := c.GetString("user_id")
+
+	var req struct {
+		Name string `json:"name" binding:"required,min=1,max=120"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if _, err := database.DB.Exec(
+		"UPDATE public.users SET name=$1, updated_at=CURRENT_TIMESTAMP WHERE id=$2",
+		req.Name, userID,
+	); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update profile"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "name": req.Name})
 }

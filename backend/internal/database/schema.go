@@ -51,6 +51,12 @@ func InitializePublicSchema() error {
 	ALTER TABLE public.users ADD COLUMN IF NOT EXISTS firebase_uid VARCHAR(128);
 	CREATE UNIQUE INDEX IF NOT EXISTS users_firebase_uid_key ON public.users(firebase_uid) WHERE firebase_uid IS NOT NULL;
 
+	-- Workspace-level preferences editable from Settings. Language is what the
+	-- AI agents default to when replying; timezone drives working-hours logic
+	-- and daily-digest scheduling later on.
+	ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS language VARCHAR(32) DEFAULT 'en';
+	ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS timezone VARCHAR(64) DEFAULT 'Asia/Jakarta';
+
 	CREATE TABLE IF NOT EXISTS public.channels (
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 		tenant_id UUID REFERENCES public.tenants(id) ON DELETE CASCADE,

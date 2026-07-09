@@ -1,12 +1,17 @@
 package tenant
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/lib/pq"
+
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
+	fbauth "github.com/bimamaulanaaa/WHY/backend/internal/firebase"
 )
 
 // setChannelConfigKey merges a single key into a channel's config JSONB
@@ -201,6 +206,133 @@ func (h *Handler) UpdateConfig(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// UpdateWorkspace edits workspace name / language / timezone for the caller's
+// tenant. Only fields present in the JSON body are touched — the rest stay.
+func (h *Handler) UpdateWorkspace(c *gin.Context) {
+	tenantID := c.GetString("tenant_id")
+
+	var req struct {
+		Name     *string `json:"name"`
+		Language *string `json:"language"`
+		Timezone *string `json:"timezone"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
+		return
+	}
+	if req.Name == nil && req.Language == nil && req.Timezone == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "nothing to update"})
+		return
+	}
+
+	// Build the SET clause dynamically so we don't overwrite unspecified
+	// columns with NULL. This is a tiny handler so hand-rolled SQL is fine.
+	set := []string{}
+	args := []interface{}{}
+	i := 1
+	if req.Name != nil {
+		set = append(set, fmt.Sprintf("name=$%d", i)); args = append(args, *req.Name); i++
+	}
+	if req.Language != nil {
+		set = append(set, fmt.Sprintf("language=$%d", i)); args = append(args, *req.Language); i++
+	}
+	if req.Timezone != nil {
+		set = append(set, fmt.Sprintf("timezone=$%d", i)); args = append(args, *req.Timezone); i++
+	}
+	set = append(set, "updated_at=CURRENT_TIMESTAMP")
+	args = append(args, tenantID)
+
+	query := fmt.Sprintf("UPDATE public.tenants SET %s WHERE id=$%d",
+		joinStrings(set, ", "), i)
+	if _, err := database.DB.Exec(query, args...); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update workspace"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// WipeWorkspace deletes ALL conversations + messages in the caller's tenant
+// schema and marks every channel as DISCONNECTED. The workspace itself, its
+// agents, documents, and WhatsApp session on gowa STAY — this is the "start
+// clean but keep my setup" button. Actual gowa unlinking is per-channel via
+// the existing Disconnect flow.
+func (h *Handler) WipeWorkspace(c *gin.Context) {
+	tenantID := c.GetString("tenant_id")
+	schema := database.FormatTenantSchema(tenantID)
+	if schema == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid tenant"})
+		return
+	}
+
+	// Order matters — messages FK conversations. `DELETE FROM conversations`
+	// cascades to messages, escalations, tool_calls (see schema.go).
+	if _, err := database.DB.Exec(fmt.Sprintf("DELETE FROM %s.conversations", schema)); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to wipe conversations"})
+		return
+	}
+	// Also flag channels as disconnected so the UI doesn't lie about status.
+	_, _ = database.DB.Exec("UPDATE public.channels SET status='DISCONNECTED' WHERE tenant_id=$1", tenantID)
+
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// DeleteWorkspace nukes everything for the caller: drops the tenant schema
+// (all conversations/agents/docs/embeddings), deletes the public.tenants row
+// (cascades to users via ON DELETE CASCADE), and deletes the Firebase Auth
+// account so the user can register again with the same email.
+//
+// The WhatsApp session on the box's gowa volume is NOT explicitly unlinked
+// from WhatsApp's servers — the operator's phone will still list "Relay" in
+// Linked Devices until they manually remove it there (or gowa gets deleted).
+func (h *Handler) DeleteWorkspace(c *gin.Context) {
+	tenantID := c.GetString("tenant_id")
+	userID := c.GetString("user_id")
+	schema := database.FormatTenantSchema(tenantID)
+	if schema == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid tenant"})
+		return
+	}
+
+	// Grab the Firebase UID BEFORE deleting the user row — otherwise the FK
+	// cascade wipes it and we can't ask Firebase to remove the account.
+	var firebaseUID string
+	_ = database.DB.Get(&firebaseUID, "SELECT firebase_uid FROM public.users WHERE id=$1", userID)
+
+	// Drop the tenant schema first (all per-tenant tables and data).
+	if _, err := database.DB.Exec(fmt.Sprintf("DROP SCHEMA IF EXISTS %s CASCADE", schema)); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to drop schema"})
+		return
+	}
+	// Then the tenant row — CASCADE on public.users, public.channels, and
+	// public.oauth_connections wipes those too.
+	if _, err := database.DB.Exec("DELETE FROM public.tenants WHERE id=$1", tenantID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete tenant"})
+		return
+	}
+	// Best-effort Firebase user delete. If it fails, the local data is
+	// already gone — the user just can't re-register with the same email
+	// until Firebase's account is cleaned up manually or expires.
+	if firebaseUID != "" && fbauth.Auth != nil {
+		if err := fbauth.Auth.DeleteUser(context.Background(), firebaseUID); err != nil {
+			log.Printf("tenant delete: failed to delete Firebase user %s: %v", firebaseUID, err)
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// joinStrings is strings.Join without pulling the strings package into this
+// file just for one call.
+func joinStrings(ss []string, sep string) string {
+	out := ""
+	for i, s := range ss {
+		if i > 0 {
+			out += sep
+		}
+		out += s
+	}
+	return out
 }
 
 // ToggleOrchestration enables/disables orchestration mode on a channel
