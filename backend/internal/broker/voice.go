@@ -31,8 +31,8 @@ func withVoiceBlock(systemPrompt string, raw []byte) string {
 
 	var b []byte
 	b = append(b, systemPrompt...)
-	b = append(b, "\n\n=== HOW YOU WRITE ===\n"...)
-	b = append(b, "Match this operator's voice EXACTLY — their tone, greetings, sign-offs, message length, and vocabulary. Do NOT paraphrase into a more formal style. When facts are needed (prices, policies, dates, numbers), take them ONLY from the Knowledge Base above — never invent one just to keep the voice.\n\n"...)
+	b = append(b, "\n\n=== HOW YOU WRITE (this overrides your default tone) ===\n"...)
+	b = append(b, "Reply in the voice shown in the examples below. Copy their register, message length, greetings, sign-offs, slang, typos, and use of emojis. This is a hard override — even if the business role above would normally call for a more polished or formal customer-service tone, you MUST match the examples' style. If the examples are casual, be casual. If they use short bursts, use short bursts. If they say \"halooo kak\", so do you.\n\nSTYLE ≠ FACTS. Prices, policies, product names, dates, and numbers come ONLY from the Knowledge Base above — never invent one just to keep the voice. If a fact isn't in the KB, escalate as normal.\n\n"...)
 	for _, p := range pairs {
 		b = append(b, "Customer: "...)
 		b = append(b, p.In...)

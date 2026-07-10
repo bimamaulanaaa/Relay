@@ -68,6 +68,17 @@ type SenderStat struct {
 // FIRST ": " after the header to get sender + message.
 var headerRe = regexp.MustCompile(`^\s*\[?(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})[,]?\s+\d{1,2}[.:]\d{2}(?:[.:]\d{2})?(?:\s?[APap][Mm])?\]?\s*[-]?\s*`)
 
+// invisibleCharRe removes Unicode formatting characters (LTR/RTL marks, zero-
+// width spaces, BOM, etc.) that WhatsApp inserts before its own system lines
+// and media placeholders. If we don't strip these up front, `^Missed voice
+// call` and the timestamp regex both silently miss lines that visually look
+// identical to normal ones. Applied to every raw line before matching.
+var invisibleCharRe = regexp.MustCompile(`[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}\x{FEFF}]`)
+
+func stripInvisible(s string) string {
+	return invisibleCharRe.ReplaceAllString(s, "")
+}
+
 // systemMessagePatterns are lines that are definitely NOT the operator or a
 // counterparty — WhatsApp's own system announcements. Matched anywhere in the
 // message body once we've stripped the timestamp.
@@ -83,19 +94,35 @@ var systemMessagePatterns = []*regexp.Regexp{
 }
 
 // mediaPatterns are placeholders WhatsApp writes when media was stripped by
-// the "Without Media" export. Nothing to learn from these.
+// the "Without Media" export, plus call-log entries. All matched case-
+// insensitively and with the invisible LTR/RTL marks already stripped by
+// stripInvisible(). Nothing here carries voice signal — a line matching any
+// of these is dropped entirely.
 var mediaPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)<media omitted>`),
 	regexp.MustCompile(`(?i)^image omitted$`),
 	regexp.MustCompile(`(?i)^video omitted$`),
+	regexp.MustCompile(`(?i)^video note omitted$`),
 	regexp.MustCompile(`(?i)^audio omitted$`),
 	regexp.MustCompile(`(?i)^sticker omitted$`),
 	regexp.MustCompile(`(?i)^document omitted$`),
 	regexp.MustCompile(`(?i)^gif omitted$`),
+	regexp.MustCompile(`(?i)^contact card omitted$`),
 	regexp.MustCompile(`(?i)<file dilampirkan:`),
 	regexp.MustCompile(`(?i)this message was deleted`),
 	regexp.MustCompile(`(?i)pesan ini dihapus`),
 	regexp.MustCompile(`(?i)^null$`),
+
+	// Call log entries: WhatsApp writes these in the export whenever there's a
+	// voice/video call, missed call, or "silenced" call while do-not-disturb
+	// is on. They add zero style signal but massive noise, so drop all of them.
+	regexp.MustCompile(`(?i)^voice call[.,]`),
+	regexp.MustCompile(`(?i)^video call[.,]`),
+	regexp.MustCompile(`(?i)^missed voice call`),
+	regexp.MustCompile(`(?i)^missed video call`),
+	regexp.MustCompile(`(?i)^silenced voice call`),
+	regexp.MustCompile(`(?i)^silenced video call`),
+	regexp.MustCompile(`(?i)pinned a message`),
 }
 
 // ErrEmpty is returned when the export contains zero usable messages.
@@ -125,7 +152,11 @@ func Parse(raw []byte) ([]Message, error) {
 	}
 
 	for scanner.Scan() {
-		line := scanner.Text()
+		// Strip invisible formatting chars first — WhatsApp inserts U+200E
+		// before system lines and media placeholders. Without this, both the
+		// header regex and the noise filter silently miss lines that visually
+		// look identical to real ones (see stripInvisible).
+		line := stripInvisible(scanner.Text())
 		if loc := headerRe.FindStringIndex(line); loc != nil {
 			// New message — flush the previous one first.
 			flush()
@@ -137,9 +168,10 @@ func Parse(raw []byte) ([]Message, error) {
 			if idx < 0 {
 				continue
 			}
+			body := strings.TrimSpace(rest[idx+2:])
 			cur = &Message{
 				Sender: strings.TrimSpace(rest[:idx]),
-				Text:   strings.TrimSpace(rest[idx+2:]),
+				Text:   body,
 			}
 		} else if cur != nil {
 			// Continuation of the previous message.
@@ -206,10 +238,16 @@ func PairsForSelf(msgs []Message, self string) []Pair {
 	for i := 1; i < len(turns); i++ {
 		prev, cur := turns[i-1], turns[i]
 		if cur.Sender == self && prev.Sender != self {
-			pairs = append(pairs, Pair{
-				In:  trimForFewShot(prev.Text),
-				Out: trimForFewShot(cur.Text),
-			})
+			in := trimForFewShot(prev.Text)
+			out := trimForFewShot(cur.Text)
+			// Skip trivial pairs. A "ok"/"iya"/"ya" reply gives no style
+			// signal and would just eat prompt budget. Same logic for the
+			// incoming side — if the customer wrote only "?" it's not a
+			// useful example.
+			if len(strings.TrimSpace(in)) < 5 || len(strings.TrimSpace(out)) < 5 {
+				continue
+			}
+			pairs = append(pairs, Pair{In: in, Out: out})
 		}
 	}
 	return pairs
