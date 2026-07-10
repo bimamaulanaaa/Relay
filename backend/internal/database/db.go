@@ -51,6 +51,11 @@ func InitDB() error {
 		return fmt.Errorf("failed to init public schema: %w", err)
 	}
 
+	// Apply additive migrations to every existing tenant schema.
+	if err := MigrateTenantSchemas(); err != nil {
+		log.Printf("tenant schema migration warning: %v", err)
+	}
+
 	return nil
 }
 

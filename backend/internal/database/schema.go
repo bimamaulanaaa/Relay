@@ -157,6 +157,11 @@ func CreateTenantSchema(tenantID string) error {
 			system_prompt TEXT,
 			knowledge_base TEXT,
 			status BOOLEAN DEFAULT true,
+			-- style_examples: JSON array of {"in": "...", "out": "..."} pairs
+			-- extracted from an operator's WhatsApp export. When present, the LLM
+			-- middleware injects them as few-shot examples so the agent replies
+			-- in the operator's voice. See internal/waimport for the parser.
+			style_examples JSONB DEFAULT '[]',
 			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
 			updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 		);
@@ -242,6 +247,49 @@ func CreateTenantSchema(tenantID string) error {
 
 	log.Printf("Tenant schema %s created.", schemaName)
 	return tx.Commit()
+}
+
+// MigrateTenantSchemas applies additive column changes to every existing
+// tenant schema on startup. Idempotent (all ALTERs use IF NOT EXISTS), so
+// running on every boot is safe and cheap. Only add ADDITIVE changes here —
+// dropping or narrowing a column would need a real migration tool.
+func MigrateTenantSchemas() error {
+	rows, err := DB.Query("SELECT id::text FROM public.tenants")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	var tenantIDs []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		tenantIDs = append(tenantIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, tid := range tenantIDs {
+		schema := FormatTenantSchema(tid)
+		if schema == "" {
+			continue
+		}
+		// One place to list every additive migration. Order-independent
+		// because each statement is IF NOT EXISTS.
+		stmts := []string{
+			fmt.Sprintf(`ALTER TABLE %s.ai_agents ADD COLUMN IF NOT EXISTS style_examples JSONB DEFAULT '[]'`, schema),
+		}
+		for _, s := range stmts {
+			if _, err := DB.Exec(s); err != nil {
+				log.Printf("MigrateTenantSchemas: %s failed: %v", schema, err)
+			}
+		}
+	}
+	log.Printf("Tenant schemas migrated (%d tenants)", len(tenantIDs))
+	return nil
 }
 
 func replaceAllDashes(s string) string {
