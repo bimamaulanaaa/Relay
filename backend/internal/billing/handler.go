@@ -168,16 +168,28 @@ func (h *Handler) Notify(c *gin.Context) {
 		return
 	}
 
-	if statusIsSuccess(statusCode) {
+	// iPaymu fires webhooks THREE times in a typical QRIS flow:
+	//   1. status=pending, status_code=0    ← invoice created, user shown the QR
+	//   2. status=berhasil, status_code=1   ← user actually paid
+	//   3. (occasionally another for settlement finalisation)
+	// Only #2 should activate the subscription. #1 must be a no-op — treating
+	// it as failure marks the tenant past_due right after they opened checkout,
+	// which is obviously wrong.
+	switch {
+	case statusIsSuccess(statusCode):
 		if err := ActivatePlan(c.Request.Context(), tenantID, PlanID(planID), transactionID); err != nil {
 			log.Printf("billing: ActivatePlan failed: %v", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "activation_failed"})
 			return
 		}
 		log.Printf("billing: activated tenant=%s plan=%s trx=%s", tenantID, planID, transactionID)
-	} else {
+	case statusIsPending(statusCode):
+		log.Printf("billing: pending payment tenant=%s trx=%s — waiting for settlement", tenantID, transactionID)
+	case statusIsFailed(statusCode):
 		_ = MarkFailed(c.Request.Context(), tenantID)
 		log.Printf("billing: marked past_due tenant=%s status=%s", tenantID, statusCode)
+	default:
+		log.Printf("billing: unknown iPaymu status %q for tenant=%s — ignoring", statusCode, tenantID)
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
@@ -199,9 +211,30 @@ func parseReferenceID(ref string) (tenant, plan string, ok bool) {
 }
 
 func statusIsSuccess(s string) bool {
-	s = strings.ToLower(strings.TrimSpace(s))
-	switch s {
+	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "1", "berhasil", "success", "successful", "paid", "completed":
+		return true
+	}
+	return false
+}
+
+// statusIsPending covers iPaymu's "invoice created, waiting for payment"
+// signal. Sent once as soon as the user hits the checkout page — before
+// they've done anything. NOT a failure; just an FYI.
+func statusIsPending(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "0", "pending", "menunggu", "waiting", "awaiting":
+		return true
+	}
+	return false
+}
+
+// statusIsFailed is only true for explicit terminal-failure signals.
+// Anything else (including unknown values) is ignored so we don't corrupt
+// subscription state on a webhook we don't understand.
+func statusIsFailed(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "-1", "-2", "failed", "gagal", "cancelled", "canceled", "expired", "kedaluwarsa":
 		return true
 	}
 	return false
