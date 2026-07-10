@@ -16,6 +16,7 @@ import (
 
 	"github.com/bimamaulanaaa/WHY/backend/internal/agents"
 	"github.com/bimamaulanaaa/WHY/backend/internal/auth"
+	"github.com/bimamaulanaaa/WHY/backend/internal/billing"
 	"github.com/bimamaulanaaa/WHY/backend/internal/broker"
 	"github.com/bimamaulanaaa/WHY/backend/internal/dashboard"
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
@@ -140,6 +141,18 @@ func main() {
 	// Webhooks (no auth middleware needed, verified separately)
 	r.POST("/webhooks/whatsapp-unofficial", waHandler.HandleWebhook)
 	r.POST("/webhooks/wa-unofficial", waHandler.HandleWebhook) // legacy alias
+
+	// Billing — plans are public, subscription/checkout require auth, and the
+	// iPaymu notify webhook is public (verified via reference_id + iPaymu's
+	// own signature header once we ship prod).
+	billingHandler := billing.NewHandler()
+	r.GET("/billing/plans", billingHandler.ListPlans)
+	r.POST("/webhooks/ipaymu/notify", billingHandler.Notify)
+	billingGroup := r.Group("/billing").Use(auth.Middleware())
+	{
+		billingGroup.GET("/subscription", billingHandler.CurrentSubscription)
+		billingGroup.POST("/checkout", billingHandler.Checkout)
+	}
 
 	// Google OAuth for Workspace integrations (Gmail / Sheets / Docs).
 	// start/status/disconnect are authenticated; /callback is hit by Google's

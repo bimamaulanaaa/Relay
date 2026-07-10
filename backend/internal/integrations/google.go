@@ -20,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/lib/pq"
 
+	"github.com/bimamaulanaaa/WHY/backend/internal/billing"
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
 )
 
@@ -164,6 +165,17 @@ func (h *Handler) Start(c *gin.Context) {
 	tenantID := c.GetString("tenant_id")
 	if tenantID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthenticated"})
+		return
+	}
+	// Plan gate: Google Workspace integrations are Pro+.
+	plan := billing.CurrentPlan(c.Request.Context(), tenantID)
+	if !plan.GoogleIntegrations {
+		c.JSON(http.StatusPaymentRequired, gin.H{
+			"error":         "plan_feature_locked",
+			"message":       "Google Workspace integrations are available on Pro and Business plans.",
+			"current_plan":  plan.ID,
+			"required_plan": billing.PlanPro,
+		})
 		return
 	}
 	if googleClientID() == "" || googleClientSecret() == "" {

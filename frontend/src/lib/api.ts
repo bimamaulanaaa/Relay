@@ -42,6 +42,13 @@ api.interceptors.response.use(
             // Firebase but hasn't clicked the verification link. Send them to
             // a dedicated screen that offers to resend the email.
             window.location.href = '/verify-email?reason=required';
+        } else if (status === 402) {
+            // Plan gate — the backend refused because the caller's plan
+            // doesn't allow this. The error body has current_plan +
+            // required_plan; the caller can either handle it themselves or
+            // let this fall through. We don't auto-redirect (the caller may
+            // want to show inline UI), just let the promise reject with the
+            // message intact.
         }
         return Promise.reject(error);
     }

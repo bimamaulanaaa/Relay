@@ -83,6 +83,14 @@ services:
       GOOGLE_OAUTH_REDIRECT_URL: "${GOOGLE_OAUTH_REDIRECT_URL:-http://localhost:3000/api/integrations/oauth/google/callback}"
       FRONTEND_BASE_URL: "${FRONTEND_BASE_URL:-http://localhost:8081}"
       OAUTH_ENCRYPTION_KEY: "${OAUTH_ENCRYPTION_KEY:-}"
+      # Firebase Auth Admin (middleware verifies incoming ID tokens).
+      FIREBASE_PROJECT_ID: "${FIREBASE_PROJECT_ID}"
+      FIREBASE_SERVICE_ACCOUNT_B64: "${FIREBASE_SERVICE_ACCOUNT_B64}"
+      # iPaymu payment gateway (billing package). Sandbox URL by default;
+      # override IPAYMU_BASE_URL to https://my.ipaymu.com/api/v2 for prod.
+      IPAYMU_VA: "${IPAYMU_VA}"
+      IPAYMU_API_KEY: "${IPAYMU_API_KEY}"
+      IPAYMU_BASE_URL: "${IPAYMU_BASE_URL:-https://sandbox.ipaymu.com/api/v2}"
     depends_on:
       - postgres
       - redis
@@ -96,6 +104,18 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      # NEXT_PUBLIC_* is baked into the Next.js bundle at BUILD time, so pass
+      # via --build-arg rather than runtime env. `docker compose up --build
+      # web` picks these up from the root .env.
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3000}
+        NEXT_PUBLIC_SOCKET_URL: ${NEXT_PUBLIC_SOCKET_URL:-ws://localhost:3000/ws}
+        NEXT_PUBLIC_FIREBASE_API_KEY: ${NEXT_PUBLIC_FIREBASE_API_KEY}
+        NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN}
+        NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${NEXT_PUBLIC_FIREBASE_PROJECT_ID}
+        NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: ${NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET}
+        NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID}
+        NEXT_PUBLIC_FIREBASE_APP_ID: ${NEXT_PUBLIC_FIREBASE_APP_ID}
     container_name: why_web
     restart: unless-stopped
     ports:

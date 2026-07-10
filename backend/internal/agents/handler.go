@@ -3,8 +3,10 @@ package agents
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/bimamaulanaaa/WHY/backend/internal/billing"
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
 )
 
@@ -64,6 +66,22 @@ func (h *Handler) Create(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+
+	// Plan gate: refuse when the tenant is already at their agent cap.
+	plan := billing.CurrentPlan(c.Request.Context(), tenantID)
+	if plan.MaxAgents >= 0 {
+		var count int
+		_ = database.DB.Get(&count, "SELECT COUNT(*) FROM "+schema+".ai_agents")
+		if count >= plan.MaxAgents {
+			c.JSON(http.StatusPaymentRequired, gin.H{
+				"error":         "plan_limit_reached",
+				"message":       "Your plan allows a maximum of " + strconv.Itoa(plan.MaxAgents) + " agent(s). Upgrade to add more.",
+				"current_plan":  plan.ID,
+				"required_plan": billing.NextPlanID(plan.ID),
+			})
+			return
+		}
 	}
 
 	status := true
@@ -194,6 +212,20 @@ func (h *Handler) CreateIntegration(c *gin.Context) {
 	var req IntegrationReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Plan gate: custom tools (HTTP requests, Google integrations, etc.) are
+	// Pro+. Google-specific integrations get an additional gate below since
+	// they're a subset of "http tools" in Relay's model.
+	plan := billing.CurrentPlan(c.Request.Context(), tenantID)
+	if !plan.HTTPTools {
+		c.JSON(http.StatusPaymentRequired, gin.H{
+			"error":         "plan_feature_locked",
+			"message":       "Custom tools are available on Pro and Business plans.",
+			"current_plan":  plan.ID,
+			"required_plan": billing.PlanPro,
+		})
 		return
 	}
 

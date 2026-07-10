@@ -91,6 +91,11 @@ services:
       # unset (its "Firebase Auth disabled: ... unset" startup log line).
       FIREBASE_PROJECT_ID: "${FIREBASE_PROJECT_ID}"
       FIREBASE_SERVICE_ACCOUNT_B64: "${FIREBASE_SERVICE_ACCOUNT_B64}"
+      # iPaymu payment gateway (billing package). Sandbox URL by default;
+      # override to https://my.ipaymu.com/api/v2 when moving to prod creds.
+      IPAYMU_VA: "${IPAYMU_VA}"
+      IPAYMU_API_KEY: "${IPAYMU_API_KEY}"
+      IPAYMU_BASE_URL: "${IPAYMU_BASE_URL:-https://sandbox.ipaymu.com/api/v2}"
     depends_on:
       - postgres
       - redis

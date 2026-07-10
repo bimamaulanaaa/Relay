@@ -19,6 +19,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"strconv"
+
+	"github.com/bimamaulanaaa/WHY/backend/internal/billing"
 	"github.com/bimamaulanaaa/WHY/backend/internal/broker"
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
 )
@@ -119,6 +122,7 @@ func (h *Handler) GetQR(c *gin.Context) {
 	tenantIDStr := fmt.Sprintf("%v", tenantID)
 	
 	deviceID := c.Query("device_id")
+	newChannel := deviceID == "" // reconnecting an existing channel skips the plan gate
 	if deviceID == "" {
 		deviceID = fmt.Sprintf("tenant-%s-%d", tenantIDStr, time.Now().UnixNano())
 	}
@@ -126,6 +130,26 @@ func (h *Handler) GetQR(c *gin.Context) {
 	channelName := c.Query("channel_name")
 	if channelName == "" {
 		channelName = "WhatsApp"
+	}
+
+	// Plan gate: only when we're creating a NEW channel. Existing-device
+	// reconnects (device_id already known) always go through — the user
+	// paid for those before the plan limit hit.
+	if newChannel {
+		plan := billing.CurrentPlan(c.Request.Context(), tenantIDStr)
+		if plan.MaxWANumbers >= 0 {
+			var count int
+			_ = database.DB.Get(&count, "SELECT COUNT(*) FROM public.channels WHERE tenant_id=$1 AND type='WHATSAPP_UNOFFICIAL'", tenantIDStr)
+			if count >= plan.MaxWANumbers {
+				c.JSON(http.StatusPaymentRequired, gin.H{
+					"error":         "plan_limit_reached",
+					"message":       "Your plan allows a maximum of " + strconv.Itoa(plan.MaxWANumbers) + " WhatsApp number(s). Upgrade to add more.",
+					"current_plan":  plan.ID,
+					"required_plan": billing.NextPlanID(plan.ID),
+				})
+				return
+			}
+		}
 	}
 
 	// Step 1: Ensure GoWA device exists

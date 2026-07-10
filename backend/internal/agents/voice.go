@@ -25,6 +25,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/bimamaulanaaa/WHY/backend/internal/billing"
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
 	"github.com/bimamaulanaaa/WHY/backend/internal/waimport"
 )
@@ -47,6 +48,19 @@ func (h *Handler) ImportVoice(c *gin.Context) {
 	schema := database.FormatTenantSchema(tenantID)
 	if schema == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid tenant"})
+		return
+	}
+
+	// Plan gate: voice cloning is Pro+. Bail early before we touch the
+	// upload so a Starter user gets a fast 402 instead of a long parse.
+	plan := billing.CurrentPlan(c.Request.Context(), tenantID)
+	if !plan.Voice {
+		c.JSON(http.StatusPaymentRequired, gin.H{
+			"error":         "plan_feature_locked",
+			"message":       "Voice cloning is available on Pro and Business plans.",
+			"current_plan":  plan.ID,
+			"required_plan": billing.PlanPro,
+		})
 		return
 	}
 

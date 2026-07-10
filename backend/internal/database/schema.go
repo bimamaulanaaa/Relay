@@ -71,6 +71,20 @@ func InitializePublicSchema() error {
 
 	CREATE UNIQUE INDEX IF NOT EXISTS channels_tenant_device_unique ON public.channels (tenant_id, type, (config->>'device_id'));
 
+	-- One row per tenant. The absence of a row means the tenant is on the
+	-- free "starter" plan by default (see internal/billing.CurrentPlan). We
+	-- only INSERT when they successfully pay for the first time. On plan
+	-- downgrade (e.g. Pro→Starter for non-renewal) we DELETE the row rather
+	-- than tracking history — retention isn't important here yet.
+	CREATE TABLE IF NOT EXISTS public.subscriptions (
+		tenant_id UUID PRIMARY KEY REFERENCES public.tenants(id) ON DELETE CASCADE,
+		plan VARCHAR(32) NOT NULL,
+		status VARCHAR(32) NOT NULL DEFAULT 'active',
+		current_period_end TIMESTAMP WITH TIME ZONE NOT NULL,
+		ipaymu_transaction_id VARCHAR(128),
+		updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+	);
+
 	CREATE TABLE IF NOT EXISTS public.oauth_connections (
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 		tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,

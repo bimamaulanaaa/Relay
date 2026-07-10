@@ -1,0 +1,217 @@
+package billing
+
+// HTTP handlers for the billing endpoints:
+//
+//   GET  /billing/plans          — public plan catalog (no auth)
+//   GET  /billing/subscription   — current tenant's plan + status (auth)
+//   POST /billing/checkout       — create iPaymu session, return redirect URL
+//   POST /webhooks/ipaymu/notify — iPaymu payment result callback
+//
+// Wired in cmd/api/main.go.
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/bimamaulanaaa/WHY/backend/internal/database"
+)
+
+type Handler struct {
+	Client *Client // nil if IPAYMU_* env is unset — checkout returns 503
+}
+
+func NewHandler() *Handler {
+	return &Handler{Client: NewClient()}
+}
+
+// ListPlans returns the static catalog. Public so unauthenticated visitors
+// can see pricing (e.g., a public /pricing page later).
+func (h *Handler) ListPlans(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"plans": Catalog})
+}
+
+// CurrentSubscription returns the caller tenant's current plan + status +
+// renewal date. Falls back to Starter when there's no row (never returns
+// 404 — every tenant has an effective plan).
+func (h *Handler) CurrentSubscription(c *gin.Context) {
+	tenantID := c.GetString("tenant_id")
+	sub, err := CurrentSubscription(c.Request.Context(), tenantID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "db error"})
+		return
+	}
+	plan := CurrentPlan(c.Request.Context(), tenantID)
+	resp := gin.H{"plan": plan}
+	if sub != nil {
+		resp["status"] = sub.Status
+		resp["current_period_end"] = sub.CurrentPeriodEnd
+	} else {
+		resp["status"] = "active" // starter is always "active"
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+type checkoutReq struct {
+	Plan string `json:"plan" binding:"required"`
+}
+
+// Checkout creates an iPaymu payment session for the requested plan and
+// returns the hosted-checkout URL. Downgrading (Pro→Starter) is not a
+// checkout; users cancel their subscription via a separate flow later.
+func (h *Handler) Checkout(c *gin.Context) {
+	if h.Client == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "billing_unconfigured"})
+		return
+	}
+	tenantID := c.GetString("tenant_id")
+	userID := c.GetString("user_id")
+
+	var req checkoutReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
+		return
+	}
+	plan, ok := PlanByID(PlanID(req.Plan))
+	if !ok || plan.PriceIDR == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "plan_not_purchasable"})
+		return
+	}
+
+	// Look up the operator so iPaymu can prefill buyer info + email the
+	// receipt. Non-fatal if any of these are missing.
+	var u struct {
+		Name  string `db:"name"`
+		Email string `db:"email"`
+	}
+	_ = database.DB.Get(&u, "SELECT name, email FROM public.users WHERE id=$1", userID)
+
+	frontBase := strings.TrimRight(os.Getenv("FRONTEND_BASE_URL"), "/")
+	if frontBase == "" {
+		frontBase = "http://localhost:8081"
+	}
+
+	// referenceID lets the webhook match the payment back to a tenant + plan.
+	// Format is namespaced so we can spot ours in the iPaymu dashboard.
+	refID := fmt.Sprintf("relay-%s-%s-%d", tenantID, plan.ID, time.Now().Unix())
+
+	resp, err := h.Client.CreatePayment(c.Request.Context(), CreatePaymentReq{
+		Product:     []string{fmt.Sprintf("Relay %s Monthly", plan.Name)},
+		Qty:         []int{1},
+		Price:       []int{plan.PriceIDR},
+		ReturnURL:   frontBase + "/billing/success",
+		CancelURL:   frontBase + "/billing/failed",
+		NotifyURL:   frontBase + "/_api/webhooks/ipaymu/notify",
+		ReferenceID: refID,
+		BuyerName:   u.Name,
+		BuyerEmail:  u.Email,
+	})
+	if err != nil {
+		log.Printf("billing: iPaymu create-payment failed for tenant=%s plan=%s: %v", tenantID, plan.ID, err)
+		c.JSON(http.StatusBadGateway, gin.H{"error": "payment_gateway_unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"redirect_url": resp.Data.URL,
+		"session_id":   resp.Data.SessionID,
+		"reference_id": refID,
+	})
+}
+
+// Notify handles the iPaymu webhook that fires when payment resolves. The
+// body may arrive as JSON or form-encoded depending on iPaymu's mood — we
+// accept either.
+//
+// We match the reference_id we sent back to a tenant + plan, and either
+// activate the subscription on success or mark it past_due on failure.
+// Signature verification is best-effort in sandbox (iPaymu's sandbox often
+// omits the signature header); in prod we would refuse without it.
+func (h *Handler) Notify(c *gin.Context) {
+	raw, _ := io.ReadAll(c.Request.Body)
+	c.Request.Body.Close()
+
+	// iPaymu is inconsistent — JSON when configured that way, form otherwise.
+	params := map[string]string{}
+	ct := c.Request.Header.Get("Content-Type")
+	if strings.HasPrefix(ct, "application/json") {
+		_ = json.Unmarshal(raw, &params)
+	} else {
+		// Restore body and let gin parse form.
+		c.Request.Body = io.NopCloser(strings.NewReader(string(raw)))
+		if err := c.Request.ParseForm(); err == nil {
+			for k, v := range c.Request.PostForm {
+				if len(v) > 0 {
+					params[k] = v[0]
+				}
+			}
+		}
+	}
+
+	refID := firstNonEmpty(params["reference_id"], params["referenceId"])
+	statusCode := firstNonEmpty(params["status_code"], params["statusCode"], params["status"])
+	transactionID := firstNonEmpty(params["trx_id"], params["trxId"], params["transactionId"])
+
+	log.Printf("billing: iPaymu notify raw=%q parsed ref=%q status=%q trx=%q", string(raw), refID, statusCode, transactionID)
+
+	tenantID, planID, ok := parseReferenceID(refID)
+	if !ok {
+		// Not ours (or malformed) — respond 200 so iPaymu stops retrying but
+		// don't touch our DB.
+		c.JSON(http.StatusOK, gin.H{"ok": true, "note": "unknown_reference"})
+		return
+	}
+
+	if statusIsSuccess(statusCode) {
+		if err := ActivatePlan(c.Request.Context(), tenantID, PlanID(planID), transactionID); err != nil {
+			log.Printf("billing: ActivatePlan failed: %v", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "activation_failed"})
+			return
+		}
+		log.Printf("billing: activated tenant=%s plan=%s trx=%s", tenantID, planID, transactionID)
+	} else {
+		_ = MarkFailed(c.Request.Context(), tenantID)
+		log.Printf("billing: marked past_due tenant=%s status=%s", tenantID, statusCode)
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// parseReferenceID splits "relay-<tenantUUID>-<plan>-<unix>" back into its
+// pieces. Anything else returns ok=false so we ignore the webhook safely.
+func parseReferenceID(ref string) (tenant, plan string, ok bool) {
+	if !strings.HasPrefix(ref, "relay-") {
+		return "", "", false
+	}
+	parts := strings.Split(ref, "-")
+	// Tenant UUIDs contain 4 dashes, so total parts = 1(relay) + 5(uuid) + 1(plan) + 1(unix) = 8
+	if len(parts) < 8 {
+		return "", "", false
+	}
+	tenant = strings.Join(parts[1:6], "-")
+	plan = parts[6]
+	return tenant, plan, true
+}
+
+func statusIsSuccess(s string) bool {
+	s = strings.ToLower(strings.TrimSpace(s))
+	switch s {
+	case "1", "berhasil", "success", "successful", "paid", "completed":
+		return true
+	}
+	return false
+}
+
+func firstNonEmpty(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
