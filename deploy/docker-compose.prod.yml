@@ -33,7 +33,11 @@ services:
       - /mnt/data/redis:/data
 
   gowa:
-    image: aldinokemal2104/go-whatsapp-web-multidevice:latest
+    # PINNED by digest (v3.4.0) — do NOT switch to :latest. gowa keeps the paired
+    # WhatsApp session in a SQLite db; a surprise image upgrade on `compose pull`
+    # recreates the container and (combined with the storage mount below) is how
+    # we once lost the pairing. Bump this digest deliberately when you mean to.
+    image: aldinokemal2104/go-whatsapp-web-multidevice@sha256:2649acd2db195b23695b36b034ce92812e2204de721c17e9a105c461030833bb
     container_name: relay_gowa
     restart: unless-stopped
     # Same DNS pinning as dev — the host's upstream DNS can go dark and
@@ -51,7 +55,11 @@ services:
       WHATSAPP_PRESENCE_ON_CONNECT: "unavailable"
       APP_OS: "Chrome"
     volumes:
-      - /mnt/data/gowa:/data/wa-sessions
+      # gowa stores the WhatsApp session at /app/storages/whatsapp.db (its WORKDIR
+      # is /app, default --db-uri=file:storages/whatsapp.db). This mount MUST land
+      # on /app/storages or the pairing is ephemeral and every container recreate
+      # unpairs WhatsApp. The host dir must be writable by gowa's uid (20001:20000).
+      - /mnt/data/gowa:/app/storages
     depends_on:
       - api
 
