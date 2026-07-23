@@ -202,16 +202,79 @@ Then source `DUCKDNS_DOMAIN` / `DUCKDNS_TOKEN` from `~/relay/.env` — you'll
 need to expand the values into the cron file itself (cron doesn't source
 .env). Left as an exercise unless the IP rotates in practice.
 
-## 12. GitHub Secrets for CI/CD
+## 12. CI/CD deploy — self-hosted runner ON the box
 
-At <https://github.com/bimamaulanaaa/Relay/settings/secrets/actions>, add:
+The deploy is **pull-from-inside**: a GitHub Actions self-hosted runner runs on
+this EC2 box (as the `deploy` user) and holds an outbound connection to GitHub.
+On a push to `main`, the `build-and-push` job builds the images on a GitHub-hosted
+runner; then the `deploy` job (`runs-on: [self-hosted, relay]`) is dispatched to
+the in-box runner, which does `git reset --hard <sha>` + `compose pull && up -d`
+locally via `deploy/scripts/remote-deploy.sh`.
 
-| Secret            | Value                                                     |
-|-------------------|-----------------------------------------------------------|
-| `EC2_HOST`        | `relaystaging.duckdns.org` (or the raw IP)                |
-| `EC2_USER`        | `deploy`                                                  |
-| `EC2_SSH_KEY`     | the contents of `~/.ssh/bima-relay.pem` (private key)     |
-| `GHCR_PULL_TOKEN` | GitHub PAT with `read:packages` (only if packages private)|
+Why this shape: the AWS Learner account denies all IAM writes, so CI can't be
+given AWS creds for SSH-key-free SSM; and SSH-from-CI is what forced port 22 open.
+An in-box runner needs **no inbound anything, no AWS creds, and no GHCR token** (the
+`deploy` user is already `docker login`ed to GHCR). No GitHub secrets are needed.
 
-Push any commit to `main` and watch the Actions tab — the workflow will
-build both images, push to GHCR, SSH in, and run `compose pull && up -d`.
+### Install the runner (one time, as the `deploy` user)
+
+Get a registration token: repo → **Settings → Actions → Runners → New self-hosted
+runner** (Linux/x64). It shows a `./config.sh ... --token <TOKEN>` line — copy the
+token. Then on the box:
+
+```bash
+sudo -iu deploy
+mkdir -p ~/actions-runner && cd ~/actions-runner
+curl -fsSL -o runner.tar.gz \
+  https://github.com/actions/runner/releases/download/v2.319.1/actions-runner-linux-x64-2.319.1.tar.gz
+tar xzf runner.tar.gz
+./config.sh --url https://github.com/bimamaulanaaa/Relay \
+  --token <TOKEN> --name relay-box --unattended --replace
+```
+
+The workflow uses `runs-on: self-hosted`, so no custom label is required — this
+repo's single self-hosted runner matches. (If you ever add a second self-hosted
+runner here, label this one and switch the workflow to `[self-hosted, <label>]`.)
+
+Install it as a service so it survives reboots (run as root, it launches as `deploy`):
+
+```bash
+exit   # back to your sudo user
+cd /home/deploy/actions-runner
+sudo ./svc.sh install deploy
+sudo ./svc.sh start
+sudo ./svc.sh status          # should show "active (running)"
+```
+
+The runner should now show **Idle** under repo → Settings → Actions → Runners.
+
+### First deploy
+
+Push any commit to `main` (or use *Run workflow*). Watch the Actions tab — the
+`deploy` job runs on `relay-box` and its logs stream live, so a failed rollout is
+visible in GitHub (unlike a pull/poll model).
+
+> **Legacy SSH path (removed):** the deploy used to SSH in with `EC2_HOST` /
+> `EC2_USER` / `EC2_SSH_KEY` / `GHCR_PULL_TOKEN`. Those secrets are no longer read
+> by CI. Keep `EC2_SSH_KEY` only if you still SSH in manually from your own IP.
+
+## 13. Close inbound SSH to the internet (do this AFTER the first runner deploy works)
+
+Once a push to `main` deploys green via the in-box runner, drop the wide-open CI
+SSH rule. The runner connects outbound, so CI never needs port 22. Keep only your
+own IP for manual ops.
+
+```bash
+# Remove the 0.0.0.0/0:22 rule that existed only for CI runners:
+aws ec2 revoke-security-group-ingress \
+  --region ap-southeast-3 --group-id sg-07fe38207f21cca65 \
+  --ip-permissions 'IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=0.0.0.0/0}]'
+
+# Confirm only your /32 remains:
+aws ec2 describe-security-groups --region ap-southeast-3 \
+  --group-ids sg-07fe38207f21cca65 \
+  --query "SecurityGroups[].IpPermissions[?FromPort==\`22\`]"
+```
+
+If you ever lose SSH and need a shell without reopening port 22, use SSM (the box
+is SSM-registered): `aws ssm start-session --region ap-southeast-3 --target i-089f56c8eac45d9a8`.

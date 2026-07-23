@@ -90,40 +90,31 @@ jobs:
           cache-to:   type=gha,scope=web,mode=max
 
   deploy:
-    name: Deploy to EC2
+    name: Deploy on box
     needs: build-and-push
-    runs-on: ubuntu-latest
+    # Runs on the self-hosted runner INSTALLED ON THE EC2 BOX. That runner holds
+    # an outbound connection to GitHub, so nothing connects IN — the security
+    # group has no public :22 rule. The deploy runs locally on the box, so it
+    # needs no AWS creds and no GHCR token (the runner's user is already
+    # `docker login`ed to GHCR). See deploy/README.md.
+    #
+    # `runs-on: self-hosted` matches this repo's single self-hosted runner. If you
+    # ever add a second self-hosted runner to this repo, give this one a unique
+    # label and switch to `runs-on: [self-hosted, <label>]`.
+    #
+    # Why not CI-pushes-over-SSH/SSM: the AWS Learner account denies all IAM
+    # writes (CreateUser/CreateRole/AttachPolicy), so CI can't be given any AWS
+    # identity; and SSH-from-CI is what forced port 22 open. An in-box runner
+    # sidesteps both.
+    runs-on: self-hosted
+    env:
+      IMG_TAG: ${{ needs.build-and-push.outputs.sha }}
     steps:
-      - name: SSH into EC2 and roll images
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ${{ secrets.EC2_USER }}
-          key: ${{ secrets.EC2_SSH_KEY }}
-          # Short overall timeout — if a deploy is slower than this something
-          # is wrong (image pull is usually <60s on Jakarta bandwidth).
-          command_timeout: 10m
-          # `envs` sends these values into the ssh session's environment so the
-          # remote script can use them without exposing them in the command line.
-          envs: IMG_TAG,GHCR_USER,GHCR_TOKEN
-          script: |
-            set -euo pipefail
-            cd /home/deploy/relay
-            git fetch --prune origin
-            git reset --hard origin/main
-            # Pass IMG_TAG via the environment for compose interpolation.
-            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-            IMG_TAG=$IMG_TAG docker compose \
-              --env-file /home/deploy/relay/.env \
-              -f deploy/docker-compose.prod.yml \
-              pull
-            IMG_TAG=$IMG_TAG docker compose \
-              --env-file /home/deploy/relay/.env \
-              -f deploy/docker-compose.prod.yml \
-              up -d --remove-orphans
-            docker image prune -f --filter "until=168h"
-            echo "== deployed IMG_TAG=$IMG_TAG at $(date -Iseconds) =="
-        env:
-          IMG_TAG: ${{ needs.build-and-push.outputs.sha }}
-          GHCR_USER: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+      - name: Roll images to the built SHA
+        run: |
+          set -euo pipefail
+          cd /home/deploy/relay
+          # Pull this commit's deploy config + rollout script, then run it.
+          git fetch --prune origin
+          git reset --hard "${GITHUB_SHA}"
+          bash deploy/scripts/remote-deploy.sh "${IMG_TAG}"
