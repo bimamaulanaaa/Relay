@@ -13,6 +13,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -180,9 +181,18 @@ func (h *Handler) GetQR(c *gin.Context) {
 		return
 	}
 
-	// Rewrite internal GoWA URL to public-facing one
-	qrLink := strings.Replace(data.Results.QRLink, gowaBaseURL, gowaPublicURL, 1)
-	qrLink = strings.Replace(qrLink, "http://gowa:3000", gowaPublicURL, 1)
+	// Rewrite gowa's internal QR image URL to the public-facing one. gowa is
+	// inconsistent about the host it embeds — older builds return
+	// http://gowa:3000/statics/..., v3.4+ returns http://gowa/statics/... (no
+	// port). Rebuild from just the path so we're robust to whatever host/port
+	// gowa uses; fall back to the legacy string swaps if the URL won't parse.
+	qrLink := data.Results.QRLink
+	if u, perr := url.Parse(qrLink); perr == nil && u.Path != "" {
+		qrLink = strings.TrimRight(gowaPublicURL, "/") + u.Path
+	} else {
+		qrLink = strings.Replace(qrLink, gowaBaseURL, gowaPublicURL, 1)
+		qrLink = strings.Replace(qrLink, "http://gowa:3000", gowaPublicURL, 1)
+	}
 
 	// Register the channel in DB with the user-provided name
 	_, _ = broker.EnsureChannel(tenantIDStr, "WHATSAPP_UNOFFICIAL", deviceID, channelName)
