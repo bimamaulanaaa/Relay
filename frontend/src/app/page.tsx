@@ -38,6 +38,12 @@ export default function Home() {
                     </div>
                 </div>
             </div>
+
+            <footer className="mt-6 flex items-center gap-4 text-sm text-ink-faint">
+                <Link href="/privacy" className="hover:text-brand-600 transition-colors">Privacy Policy</Link>
+                <span aria-hidden>·</span>
+                <Link href="/terms" className="hover:text-brand-600 transition-colors">Terms of Service</Link>
+            </footer>
         </div>
     );
 }
