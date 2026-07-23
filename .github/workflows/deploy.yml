@@ -16,8 +16,8 @@ env:
   IMAGE_OWNER: ${{ github.repository_owner }}
   # Public URLs baked into the frontend bundle at build time (Next.js).
   # Change these if the vhost domain changes.
-  NEXT_PUBLIC_API_URL:    https://relaystaging.duckdns.org/_api
-  NEXT_PUBLIC_SOCKET_URL: wss://relaystaging.duckdns.org/_api/ws
+  NEXT_PUBLIC_API_URL:    https://relayai.solutions/_api
+  NEXT_PUBLIC_SOCKET_URL: wss://relayai.solutions/_api/ws
   # Firebase web SDK config. Public by design (docs literally say committing
   # these is fine); the security boundary is the "authorized domains" list in
   # the Firebase console, not keeping these strings secret.
