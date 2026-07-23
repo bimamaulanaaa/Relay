@@ -89,3 +89,17 @@
 .animate-slide-in-right {
     animation: slideInRight 0.2s ease-out;
 }
+
+/* Marketing homepage: staggered page-load reveal. Elements set their own
+   animation-delay inline so the hero unfolds top-to-bottom. */
+@keyframes relayRise {
+    from { opacity: 0; transform: translateY(14px); }
+    to   { opacity: 1; transform: none; }
+}
+.relay-rise {
+    opacity: 0;
+    animation: relayRise 0.7s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+    .relay-rise { animation: none; opacity: 1; }
+}
