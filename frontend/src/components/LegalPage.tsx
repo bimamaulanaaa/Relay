@@ -55,6 +55,8 @@ export default function LegalPage({
                     <span aria-hidden>·</span>
                     <Link href="/faq" className="hover:text-brand-600 transition-colors">FAQ</Link>
                     <span aria-hidden>·</span>
+                    <Link href="/contact" className="hover:text-brand-600 transition-colors">Contact</Link>
+                    <span aria-hidden>·</span>
                     <Link href="/" className="hover:text-brand-600 transition-colors">Home</Link>
                 </div>
             </main>

@@ -3,9 +3,9 @@ import LegalPage from '@/components/LegalPage';
 
 // ⚠️ Fill these in before relying on this page publicly. Replace the bracketed
 // placeholders with your real legal entity, jurisdiction, and contact address.
-const COMPANY = '[Relay — your registered legal entity]';
-const CONTACT_EMAIL = '[support@yourdomain.com]';
-const JURISDICTION = '[Indonesia]';
+const COMPANY = 'Relay';
+const CONTACT_EMAIL = 'bimamaulana063@gmail.com';
+const JURISDICTION = 'Indonesia';
 const LAST_UPDATED = '23 July 2026';
 
 export const metadata: Metadata = {

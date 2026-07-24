@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import LegalPage from '@/components/LegalPage';
 
-const CONTACT_EMAIL = '[support@yourdomain.com]';
+const CONTACT_EMAIL = 'bimamaulana063@gmail.com';
 const LAST_UPDATED = '24 July 2026';
 
 export const metadata: Metadata = {

@@ -196,6 +196,7 @@ export default function Home() {
                         <Link href="/terms" className="hover:text-brand-600 transition-colors">Terms</Link>
                         <Link href="/refund" className="hover:text-brand-600 transition-colors">Refund</Link>
                         <Link href="/faq" className="hover:text-brand-600 transition-colors">FAQ</Link>
+                        <Link href="/contact" className="hover:text-brand-600 transition-colors">Contact</Link>
                     </div>
                 </div>
             </footer>
