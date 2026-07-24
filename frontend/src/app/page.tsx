@@ -191,9 +191,11 @@ export default function Home() {
                         <span className={`${display.className} font-semibold text-ink-muted`}>Relay</span>
                         <span>· AI customer conversations</span>
                     </div>
-                    <div className="flex items-center gap-5">
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
                         <Link href="/privacy" className="hover:text-brand-600 transition-colors">Privacy</Link>
                         <Link href="/terms" className="hover:text-brand-600 transition-colors">Terms</Link>
+                        <Link href="/refund" className="hover:text-brand-600 transition-colors">Refund</Link>
+                        <Link href="/faq" className="hover:text-brand-600 transition-colors">FAQ</Link>
                     </div>
                 </div>
             </footer>

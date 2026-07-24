@@ -46,10 +46,14 @@ export default function LegalPage({
                     </div>
                 </div>
 
-                <div className="mt-6 flex items-center justify-center gap-4 text-sm text-ink-faint">
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-sm text-ink-faint">
                     <Link href="/privacy" className="hover:text-brand-600 transition-colors">Privacy Policy</Link>
                     <span aria-hidden>·</span>
                     <Link href="/terms" className="hover:text-brand-600 transition-colors">Terms of Service</Link>
+                    <span aria-hidden>·</span>
+                    <Link href="/refund" className="hover:text-brand-600 transition-colors">Refund Policy</Link>
+                    <span aria-hidden>·</span>
+                    <Link href="/faq" className="hover:text-brand-600 transition-colors">FAQ</Link>
                     <span aria-hidden>·</span>
                     <Link href="/" className="hover:text-brand-600 transition-colors">Home</Link>
                 </div>
