@@ -138,6 +138,8 @@ export default function Agents() {
     const [uploadDescription, setUploadDescription] = useState('');
     const [uploadPurpose, setUploadPurpose] = useState('');
     const [uploadFile, setUploadFile] = useState<File | null>(null);
+    const [uploadUrl, setUploadUrl] = useState('');
+    const [uploadMode, setUploadMode] = useState<'file' | 'url'>('file');
 
     // Knowledge Base Images — the agent can send these in WhatsApp replies when
     // the LLM decides a caption matches what the customer is asking for.
@@ -435,6 +437,34 @@ export default function Agents() {
             fetchDocuments(currentAgent.id);
         } catch (err) {
             toast.error('Failed to upload document');
+        } finally {
+            setIsUploading(false);
+        }
+    };
+
+    const handleAddWebsite = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!currentAgent || !uploadUrl.trim()) return;
+
+        setIsUploading(true);
+        try {
+            await api.post(`/agents/${currentAgent.id}/documents/url`, {
+                url: uploadUrl.trim(),
+                title: uploadTitle,
+                description: uploadDescription,
+                purpose: uploadPurpose,
+            });
+
+            setUploadTitle('');
+            setUploadDescription('');
+            setUploadPurpose('');
+            setUploadUrl('');
+            setUploadMode('file');
+            setIsUploadModalOpen(false);
+            fetchDocuments(currentAgent.id);
+        } catch (err: any) {
+            if (err?.__handled || err?.response?.status === 402) return;
+            toast.error(err?.response?.data?.error || 'Failed to add website');
         } finally {
             setIsUploading(false);
         }
@@ -1653,11 +1683,21 @@ export default function Agents() {
                                 <X className="w-5 h-5" />
                             </button>
                         </div>
-                        <form onSubmit={handleUpload} className="p-8 space-y-6">
+                        <form onSubmit={uploadMode === 'url' ? handleAddWebsite : handleUpload} className="p-8 space-y-6">
+                            <div className="flex gap-2 p-1 bg-surface-muted rounded-xl">
+                                <button type="button" onClick={() => setUploadMode('file')} className={`flex-1 py-2 rounded-lg text-sm font-bold transition-all ${uploadMode === 'file' ? 'bg-surface text-ink shadow-soft' : 'text-ink-soft hover:text-ink'}`}>
+                                    <Upload className="w-4 h-4 inline mr-1.5 -mt-0.5" />File
+                                </button>
+                                <button type="button" onClick={() => setUploadMode('url')} className={`flex-1 py-2 rounded-lg text-sm font-bold transition-all ${uploadMode === 'url' ? 'bg-surface text-ink shadow-soft' : 'text-ink-soft hover:text-ink'}`}>
+                                    <Globe className="w-4 h-4 inline mr-1.5 -mt-0.5" />Website
+                                </button>
+                            </div>
                             <div>
-                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Document Title <span className="text-brand-500">*</span></label>
+                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">
+                                    {uploadMode === 'url' ? 'Title (optional)' : 'Document Title'} {uploadMode === 'file' && <span className="text-brand-500">*</span>}
+                                </label>
                                 <input
-                                    required
+                                    required={uploadMode === 'file'}
                                     type="text"
                                     value={uploadTitle}
                                     onChange={e => setUploadTitle(e.target.value)}
@@ -1686,6 +1726,19 @@ export default function Agents() {
                                 />
                             </div>
                             
+                            {uploadMode === 'url' ? (
+                                <div className="pt-2">
+                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-3">Website URL <span className="text-brand-500">*</span></label>
+                                    <input
+                                        type="url"
+                                        value={uploadUrl}
+                                        onChange={e => setUploadUrl(e.target.value)}
+                                        placeholder="https://yourbusiness.com/about"
+                                        className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium placeholder:text-ink-faint transition-all"
+                                    />
+                                    <p className="text-[11px] text-ink-soft mt-2">We&apos;ll read this page&apos;s text into the knowledge base. Add one page at a time.</p>
+                                </div>
+                            ) : (
                             <div className="pt-2">
                                 <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-3">Select File <span className="text-brand-500">*</span></label>
                                 <div className="border-2 border-dashed border-surface-border rounded-2xl p-10 text-center hover:border-brand-500/50 hover:bg-brand-500/5 transition-all cursor-pointer group relative bg-surface-muted">
@@ -1715,6 +1768,7 @@ export default function Agents() {
                                     )}
                                 </div>
                             </div>
+                            )}
 
                             <div className="pt-6 flex space-x-4">
                                 <button
@@ -1725,7 +1779,7 @@ export default function Agents() {
                                     Cancel
                                 </button>
                                 <button
-                                    disabled={isUploading || !uploadFile}
+                                    disabled={isUploading || (uploadMode === 'file' ? !uploadFile : !uploadUrl.trim())}
                                     type="submit"
                                     className="flex-1 px-5 py-3.5 bg-brand-600 hover:bg-brand-500 disabled:bg-surface-sunken disabled:text-ink-soft text-white text-sm font-bold rounded-xl shadow-lg shadow-brand-500/30 disabled:shadow-none transition-all flex items-center justify-center active:scale-95"
                                 >

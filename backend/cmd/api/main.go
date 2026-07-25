@@ -115,6 +115,7 @@ func main() {
 
 		knowledgeHandler := knowledge.NewHandler()
 		agentsGroup.POST("/:id/documents", knowledgeHandler.UploadDocument)
+		agentsGroup.POST("/:id/documents/url", knowledgeHandler.AddWebsite)
 		agentsGroup.GET("/:id/documents", knowledgeHandler.ListDocuments)
 		agentsGroup.DELETE("/:id/documents/:docId", knowledgeHandler.DeleteDocument)
 
