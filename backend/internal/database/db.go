@@ -31,6 +31,15 @@ func InitDB() error {
 		return fmt.Errorf("error connecting to db: %w", err)
 	}
 
+	// Bound the pool so a traffic spike can't open unlimited connections and
+	// blow past Postgres's max_connections (default 100) — once that's hit
+	// Postgres refuses EVERYONE, turning a busy moment into a full outage.
+	// Requests briefly queue for a connection instead of storming the DB.
+	DB.SetMaxOpenConns(20)
+	DB.SetMaxIdleConns(5)
+	DB.SetConnMaxLifetime(30 * time.Minute)
+	DB.SetConnMaxIdleTime(5 * time.Minute)
+
 	// Wait for DB to be ready (Docker compose startup)
 	for i := 0; i < 5; i++ {
 		if err = DB.Ping(); err == nil {

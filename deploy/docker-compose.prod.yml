@@ -12,11 +12,21 @@
 #     volume (bind mounts) so we can snapshot the data disk independently of
 #     the root disk.
 
+# Cap every container's logs. The default json-file driver grows unbounded and
+# will fill the 20 GB root disk (then Postgres can't write and everything dies).
+# 3 files x 10 MB = 30 MB max per container, oldest rotated out automatically.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
     image: pgvector/pgvector:pg15
     container_name: relay_postgres
     restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-relay}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
@@ -28,6 +38,7 @@ services:
     image: redis:7-alpine
     container_name: relay_redis
     restart: unless-stopped
+    logging: *default-logging
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-}", "--appendonly", "yes"]
     volumes:
       - /mnt/data/redis:/data
@@ -40,6 +51,7 @@ services:
     image: aldinokemal2104/go-whatsapp-web-multidevice@sha256:2649acd2db195b23695b36b034ce92812e2204de721c17e9a105c461030833bb
     container_name: relay_gowa
     restart: unless-stopped
+    logging: *default-logging
     # Same DNS pinning as dev — the host's upstream DNS can go dark and
     # silently kill web.whatsapp.com resolution.
     dns:
@@ -67,6 +79,7 @@ services:
     image: ghcr.io/bimamaulanaaa/relay-api:${IMG_TAG:-latest}
     container_name: relay_api
     restart: unless-stopped
+    logging: *default-logging
     dns:
       - 8.8.8.8
       - 1.1.1.1
@@ -116,6 +129,7 @@ services:
     image: ghcr.io/bimamaulanaaa/relay-web:${IMG_TAG:-latest}
     container_name: relay_web
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "127.0.0.1:8081:3000"
     depends_on:
