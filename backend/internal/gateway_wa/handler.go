@@ -139,8 +139,12 @@ func (h *Handler) GetQR(c *gin.Context) {
 	if newChannel {
 		plan := billing.CurrentPlan(c.Request.Context(), tenantIDStr)
 		if plan.MaxWANumbers >= 0 {
+			// Count only channels that actually paired — status CONNECTED AND a
+			// real phone on file. Abandoned QR attempts (no phone) and
+			// disconnected numbers must NOT occupy a slot, otherwise dead "ghost"
+			// rows block the user from connecting when nothing is really live.
 			var count int
-			_ = database.DB.Get(&count, "SELECT COUNT(*) FROM public.channels WHERE tenant_id=$1 AND type='WHATSAPP_UNOFFICIAL'", tenantIDStr)
+			_ = database.DB.Get(&count, "SELECT COUNT(*) FROM public.channels WHERE tenant_id=$1 AND type='WHATSAPP_UNOFFICIAL' AND status='CONNECTED' AND config->>'phone' IS NOT NULL", tenantIDStr)
 			if count >= plan.MaxWANumbers {
 				c.JSON(http.StatusPaymentRequired, gin.H{
 					"error":         "plan_limit_reached",
@@ -151,6 +155,10 @@ func (h *Handler) GetQR(c *gin.Context) {
 				return
 			}
 		}
+		// Housekeeping: clear this tenant's abandoned QR attempts (rows that never
+		// paired, so carry no phone) so they can't pile up over time — every new
+		// connect used to leave a lingering row behind.
+		_, _ = database.DB.Exec("DELETE FROM public.channels WHERE tenant_id=$1 AND type='WHATSAPP_UNOFFICIAL' AND (config->>'phone') IS NULL", tenantIDStr)
 	}
 
 	// Step 1: Ensure GoWA device exists

@@ -101,7 +101,8 @@ export default function Channels() {
                     setQrCodeData(prev => (prev && prev.device_id === data.device_id ? { ...prev, qr: r.data.qr } : prev));
                 } catch (e) { }
             }, 20000);
-        } catch (err) {
+        } catch (err: any) {
+            if (err?.__handled || err?.response?.status === 402) return; // plan-gate toast already shown
             toast.error('Failed to get QR Code. Backend might be down.');
         }
     };
@@ -136,7 +137,8 @@ export default function Channels() {
                     setQrCodes(prev => ({ ...prev, [device_id]: r.data.qr }));
                 } catch (e) { }
             }, 20000);
-        } catch (err) {
+        } catch (err: any) {
+            if (err?.__handled || err?.response?.status === 402) return; // plan-gate toast already shown
             toast.error('Failed to get QR Code. Backend might be down.');
         }
     };

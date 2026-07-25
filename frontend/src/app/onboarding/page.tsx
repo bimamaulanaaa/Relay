@@ -204,7 +204,8 @@ export default function Onboarding() {
             const res = await api.get('/channels/whatsapp/qr?channel_name=' + encodeURIComponent('My WhatsApp'));
             setQrLink(res.data.qr);
             setDeviceId(res.data.device_id);
-        } catch (err) {
+        } catch (err: any) {
+            if (err?.__handled || err?.response?.status === 402) return; // plan-gate toast already shown
             toast.error('Could not get a QR code. Backend might be down.');
         }
     };
