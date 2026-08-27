@@ -39,6 +39,30 @@ const steps = [
     { n: '03', title: 'Go live', body: 'Relay starts replying automatically. You stay in control.' },
 ];
 
+// Plan prices mirror backend/internal/billing/plans.go. Kept on the public
+// homepage (not behind login) so the pricing is visible to anyone — including
+// payment-gateway review.
+const plans = [
+    {
+        name: 'Starter', price: 'Rp 0', period: '/month',
+        tagline: 'Try Relay with your personal WhatsApp.',
+        features: ['1 WhatsApp number', '1 AI agent', '100 conversations / month'],
+        featured: false,
+    },
+    {
+        name: 'Pro', price: 'Rp 150.000', period: '/month',
+        tagline: 'For small businesses running 1–3 numbers.',
+        features: ['3 WhatsApp numbers', '5 AI agents', '2,000 conversations / month', 'Voice cloning', 'Tools & Google integrations'],
+        featured: true,
+    },
+    {
+        name: 'Business', price: 'Rp 490.000', period: '/month',
+        tagline: 'For teams and multiple locations.',
+        features: ['Unlimited WhatsApp numbers', 'Unlimited AI agents', 'Unlimited conversations', 'Everything in Pro'],
+        featured: false,
+    },
+];
+
 export default function Home() {
     return (
         <div className={`${sans.className} min-h-screen bg-surface text-ink flex flex-col overflow-x-hidden`}>
@@ -53,6 +77,7 @@ export default function Home() {
                         <span className={`${display.className} font-semibold tracking-tight text-xl`}>Relay</span>
                     </div>
                     <div className="flex items-center gap-1 sm:gap-3">
+                        <a href="#pricing" className="hidden sm:inline-block px-4 py-2 text-sm font-medium text-ink-muted hover:text-ink transition-colors">Pricing</a>
                         <ThemeToggle />
                         <Link href="/login" className="hidden sm:inline-block px-4 py-2 text-sm font-medium text-ink-muted hover:text-ink transition-colors">
                             Sign in
@@ -161,6 +186,35 @@ export default function Home() {
                             <div className={`${display.className} text-brand-500 text-2xl font-semibold mb-3`}>{s.n}</div>
                             <h3 className="font-semibold text-lg mb-1">{s.title}</h3>
                             <p className="text-ink-muted leading-relaxed">{s.body}</p>
+                        </div>
+                    ))}
+                </div>
+            </section>
+
+            {/* Pricing */}
+            <section id="pricing" className="max-w-6xl mx-auto px-6 py-16 w-full scroll-mt-20">
+                <h2 className={`${display.className} text-3xl sm:text-4xl font-semibold tracking-tight mb-3`}>Simple pricing.</h2>
+                <p className="text-ink-muted mb-12 max-w-lg">Start free, upgrade as you grow. Prices in IDR, billed monthly. Cancel anytime.</p>
+                <div className="grid md:grid-cols-3 gap-6">
+                    {plans.map(p => (
+                        <div key={p.name} className={`rounded-3xl border p-8 flex flex-col ${p.featured ? 'border-brand-500 bg-brand-500/5 ring-1 ring-brand-500/30' : 'border-surface-border bg-surface-muted'}`}>
+                            {p.featured && <span className="self-start px-3 py-1 mb-4 text-xs font-semibold rounded-full bg-brand-500 text-white">Most popular</span>}
+                            <h3 className={`${display.className} text-2xl font-semibold`}>{p.name}</h3>
+                            <p className="text-sm text-ink-muted mt-1 mb-5 min-h-[2.5rem]">{p.tagline}</p>
+                            <div className="flex items-baseline gap-1.5 mb-6">
+                                <span className={`${display.className} text-4xl font-semibold`}>{p.price}</span>
+                                <span className="text-ink-faint text-sm">{p.period}</span>
+                            </div>
+                            <ul className="space-y-2.5 mb-8 flex-1">
+                                {p.features.map(f => (
+                                    <li key={f} className="flex items-start gap-2 text-sm text-ink-muted">
+                                        <span className="text-brand-500 font-bold mt-0.5" aria-hidden>✓</span> {f}
+                                    </li>
+                                ))}
+                            </ul>
+                            <Link href="/register" className={`text-center px-6 py-3 rounded-full font-semibold transition-colors ${p.featured ? 'bg-brand-500 hover:bg-brand-600 text-white shadow-soft' : 'bg-surface border border-surface-border hover:bg-surface-muted text-ink'}`}>
+                                {p.price === 'Rp 0' ? 'Start free' : `Choose ${p.name}`}
+                            </Link>
                         </div>
                     ))}
                 </div>
