@@ -138,3 +138,56 @@ func (c *Client) sign(method string, body []byte) string {
 	mac.Write([]byte(stringToSign))
 	return hex.EncodeToString(mac.Sum(nil))
 }
+
+// TransactionStatusResp mirrors the fields we care about from iPaymu's
+// POST /transaction (check-status) response. Data.Status is iPaymu's numeric
+// payment state (1 = success/berhasil); Data.StatusDesc is its label.
+type TransactionStatusResp struct {
+	Status  int    `json:"Status"`
+	Message string `json:"Message"`
+	Data    struct {
+		Status     int    `json:"Status"`
+		StatusDesc string `json:"StatusDesc"`
+	} `json:"Data"`
+}
+
+// CheckTransaction asks iPaymu directly for the authoritative status of a
+// transaction. We call this from the webhook instead of trusting the notify
+// body — a forged POST to our notify URL can claim "success", but it can't make
+// iPaymu's own API confirm a payment that never happened.
+func (c *Client) CheckTransaction(ctx context.Context, trxID string) (*TransactionStatusResp, error) {
+	body, err := json.Marshal(map[string]interface{}{"transactionId": trxID})
+	if err != nil {
+		return nil, err
+	}
+	sig := c.sign("POST", body)
+
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", c.BaseURL+"/transaction", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("va", c.VA)
+	httpReq.Header.Set("signature", sig)
+	httpReq.Header.Set("timestamp", time.Now().UTC().Format("20060102150405"))
+
+	resp, err := c.HTTP.Do(httpReq)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("ipaymu check %d: %s", resp.StatusCode, string(raw))
+	}
+
+	var out TransactionStatusResp
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("ipaymu check parse: %w (body=%s)", err, string(raw))
+	}
+	return &out, nil
+}

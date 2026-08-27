@@ -168,28 +168,46 @@ func (h *Handler) Notify(c *gin.Context) {
 		return
 	}
 
-	// iPaymu fires webhooks THREE times in a typical QRIS flow:
-	//   1. status=pending, status_code=0    ← invoice created, user shown the QR
-	//   2. status=berhasil, status_code=1   ← user actually paid
-	//   3. (occasionally another for settlement finalisation)
-	// Only #2 should activate the subscription. #1 must be a no-op — treating
-	// it as failure marks the tenant past_due right after they opened checkout,
-	// which is obviously wrong.
+	// SECURITY: never trust the notify body's status. This URL is public and
+	// unauthenticated, so anyone could POST a forged "status=success". Instead
+	// we take only the trx_id from the webhook and ask iPaymu's own API what the
+	// real status is — a forged POST can't make iPaymu confirm a payment that
+	// never happened.
+	if transactionID == "" {
+		log.Printf("billing: notify without trx_id (ref=%s) — ignoring", refID)
+		c.JSON(http.StatusOK, gin.H{"ok": true, "note": "no_trx"})
+		return
+	}
+	if h.Client == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "billing_unconfigured"})
+		return
+	}
+	verified, err := h.Client.CheckTransaction(c.Request.Context(), transactionID)
+	if err != nil {
+		// Can't confirm right now — do NOT activate. 500 so iPaymu retries later.
+		log.Printf("billing: CheckTransaction failed trx=%s: %v", transactionID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "verify_failed"})
+		return
+	}
+	vStatus, vDesc := verified.Data.Status, verified.Data.StatusDesc
+	log.Printf("billing: verified trx=%s status=%d desc=%q (body claimed %q) tenant=%s plan=%s",
+		transactionID, vStatus, vDesc, statusCode, tenantID, planID)
+
 	switch {
-	case statusIsSuccess(statusCode):
+	case vStatus == 1 || statusIsSuccess(vDesc):
 		if err := ActivatePlan(c.Request.Context(), tenantID, PlanID(planID), transactionID); err != nil {
 			log.Printf("billing: ActivatePlan failed: %v", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "activation_failed"})
 			return
 		}
 		log.Printf("billing: activated tenant=%s plan=%s trx=%s", tenantID, planID, transactionID)
-	case statusIsPending(statusCode):
-		log.Printf("billing: pending payment tenant=%s trx=%s — waiting for settlement", tenantID, transactionID)
-	case statusIsFailed(statusCode):
+	case vStatus < 0 || statusIsFailed(vDesc):
 		_ = MarkFailed(c.Request.Context(), tenantID)
-		log.Printf("billing: marked past_due tenant=%s status=%s", tenantID, statusCode)
+		log.Printf("billing: marked past_due tenant=%s trx=%s desc=%q", tenantID, transactionID, vDesc)
+	case vStatus == 0 || statusIsPending(vDesc):
+		log.Printf("billing: pending payment tenant=%s trx=%s — waiting for settlement", tenantID, transactionID)
 	default:
-		log.Printf("billing: unknown iPaymu status %q for tenant=%s — ignoring", statusCode, tenantID)
+		log.Printf("billing: unknown verified status %d/%q for tenant=%s — ignoring", vStatus, vDesc, tenantID)
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
