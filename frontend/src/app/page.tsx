@@ -50,13 +50,13 @@ const plans = [
         featured: false,
     },
     {
-        name: 'Pro', price: 'Rp 150.000', period: '/month',
+        name: 'Pro', price: 'Rp 19.000', period: '/month',
         tagline: 'For small businesses running 1–3 numbers.',
         features: ['3 WhatsApp numbers', '5 AI agents', '2,000 conversations / month', 'Voice cloning', 'Tools & Google integrations'],
         featured: true,
     },
     {
-        name: 'Business', price: 'Rp 490.000', period: '/month',
+        name: 'Business', price: 'Rp 49.000', period: '/month',
         tagline: 'For teams and multiple locations.',
         features: ['Unlimited WhatsApp numbers', 'Unlimited AI agents', 'Unlimited conversations', 'Everything in Pro'],
         featured: false,

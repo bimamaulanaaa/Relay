@@ -82,7 +82,7 @@ var Catalog = []Plan{
 	},
 	{
 		ID: PlanPro, Name: "Pro", Tagline: "For small businesses running 1-3 WhatsApp numbers.",
-		PriceIDR:                150_000,
+		PriceIDR:                19_000,
 		MaxWANumbers:            3,
 		MaxAgents:               5,
 		MaxConversationsMonthly: 2000,
@@ -97,7 +97,7 @@ var Catalog = []Plan{
 	},
 	{
 		ID: PlanBusiness, Name: "Business", Tagline: "For teams and multiple locations.",
-		PriceIDR:                490_000,
+		PriceIDR:                49_000,
 		MaxWANumbers:            Unlimited,
 		MaxAgents:               Unlimited,
 		MaxConversationsMonthly: Unlimited,
