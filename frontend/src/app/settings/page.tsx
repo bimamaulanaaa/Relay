@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { sendPasswordResetEmail, signOut } from 'firebase/auth';
 import { User, Building2, ShieldAlert, Trash2, PowerOff, KeyRound, LogOut, Save, Loader2, CreditCard, Check, ExternalLink } from 'lucide-react';
 import Sidebar from '@/components/Sidebar';
@@ -34,9 +34,28 @@ const TIMEZONES = [
     'UTC',
 ];
 
-export default function Settings() {
+// useSearchParams() opts this page out of static generation, and Next.js wants a
+// Suspense boundary around it during the build's page-info pass.
+export default function SettingsPage() {
+    return (
+        <Suspense fallback={null}>
+            <Settings />
+        </Suspense>
+    );
+}
+
+function Settings() {
     const router = useRouter();
-    const [tab, setTab] = useState<Tab>('profile');
+    const searchParams = useSearchParams();
+    // Deep links from the public pricing section land here as
+    // ?tab=billing&checkout=<plan> so the visitor goes straight into payment.
+    const requestedTab = searchParams.get('tab');
+    const autoCheckout = searchParams.get('checkout');
+    const [tab, setTab] = useState<Tab>(
+        requestedTab === 'billing' || requestedTab === 'workspace' || requestedTab === 'security'
+            ? (requestedTab as Tab)
+            : 'profile'
+    );
     const [me, setMe] = useState<Me | null>(null);
     const [loading, setLoading] = useState(true);
 
@@ -95,7 +114,7 @@ export default function Settings() {
 
                     {tab === 'profile' && <ProfileTab me={me} onUpdate={setMe} onSignOut={() => handleSignOut(router)} />}
                     {tab === 'workspace' && <WorkspaceTab me={me} onUpdate={setMe} />}
-                    {tab === 'billing' && <BillingTab />}
+                    {tab === 'billing' && <BillingTab autoCheckout={autoCheckout} />}
                     {tab === 'security' && <SecurityTab onDeleteWorkspace={() => handleSignOut(router)} />}
                 </div>
             </main>
@@ -434,11 +453,14 @@ function formatLimit(n: number): string {
     return n < 0 ? 'Unlimited' : n.toLocaleString('id-ID');
 }
 
-function BillingTab() {
+function BillingTab({ autoCheckout }: { autoCheckout?: string | null }) {
     const [plans, setPlans] = useState<Plan[]>([]);
     const [sub, setSub] = useState<Sub | null>(null);
     const [loading, setLoading] = useState(true);
     const [checkingOut, setCheckingOut] = useState<string | null>(null);
+    // Guards the deep-link auto-start so a failed checkout doesn't re-fire on
+    // every render (and so React 18's double-effect doesn't charge twice).
+    const autoStarted = useRef(false);
 
     useEffect(() => {
         Promise.all([
@@ -450,6 +472,18 @@ function BillingTab() {
             .finally(() => setLoading(false));
     }, []);
 
+    // Deep link from the public pricing page: start that plan's checkout as soon
+    // as we know the plan is real and the tenant isn't already on it.
+    useEffect(() => {
+        if (loading || autoStarted.current || !autoCheckout) return;
+        const target = plans.find(p => p.id === autoCheckout);
+        if (!target || target.price_idr === 0) return;
+        if (sub?.plan.id === autoCheckout) return;
+        autoStarted.current = true;
+        checkout(autoCheckout);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [loading, plans, sub, autoCheckout]);
+
     const checkout = async (planId: string) => {
         setCheckingOut(planId);
         try {
@@ -458,9 +492,17 @@ function BillingTab() {
             // they'll come back to /billing/success or /billing/failed.
             window.location.href = res.data.redirect_url;
         } catch (err: any) {
-            const msg = err.response?.data?.error === 'billing_unconfigured'
-                ? 'Payments are not configured on this server yet.'
-                : 'Could not start checkout. Try again.';
+            const code = err.response?.data?.error;
+            const msg =
+                code === 'billing_unconfigured'
+                    ? 'Payments are not configured on this server yet.'
+                : code === 'payment_gateway_unavailable'
+                    // 502 from our API: iPaymu rejected the request (bad creds,
+                    // un-whitelisted server IP, gateway down). Retrying won't help.
+                    ? 'The payment gateway rejected the request. Please contact support.'
+                : code === 'plan_not_purchasable'
+                    ? 'That plan cannot be purchased.'
+                    : 'Could not start checkout. Try again.';
             toast.error(msg);
             setCheckingOut(null);
         }

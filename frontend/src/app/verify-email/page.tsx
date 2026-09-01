@@ -3,6 +3,7 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { withNext } from '@/lib/nextPath';
 import { Mail } from 'lucide-react';
 import ThemeToggle from '@/components/ThemeToggle';
 
@@ -31,7 +32,7 @@ function VerifyEmailBody() {
                 <p>Still nothing? Sign in and use the &quot;Resend verification email&quot; link.</p>
             </div>
             <Link
-                href="/login"
+                href={withNext('/login', params.get('next'))}
                 className="inline-block py-2.5 px-6 bg-brand-500 hover:bg-brand-600 text-white font-semibold rounded-lg shadow-soft transition-colors"
             >
                 Go to Sign In

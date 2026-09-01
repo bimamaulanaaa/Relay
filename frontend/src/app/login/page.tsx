@@ -12,6 +12,7 @@ import {
 import { auth } from '@/lib/firebase';
 import ThemeToggle from '@/components/ThemeToggle';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
+import { safeNext, withNext } from '@/lib/nextPath';
 
 // useSearchParams() forces this page out of static generation into
 // client-side rendering, and Next.js requires a Suspense boundary around it
@@ -27,6 +28,9 @@ export default function LoginPage() {
 function LoginBody() {
     const router = useRouter();
     const searchParams = useSearchParams();
+    // Where to land after signing in. Set by e.g. the homepage pricing CTA so a
+    // visitor who picked a plan goes straight to checkout instead of the inbox.
+    const next = safeNext(searchParams.get('next'));
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
@@ -58,7 +62,7 @@ function LoginBody() {
                 await signOut(auth);
                 return;
             }
-            router.push('/inbox');
+            router.push(next);
         } catch (err: any) {
             const code: string = err?.code || '';
             const msg =
@@ -195,10 +199,10 @@ function LoginBody() {
                     <div className="flex-1 h-px bg-surface-border" />
                 </div>
 
-                <GoogleSignInButton redirectTo="/inbox" onError={setError} />
+                <GoogleSignInButton redirectTo={next} onError={setError} />
 
                 <p className="mt-8 text-center text-sm text-ink-soft">
-                    Don&apos;t have an account? <Link href="/register" className="text-brand-600 hover:text-brand-700 font-medium hover:underline">Create one</Link>
+                    Don&apos;t have an account? <Link href={withNext('/register', searchParams.get('next'))} className="text-brand-600 hover:text-brand-700 font-medium hover:underline">Create one</Link>
                 </p>
             </div>
         </div>

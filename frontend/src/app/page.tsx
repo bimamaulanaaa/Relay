@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Fraunces, Hanken_Grotesk } from 'next/font/google';
 import ThemeToggle from '@/components/ThemeToggle';
+import { checkoutDestination, withNext } from '@/lib/nextPath';
 
 // Public marketing homepage for Relay — the app's front door (/), kept separate
 // from the authenticated app so visitors (and Google's OAuth branding review)
@@ -44,19 +45,19 @@ const steps = [
 // payment-gateway review.
 const plans = [
     {
-        name: 'Starter', price: 'Rp 0', period: '/month',
+        id: 'starter', name: 'Starter', price: 'Rp 0', period: '/month',
         tagline: 'Try Relay with your personal WhatsApp.',
         features: ['1 WhatsApp number', '1 AI agent', '100 conversations / month'],
         featured: false,
     },
     {
-        name: 'Pro', price: 'Rp 19.000', period: '/month',
+        id: 'pro', name: 'Pro', price: 'Rp 19.000', period: '/month',
         tagline: 'For small businesses running 1–3 numbers.',
         features: ['3 WhatsApp numbers', '5 AI agents', '2,000 conversations / month', 'Voice cloning', 'Tools & Google integrations'],
         featured: true,
     },
     {
-        name: 'Business', price: 'Rp 49.000', period: '/month',
+        id: 'business', name: 'Business', price: 'Rp 49.000', period: '/month',
         tagline: 'For teams and multiple locations.',
         features: ['Unlimited WhatsApp numbers', 'Unlimited AI agents', 'Unlimited conversations', 'Everything in Pro'],
         featured: false,
@@ -212,8 +213,11 @@ export default function Home() {
                                     </li>
                                 ))}
                             </ul>
-                            <Link href="/register" className={`text-center px-6 py-3 rounded-full font-semibold transition-colors ${p.featured ? 'bg-brand-500 hover:bg-brand-600 text-white shadow-soft' : 'bg-surface border border-surface-border hover:bg-surface-muted text-ink'}`}>
-                                {p.price === 'Rp 0' ? 'Start free' : `Choose ${p.name}`}
+                            <Link
+                                href={p.id === 'starter' ? '/register' : withNext('/login', checkoutDestination(p.id))}
+                                className={`text-center px-6 py-3 rounded-full font-semibold transition-colors ${p.featured ? 'bg-brand-500 hover:bg-brand-600 text-white shadow-soft' : 'bg-surface border border-surface-border hover:bg-surface-muted text-ink'}`}
+                            >
+                                {p.id === 'starter' ? 'Start free' : `Choose ${p.name}`}
                             </Link>
                         </div>
                     ))}

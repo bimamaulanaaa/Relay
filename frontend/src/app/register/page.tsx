@@ -1,7 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import zxcvbn from 'zxcvbn';
 import {
@@ -13,6 +13,7 @@ import {
 import { auth } from '@/lib/firebase';
 import ThemeToggle from '@/components/ThemeToggle';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
+import { safeNext, withNext } from '@/lib/nextPath';
 
 // Password rules enforced client-side (Firebase itself accepts anything ≥6).
 // The zxcvbn score adds a second dimension: even a rule-compliant password
@@ -28,8 +29,20 @@ const strengthMeta = [
     { label: 'Very strong',  color: 'bg-emerald-600',text: 'text-emerald-700' },
 ];
 
-export default function Register() {
+// useSearchParams() opts this page out of static generation; Next.js requires a
+// Suspense boundary around it during the build's page-info pass.
+export default function RegisterPage() {
+    return (
+        <Suspense fallback={null}>
+            <Register />
+        </Suspense>
+    );
+}
+
+function Register() {
     const router = useRouter();
+    // Preserved when arriving from a pricing CTA, so signup can land on checkout.
+    const searchParams = useSearchParams();
     const [name, setName] = useState('');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
@@ -72,7 +85,7 @@ export default function Register() {
             // navigating away — the hard gate on the backend would reject
             // them anyway, but signing out makes the UX explicit.
             await signOut(auth);
-            router.push(`/verify-email?email=${encodeURIComponent(email.trim())}`);
+            router.push(withNext(`/verify-email?email=${encodeURIComponent(email.trim())}`, searchParams?.get('next')));
         } catch (err: any) {
             const code: string = err?.code || '';
             const msg =
@@ -187,10 +200,10 @@ export default function Register() {
                     <div className="flex-1 h-px bg-surface-border" />
                 </div>
 
-                <GoogleSignInButton redirectTo="/onboarding" onError={setError} />
+                <GoogleSignInButton redirectTo={safeNext(searchParams?.get('next'), '/onboarding')} onError={setError} />
 
                 <p className="mt-8 text-center text-sm text-ink-soft">
-                    Already have an account? <Link href="/login" className="text-brand-600 hover:text-brand-700 font-medium hover:underline">Sign In</Link>
+                    Already have an account? <Link href={withNext('/login', searchParams?.get('next'))} className="text-brand-600 hover:text-brand-700 font-medium hover:underline">Sign In</Link>
                 </p>
             </div>
         </div>
