@@ -1255,31 +1255,22 @@ export default function Agents() {
                                                 : 'Save your agent first, then come back here to connect these securely.'}
                                         </p>
 
+                                        {/* Connect buttons are hidden while tool integrations are
+                                            still being finished — we still show what the wizard
+                                            suggested so the operator knows what's coming. */}
                                         {suggestedIntegrations.length > 0 && (
-                                            <div className="flex flex-wrap gap-2 mt-4">
-                                                {suggestedIntegrations.map(id => (
-                                                    <div key={id} className="flex items-center gap-1.5 bg-surface border border-surface-border rounded-xl pl-1.5 pr-1 py-1 shadow-soft">
-                                                        <button
-                                                            type="button"
-                                                            disabled={!currentAgent}
-                                                            onClick={() => openSuggestedIntegration(id)}
-                                                            className="flex items-center gap-2 px-2.5 py-1.5 text-xs font-bold text-ink hover:text-brand-600 disabled:text-ink-faint disabled:cursor-not-allowed transition-colors"
-                                                        >
+                                            <div className="mt-4">
+                                                <div className="flex flex-wrap gap-2">
+                                                    {suggestedIntegrations.map(id => (
+                                                        <span key={id} className="flex items-center gap-2 px-2.5 py-1.5 bg-surface border border-surface-border rounded-xl text-xs font-bold text-ink-soft shadow-soft">
                                                             {id === 'HTTP_REQUEST'
                                                                 ? <Globe className="w-4 h-4" />
                                                                 : <BrandLogo providerId={id} className="w-4 h-4" />}
-                                                            Connect {INTEGRATION_LABELS[id] || id}
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => dismissSuggestion(id)}
-                                                            title="Dismiss"
-                                                            className="p-1 text-ink-faint hover:text-ink hover:bg-surface-muted rounded-lg transition-colors"
-                                                        >
-                                                            <X className="w-3.5 h-3.5" />
-                                                        </button>
-                                                    </div>
-                                                ))}
+                                                            {INTEGRATION_LABELS[id] || id}
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                                <p className="text-xs text-ink-faint font-medium mt-2">Tool integrations are coming soon.</p>
                                             </div>
                                         )}
 
@@ -1594,17 +1585,19 @@ export default function Agents() {
                             <div className="bg-surface border border-surface-border rounded-3xl shadow-soft p-8 space-y-6">
                                 <div className="flex items-center justify-between border-b border-surface-border pb-4">
                                     <h2 className="text-xl font-bold text-ink">Tools (Integrations)</h2>
-                                    <button type="button" onClick={openProviderGallery} className="px-4 py-2 bg-brand-600 hover:bg-brand-500 text-white text-xs font-bold rounded-xl transition-all active:scale-95 flex items-center">
-                                        <Plus className="w-4 h-4 mr-1" /> Add Tool
-                                    </button>
+                                    {/* Adding new tools is paused while the integrations work is finished.
+                                        Tools an agent already has stay listed and keep working. */}
+                                    <span className="px-3 py-1.5 bg-surface-muted border border-surface-border text-ink-soft text-xs font-bold rounded-xl">
+                                        Coming soon
+                                    </span>
                                 </div>
-                                <p className="text-sm text-ink-soft font-medium">Give your AI the ability to call external services like Gmail, Slack, Notion, Shopify, or any HTTP API.</p>
+                                <p className="text-sm text-ink-soft font-medium">Soon your AI will be able to call external services like Gmail, Sheets, Docs and any HTTP API. We&apos;re putting the finishing touches on it.</p>
 
                                 {integrations.length === 0 ? (
                                     <div className="text-center py-8 text-ink-soft">
                                         <Globe className="w-12 h-12 mx-auto mb-3 opacity-30" />
-                                        <p className="font-medium">No tools connected yet.</p>
-                                        <p className="text-xs mt-1">Pick from Gmail, Drive, Sheets, Slack, Notion, Shopify and more.</p>
+                                        <p className="font-medium">Tool integrations are coming soon.</p>
+                                        <p className="text-xs mt-1">Gmail, Sheets, Docs and custom HTTP tools are on the way.</p>
                                     </div>
                                 ) : (
                                     <div className="space-y-3">
