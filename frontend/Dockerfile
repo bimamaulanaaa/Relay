@@ -45,12 +45,14 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 
-# Copy only what `next start` needs: the built .next dir, public assets,
-# node_modules, and package.json (for the "start" script).
-COPY --from=build /app/.next ./.next
+# Standalone output ships its own minimal server.js plus only the traced runtime
+# deps, so we don't copy node_modules at all. Static assets and public/ aren't
+# traced, so they're copied alongside it.
+COPY --from=build /app/.next/standalone ./
+COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/package.json ./package.json
 
 EXPOSE 3000
-CMD ["npm", "start"]
+ENV PORT=3000
+ENV HOSTNAME=0.0.0.0
+CMD ["node", "server.js"]

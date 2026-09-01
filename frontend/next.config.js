@@ -30,6 +30,11 @@ const remotePatterns = [
 ];
 
 const nextConfig = {
+    // Trace only the files the server actually needs at runtime. Without this the
+    // Docker runtime stage has to copy the whole node_modules (dev deps included),
+    // which made the web image 1.2 GB — big enough that a week of deploys filled
+    // the box's 20 GB disk.
+    output: 'standalone',
     images: {
         remotePatterns,
     },
