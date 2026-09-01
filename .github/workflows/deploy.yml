@@ -22,7 +22,7 @@ env:
   # these is fine); the security boundary is the "authorized domains" list in
   # the Firebase console, not keeping these strings secret.
   NEXT_PUBLIC_FIREBASE_API_KEY:             AIzaSyDoG2j7nfZ5Q2JMLN3ToFoQGfozSaLv0pU
-  NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN:         relay-staging-28235.firebaseapp.com
+  NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN:         relayai.solutions
   NEXT_PUBLIC_FIREBASE_PROJECT_ID:          relay-staging-28235
   NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET:      relay-staging-28235.firebasestorage.app
   NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: "916328939296"
@@ -92,20 +92,15 @@ jobs:
   deploy:
     name: Deploy on box
     needs: build-and-push
-    # Runs on the self-hosted runner INSTALLED ON THE EC2 BOX. That runner holds
-    # an outbound connection to GitHub, so nothing connects IN — the security
-    # group has no public :22 rule. The deploy runs locally on the box, so it
-    # needs no AWS creds and no GHCR token (the runner's user is already
-    # `docker login`ed to GHCR). See deploy/README.md.
+    # Runs on the self-hosted runner INSTALLED ON THE BOX (Tencent Cloud VPS,
+    # Tokyo). The runner holds an outbound connection to GitHub, so nothing has
+    # to connect IN and no inbound SSH rule is needed for deploys. The rollout
+    # runs locally on the box, so it needs no cloud credentials and no GHCR token
+    # (the deploy user is already `docker login`ed to GHCR). See deploy/README.md.
     #
     # `runs-on: self-hosted` matches this repo's single self-hosted runner. If you
     # ever add a second self-hosted runner to this repo, give this one a unique
     # label and switch to `runs-on: [self-hosted, <label>]`.
-    #
-    # Why not CI-pushes-over-SSH/SSM: the AWS Learner account denies all IAM
-    # writes (CreateUser/CreateRole/AttachPolicy), so CI can't be given any AWS
-    # identity; and SSH-from-CI is what forced port 22 open. An in-box runner
-    # sidesteps both.
     runs-on: self-hosted
     env:
       IMG_TAG: ${{ needs.build-and-push.outputs.sha }}
