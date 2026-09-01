@@ -280,6 +280,13 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 	// messages collapse into a single LLM call). The actual user text used
 	// for RAG/trigger is rebuilt from DB at fire time, so it captures every
 	// inbound message that arrived during the wait window.
+	// Plan quota: stop generating replies once the tenant has used the
+	// conversations their plan includes. Checked here, before the debouncer, so
+	// an over-quota workspace costs us no LLM calls at all.
+	if msg.Direction == "INBOUND" && aiAllowed && aiQuotaExceeded(channel.TenantID) {
+		aiAllowed = false
+	}
+
 	if msg.Direction == "INBOUND" && aiAllowed {
 		tenantID := channel.TenantID
 		channelID := channel.ID
