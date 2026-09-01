@@ -174,7 +174,7 @@ func CreateTenantSchema(tenantID string) error {
 			-- style_examples: JSON array of {"in": "...", "out": "..."} pairs
 			-- extracted from an operator's WhatsApp export. When present, the LLM
 			-- middleware injects them as few-shot examples so the agent replies
-			-- in the operator's voice. See internal/waimport for the parser.
+			-- UNUSED: kept so an existing tenant's imported data isn't destroyed.
 			style_examples JSONB DEFAULT '[]',
 			created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
 			updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP

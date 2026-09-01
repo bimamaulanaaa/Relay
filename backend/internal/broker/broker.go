@@ -324,9 +324,8 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 		SystemPrompt   string `db:"system_prompt"`
 		KnowledgeBase  string `db:"knowledge_base"`
 		Status         bool   `db:"status"`
-		StyleExamples  []byte `db:"style_examples"`
 	}
-	err := database.DB.Get(&agent, "SELECT name, system_prompt, knowledge_base, status, COALESCE(style_examples, '[]'::jsonb) AS style_examples FROM "+tenantSchema+".ai_agents WHERE id=$1", agentID)
+	err := database.DB.Get(&agent, "SELECT name, system_prompt, knowledge_base, status FROM "+tenantSchema+".ai_agents WHERE id=$1", agentID)
 	if err != nil {
 		log.Printf("[AI:%s] Failed to fetch agent %s: %v", tenantID, agentID, err)
 		return
@@ -336,12 +335,6 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 		return
 	}
 
-	// If the operator imported a WhatsApp voice for this agent, prepend a
-	// few-shot block to the system prompt so the LLM mimics their tone.
-	// Style ≠ facts — the escalation guardrail (see llm/client.go) already
-	// prevents fact invention, so the voice adds tone without inventing
-	// prices/policies.
-	agent.SystemPrompt = withVoiceBlock(agent.SystemPrompt, agent.StyleExamples)
 
 	// 2. Fetch Conversation Context (last 10 messages)
 	type DBMessage struct {
@@ -1188,10 +1181,6 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 	messages := make([]llm.Message, len(conversationHistory))
 	copy(messages, conversationHistory)
 
-	// Same voice-cloning treatment as the single-agent path: prepend the
-	// operator's WhatsApp voice examples to this specialist's persona so the
-	// reply matches their tone. See broker/voice.go for the block layout.
-	agent.SystemPrompt = withVoiceBlock(agent.SystemPrompt, agent.StyleExamples)
 
 	var finalReply string
 	for i := 0; i < 3; i++ {

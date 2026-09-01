@@ -53,7 +53,7 @@ export default function FAQ() {
             <h2>How much does it cost?</h2>
             <p>
                 There’s a free Starter plan (no card required), plus paid Pro and Business plans with higher
-                limits and premium features such as voice, tools, and integrations. You can see current
+                limits and premium features such as tools and integrations. You can see current
                 pricing and upgrade inside the app.
             </p>
 

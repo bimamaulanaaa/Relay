@@ -6,7 +6,6 @@ import api from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { toast, confirmDialog } from '@/lib/toast';
 import { Bot, Plus, Trash2, Edit2, CheckCircle2, XCircle, Calendar, FileText, Upload, X, Loader2, Info, Globe, ChevronRight, ExternalLink, BookOpen, ImageIcon, Sparkles, Send, Paperclip } from 'lucide-react';
-import VoicePanel from '@/components/VoicePanel';
 import { PROVIDERS, PROVIDER_BY_ID, applyCredTemplate, buildToolParameters, scopesForProvider, type ProviderDef, type ProviderAction } from '@/lib/integrationProviders';
 import BrandLogo from '@/components/BrandLogo';
 import ExpandableTextarea from '@/components/ExpandableTextarea';
@@ -1577,9 +1576,6 @@ export default function Agents() {
                                     )}
                                 </div>
                             </div>
-
-                            {/* Voice — few-shot examples from a WhatsApp export */}
-                            <VoicePanel agentId={currentAgent?.id || null} />
 
                             {/* Integrations — HTTP Request Tools */}
                             <div className="bg-surface border border-surface-border rounded-3xl shadow-soft p-8 space-y-6">

@@ -429,7 +429,6 @@ type Plan = {
     max_agents: number;
     max_conversations_monthly: number;
     max_team_seats: number;
-    voice: boolean;
     http_tools: boolean;
     google_integrations: boolean;
     orchestration: boolean;
@@ -566,7 +565,6 @@ function BillingTab({ autoCheckout }: { autoCheckout?: string | null }) {
                                 <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0" /> {formatLimit(p.max_wa_numbers)} WhatsApp number{p.max_wa_numbers === 1 ? '' : 's'}</li>
                                 <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0" /> {formatLimit(p.max_agents)} AI agent{p.max_agents === 1 ? '' : 's'}</li>
                                 <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0" /> {formatLimit(p.max_conversations_monthly)} conversations/mo</li>
-                                <li className="flex items-start gap-2"><Check className={'w-3.5 h-3.5 mt-0.5 shrink-0 ' + (p.voice ? 'text-emerald-500' : 'text-ink-faint')} /> Voice cloning</li>
                                 <li className="flex items-start gap-2"><Check className={'w-3.5 h-3.5 mt-0.5 shrink-0 ' + (p.http_tools ? 'text-emerald-500' : 'text-ink-faint')} /> Custom tools</li>
                                 <li className="flex items-start gap-2"><Check className={'w-3.5 h-3.5 mt-0.5 shrink-0 ' + (p.google_integrations ? 'text-emerald-500' : 'text-ink-faint')} /> Google Workspace integrations</li>
                                 <li className="flex items-start gap-2"><Check className={'w-3.5 h-3.5 mt-0.5 shrink-0 ' + (p.orchestration ? 'text-emerald-500' : 'text-ink-faint')} /> Orchestration mode</li>

@@ -108,10 +108,6 @@ func main() {
 		agentsGroup.POST("/:id/integrations", agentsHandler.CreateIntegration)
 		agentsGroup.DELETE("/:id/integrations/:integrationId", agentsHandler.DeleteIntegration)
 
-		// Voice cloning from a WhatsApp export.
-		agentsGroup.GET("/:id/voice", agentsHandler.VoiceStatus)
-		agentsGroup.POST("/:id/voice/import", agentsHandler.ImportVoice)
-		agentsGroup.DELETE("/:id/voice", agentsHandler.DeleteVoice)
 
 		knowledgeHandler := knowledge.NewHandler()
 		agentsGroup.POST("/:id/documents", knowledgeHandler.UploadDocument)

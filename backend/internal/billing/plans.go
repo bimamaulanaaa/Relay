@@ -8,8 +8,8 @@
 // The three-tier ladder:
 //
 //   starter  — free, 1 number / 1 agent / 100 conv, no premium features
-//   pro      — Rp 150k/mo, 3 / 5 / 2000, voice + tools + integrations
-//   business — Rp 490k/mo, unlimited on everything
+//   pro      — Rp 19k/mo, 3 / 5 / 2000, tools + integrations
+//   business — Rp 49k/mo, unlimited on everything
 //
 // `Unlimited` is encoded as -1 in the int fields so callers can do a simple
 // `if limit >= 0 && count >= limit { block }` check.
@@ -52,7 +52,6 @@ type Plan struct {
 	MaxTeamSeats            int `json:"max_team_seats"`
 
 	// Feature flags — presence of the feature at all, independent of limits.
-	Voice               bool `json:"voice"`
 	HTTPTools           bool `json:"http_tools"`
 	GoogleIntegrations  bool `json:"google_integrations"`
 	Orchestration       bool `json:"orchestration"`
@@ -73,7 +72,6 @@ var Catalog = []Plan{
 		MaxAgents:               1,
 		MaxConversationsMonthly: 100,
 		MaxTeamSeats:            1,
-		Voice:                   false,
 		HTTPTools:               false,
 		GoogleIntegrations:      false,
 		Orchestration:           false,
@@ -87,7 +85,6 @@ var Catalog = []Plan{
 		MaxAgents:               5,
 		MaxConversationsMonthly: 2000,
 		MaxTeamSeats:            5,
-		Voice:                   true,
 		HTTPTools:               true,
 		GoogleIntegrations:      true,
 		Orchestration:           true,
@@ -102,7 +99,6 @@ var Catalog = []Plan{
 		MaxAgents:               Unlimited,
 		MaxConversationsMonthly: Unlimited,
 		MaxTeamSeats:            Unlimited,
-		Voice:                   true,
 		HTTPTools:               true,
 		GoogleIntegrations:      true,
 		Orchestration:           true,
