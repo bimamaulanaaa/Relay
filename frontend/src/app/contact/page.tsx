@@ -5,7 +5,7 @@ const EMAIL = 'bimamaulana063@gmail.com';
 const PHONE_DISPLAY = '+62 851-3563-7931';
 const PHONE_E164 = '+6285135637931';
 const WHATSAPP = '6285135637931';
-const ADDRESS = 'Jl. Cilenggang II, Cilenggang, Kec. Serpong, Kota Tangerang Selatan, Banten 15310';
+const ADDRESS = 'Jl. Suka Makmur No. 30 LK V';
 const LAST_UPDATED = '24 July 2026';
 
 export const metadata: Metadata = {
