@@ -22,7 +22,7 @@ env:
   # these is fine); the security boundary is the "authorized domains" list in
   # the Firebase console, not keeping these strings secret.
   NEXT_PUBLIC_FIREBASE_API_KEY:             AIzaSyDoG2j7nfZ5Q2JMLN3ToFoQGfozSaLv0pU
-  NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN:         relayai.solutions
+  NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN:         relay-staging-28235.firebaseapp.com
   NEXT_PUBLIC_FIREBASE_PROJECT_ID:          relay-staging-28235
   NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET:      relay-staging-28235.firebasestorage.app
   NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: "916328939296"
