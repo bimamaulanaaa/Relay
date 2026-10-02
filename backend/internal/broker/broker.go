@@ -560,6 +560,14 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 		return
 	}
 
+	// Convert once, before both the send and the insert, so the inbox shows
+	// exactly what the customer received.
+	finalReply = formatForWhatsApp(finalReply)
+	if finalReply == "" {
+		log.Printf("[AI:%s] Reply for conv %s was empty after WhatsApp formatting", tenantID, convID)
+		return
+	}
+
 	log.Printf("[AI:%s] LLM Reply Generated for conv %s: %s", tenantID, convID, finalReply)
 
 	// 5. Send Auto-Reply
@@ -1278,6 +1286,14 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 }
 
 func sendOrchestrationReply(tenantID, tenantSchema, convID, channelID, customerPhone, channelType, agentID, agentName, reply string) {
+	// Convert once, before both the send and the insert, so the inbox shows
+	// exactly what the customer received.
+	reply = formatForWhatsApp(reply)
+	if reply == "" {
+		log.Printf("[Orchestrator:%s] Reply for conv %s was empty after WhatsApp formatting", tenantID, convID)
+		return
+	}
+
 	// Broadcast typing indicator
 	typingPayload, _ := json.Marshal(map[string]interface{}{
 		"type":            "typing",

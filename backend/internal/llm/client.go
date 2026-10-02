@@ -93,6 +93,12 @@ NEGATIVE RULES — never, under any circumstances:
 If the question CAN be answered from the Knowledge Base, answer it directly and helpfully. Otherwise, call escalate_to_human and produce no text whatsoever.
 `
 
+// whatsappFormatRules asks for WhatsApp markup up front. The broker still
+// converts any Markdown that slips through before sending, but a reply the
+// model formatted correctly itself reads more naturally than a converted one.
+const whatsappFormatRules = `=== MESSAGE FORMAT ===
+You are writing a WhatsApp message, and WhatsApp does not render Markdown. For bold use *single asterisks* (never **double**), for italic use _underscores_. Do not use Markdown headings (#), tables, or [text](url) link syntax — write a plain URL instead.`
+
 const escalationRulesReminder = `REMINDER: For any account-specific question (order status, refunds, billing) or any question outside your Knowledge Base, call escalate_to_human and produce no text. Do not offer email addresses, phone numbers, or alternative channels — the system handles the handoff silently.`
 
 func (c *Client) GenerateReply(systemPrompt, knowledgeBase string, conversationHistory []Message, tools []Tool, skipFallback ...bool) (Message, error) {
@@ -117,7 +123,10 @@ func (c *Client) GenerateReply(systemPrompt, knowledgeBase string, conversationH
 	if knowledgeBase != "" {
 		fullSystemPrompt += "\n\n=== KNOWLEDGE BASE ===\n" + knowledgeBase
 	}
+	// The same flag marks a customer-facing reply (router and wizard skip it),
+	// which is exactly when the output lands in a WhatsApp chat.
 	if addFallback {
+		fullSystemPrompt += "\n\n" + whatsappFormatRules
 		fullSystemPrompt += "\n\n" + escalationRulesReminder
 	}
 

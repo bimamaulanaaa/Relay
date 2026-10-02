@@ -129,7 +129,10 @@ func executeSendImageTool(
 	// in the DB is already relative (e.g. "uploads/agent-images/<...>.png"),
 	// so prefix it with "/" to get the URL form the gateway expects.
 	mediaURL := "/" + img.FilePath
-	if err := SendOutboundWA(customerPhone, args.Text, mediaURL, deviceID); err != nil {
+	// The caption is LLM-written too, so it gets the same Markdown cleanup as
+	// a text reply; the converted text is what gets stored and broadcast below.
+	caption := formatForWhatsApp(args.Text)
+	if err := SendOutboundWA(customerPhone, caption, mediaURL, deviceID); err != nil {
 		log.Printf("[AI:%s] send_image: SendOutboundWA failed: %v", tenantID, err)
 		return fmt.Sprintf(`{"sent": false, "error": %q}`, err.Error())
 	}
@@ -139,10 +142,10 @@ func executeSendImageTool(
 	_, _ = database.DB.Exec(
 		`INSERT INTO `+tenantSchema+`.messages (conversation_id, direction, content, msg_type, media_url, timestamp)
 		 VALUES ($1, 'OUTBOUND', $2, 'IMAGE', $3, CURRENT_TIMESTAMP)`,
-		convID, args.Text, mediaURL)
+		convID, caption, mediaURL)
 
 	// Bump conversation last_message so the inbox sort order reflects the send.
-	lastMsg := args.Text
+	lastMsg := caption
 	if lastMsg == "" {
 		lastMsg = "[image] " + img.Caption
 	}
@@ -156,7 +159,7 @@ func executeSendImageTool(
 		"tenant_id":       tenantID,
 		"conversation_id": convID,
 		"sender_name":     agentName,
-		"content":         args.Text,
+		"content":         caption,
 		"direction":       "OUTBOUND",
 		"msg_type":        "IMAGE",
 		"media_url":       mediaURL,

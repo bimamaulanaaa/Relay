@@ -9,6 +9,7 @@ import Sidebar from '@/components/Sidebar';
 import ContactPanel from '@/components/ContactPanel';
 import { Search, Info, Send, Image as ImageIcon, MessageSquare, Bot, Edit2, Paperclip, X, Play, FileText, Plus, Settings } from 'lucide-react';
 import { cn, getDisplayName } from '@/lib/utils';
+import { FormattedText } from '@/lib/formatMessage';
 
 // ───── Date Helpers ─────
 function formatDateHeader(dateStr: string): string {
@@ -564,7 +565,7 @@ export default function Inbox() {
                                                       ? "bg-brand-600 text-white shadow-lg shadow-brand-500/30" 
                                                       : "bg-surface-sunken text-ink border border-surface-border"
                                                 )}>
-                                                    {msg.content}
+                                                    <FormattedText syntax="whatsapp" text={msg.content} />
                                                 </div>
                                             )}
                                             <div className="text-[10px] mt-2 text-ink-soft font-bold uppercase tracking-widest flex items-center gap-1.5 justify-end">
