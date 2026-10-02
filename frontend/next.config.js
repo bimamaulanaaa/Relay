@@ -36,6 +36,13 @@ const nextConfig = {
     // the box's 20 GB disk.
     output: 'standalone',
     images: {
+        // The app renders plain <img> tags and never imports next/image, yet
+        // the /_next/image optimizer endpoint was still live and fetching from
+        // the hosts below. Next 14 cannot be patched against its advisories
+        // (unauthenticated RCE via AVIF, DoS, unbounded disk cache) — those are
+        // fixed only in 15.5.x — so switch the optimizer off: zero visual change,
+        // and the endpoint stops being attack surface.
+        unoptimized: true,
         remotePatterns,
     },
 };
