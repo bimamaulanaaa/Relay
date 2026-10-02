@@ -21,8 +21,8 @@ It features a cutting-edge GoWA integration for WhatsApp Web (Unofficial) connec
 ## 🛠 Tech Stack
 
 ### Frontend
-- Next.js 14
-- React
+- Next.js 15
+- React 19
 - Tailwind CSS
 - Lucide Icons (for UI components)
 

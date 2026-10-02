@@ -35,13 +35,25 @@ const nextConfig = {
     // which made the web image 1.2 GB — big enough that a week of deploys filled
     // the box's 20 GB disk.
     output: 'standalone',
+    experimental: {
+        // Every route is dynamic (the root layout reads the language cookie), and
+        // Next 15 dropped the client router cache for dynamic pages from 30s to
+        // 0 — so each sidebar click waited on a fresh server round trip with no
+        // feedback, even for a page left seconds ago. Restore Next 14's 30s.
+        staleTimes: { dynamic: 30 },
+    },
+    // Next 15 guesses the tracing root from lockfiles in parent directories. A
+    // stray package-lock.json above frontend/ would move server.js to
+    // .next/standalone/<dir>/server.js and break the Dockerfile's `node server.js`,
+    // so pin the root to this directory, as Next 14 did.
+    outputFileTracingRoot: __dirname,
     images: {
         // The app renders plain <img> tags and never imports next/image, yet
         // the /_next/image optimizer endpoint was still live and fetching from
-        // the hosts below. Next 14 cannot be patched against its advisories
-        // (unauthenticated RCE via AVIF, DoS, unbounded disk cache) — those are
-        // fixed only in 15.5.x — so switch the optimizer off: zero visual change,
-        // and the endpoint stops being attack surface.
+        // the hosts below. It was switched off on Next 14, which could not be
+        // patched against the optimizer advisories (RCE via AVIF, DoS, unbounded
+        // disk cache). 15.5.x fixes those, but the optimizer stays off: nothing
+        // uses it, so the endpoint would only be attack surface. Zero visual change.
         unoptimized: true,
         remotePatterns,
     },

@@ -8,8 +8,8 @@ import type { ClientMessages, Formatters, Namespace, Translator } from './types'
 // Importing next/headers here keeps this module out of client bundles; client
 // components use '@/lib/i18n/client' instead.
 //
-// These are async even though Next 14's cookies()/headers() are synchronous, so
-// call sites survive the move to Next 15 where both return promises.
+// In Next 15 cookies() and headers() return promises, so every helper that
+// resolves the locale is async and must be awaited by its callers.
 
 // The server reads the full dictionaries directly. id is typed against en, so
 // a missing id key does not compile; the en fallback is a safety net for keys
@@ -36,9 +36,9 @@ const clientMessages: Record<Locale, ClientMessages> = {
 // Order: an explicit choice (cookie) beats what the browser advertises, and a
 // visitor we know nothing about gets Indonesian.
 export async function getLocale(): Promise<Locale> {
-    const fromCookie = cookies().get(LOCALE_COOKIE)?.value;
+    const fromCookie = (await cookies()).get(LOCALE_COOKIE)?.value;
     if (isLocale(fromCookie)) return fromCookie;
-    const acceptLanguage = headers().get('accept-language');
+    const acceptLanguage = (await headers()).get('accept-language');
     return acceptLanguage ? localeFromAcceptLanguage(acceptLanguage) : DEFAULT_LOCALE;
 }
 
