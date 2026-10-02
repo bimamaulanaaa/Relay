@@ -19,7 +19,7 @@ export default function BillingFailed() {
                 </p>
                 <div className="flex gap-3 justify-center">
                     <Link
-                        href="/settings"
+                        href="/billing"
                         className="py-2.5 px-6 bg-brand-500 hover:bg-brand-600 text-white font-semibold rounded-lg shadow-soft transition-colors"
                     >
                         Try again

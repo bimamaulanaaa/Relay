@@ -29,6 +29,7 @@ export function withNext(path: string, next: string | null | undefined): string 
 }
 
 // Where a plan's "Choose <plan>" button should send an unauthenticated visitor.
+// /billing auto-starts that plan's checkout once the visitor is signed in.
 export function checkoutDestination(planId: string): string {
-    return `/settings?tab=billing&checkout=${encodeURIComponent(planId)}`;
+    return `/billing?checkout=${encodeURIComponent(planId)}`;
 }
