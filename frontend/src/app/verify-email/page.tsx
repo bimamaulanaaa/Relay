@@ -6,10 +6,13 @@ import { useSearchParams } from 'next/navigation';
 import { withNext } from '@/lib/nextPath';
 import { Mail } from 'lucide-react';
 import ThemeToggle from '@/components/ThemeToggle';
+import LanguageSwitcher from '@/components/LanguageSwitcher';
+import { useT } from '@/lib/i18n/client';
 
 function VerifyEmailBody() {
     const params = useSearchParams();
-    const email = params.get('email') || 'your email';
+    const t = useT('auth');
+    const email = params.get('email') || t('verify.yourEmail');
     const reason = params.get('reason');
 
     return (
@@ -18,37 +21,40 @@ function VerifyEmailBody() {
                 <Mail className="w-7 h-7" />
             </div>
             <h2 className="text-2xl font-semibold text-ink mb-2">
-                {reason === 'required' ? 'Verify your email' : 'Check your inbox'}
+                {reason === 'required' ? t('verify.requiredTitle') : t('verify.sentTitle')}
             </h2>
             <p className="text-ink-soft text-sm leading-relaxed mb-6">
-                {reason === 'required' ? (
-                    <>You need to verify your email before you can use Relay. Open the link we sent you and click the button inside.</>
-                ) : (
-                    <>We sent a verification link to <span className="font-semibold text-ink">{email}</span>. Click the link inside to activate your Relay account, then come back and sign in.</>
-                )}
+                {reason === 'required'
+                    ? t('verify.requiredBody')
+                    : t.rich('verify.sentBody', {
+                        email,
+                        b: chunks => <span className="font-semibold text-ink">{chunks}</span>,
+                    })}
             </p>
             <div className="text-xs text-ink-soft space-y-1 mb-6">
-                <p>Didn&apos;t get it? Check your spam folder.</p>
-                <p>Still nothing? Sign in and use the &quot;Resend verification email&quot; link.</p>
+                <p>{t('verify.spamHint')}</p>
+                <p>{t('verify.resendHint', { action: t('login.resendVerification') })}</p>
             </div>
             <Link
                 href={withNext('/login', params.get('next'))}
                 className="inline-block py-2.5 px-6 bg-brand-500 hover:bg-brand-600 text-white font-semibold rounded-lg shadow-soft transition-colors"
             >
-                Go to Sign In
+                {t('verify.goToSignIn')}
             </Link>
         </div>
     );
 }
 
 export default function VerifyEmail() {
+    const tc = useT('common');
     return (
         <div className="min-h-screen flex items-center justify-center p-4 bg-surface-muted relative">
-            <div className="absolute top-4 right-4">
+            <div className="absolute top-4 right-4 flex items-center gap-2">
+                <LanguageSwitcher />
                 <ThemeToggle />
             </div>
             {/* useSearchParams needs a Suspense boundary in the app router. */}
-            <Suspense fallback={<div className="text-ink-soft">Loading…</div>}>
+            <Suspense fallback={<div className="text-ink-soft">{tc('status.loading')}</div>}>
                 <VerifyEmailBody />
             </Suspense>
         </div>

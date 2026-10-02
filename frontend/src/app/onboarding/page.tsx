@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import {
     Sparkles, ArrowRight, ArrowLeft, QrCode, Phone, MessageSquare, Bot,
@@ -9,13 +9,16 @@ import {
 } from 'lucide-react';
 import api from '@/lib/api';
 import ThemeToggle from '@/components/ThemeToggle';
+import LanguageSwitcher from '@/components/LanguageSwitcher';
 import { toast, confirmDialog } from '@/lib/toast';
 import {
-    AGENT_TEMPLATES, getTemplate, defaultAgentName,
+    AGENT_TEMPLATES, getTemplate, defaultAgentName, choiceLabel,
     type AgentTemplate,
 } from '@/lib/agentTemplates';
 import { FormattedText } from '@/lib/formatMessage';
 import { INTEGRATIONS_ENABLED } from '@/lib/features';
+import { useT } from '@/lib/i18n/client';
+import type { TKey } from '@/lib/i18n/types';
 
 type Step = 'welcome' | 'template' | 'questions' | 'connect' | 'test' | 'done';
 
@@ -38,7 +41,23 @@ function loadPersisted(): Record<string, any> {
     }
 }
 
-const LANGUAGES = ['Bahasa Indonesia', 'English', 'Auto (match the customer)'];
+// `value` is persisted and written into the agent's instructions (see
+// applyLanguage), so it stays English; only the button label is translated.
+const LANGUAGES = [
+    { value: 'Bahasa Indonesia', labelKey: 'method.languages.indonesian' },
+    { value: 'English', labelKey: 'method.languages.english' },
+    { value: 'Auto (match the customer)', labelKey: 'method.languages.auto' },
+] as const;
+
+// questions.title needs the role as a noun that reads mid-sentence ("your
+// customer support"), which template names such as "Custom" don't give. The rest
+// of the template copy comes from lib/agentTemplates.ts, already translated.
+const ROLE_KEYS: Record<string, TKey<'onboarding'>> = {
+    support: 'questions.roles.support',
+    sales: 'questions.roles.sales',
+    receptionist: 'questions.roles.receptionist',
+    custom: 'questions.roles.custom',
+};
 
 // Bake the operator's chosen reply language into the agent's system prompt so
 // the AI answers in it regardless of what language the customer writes in.
@@ -51,6 +70,7 @@ function applyLanguage(prompt: string, language: string): string {
 
 export default function Onboarding() {
     const router = useRouter();
+    const t = useT('onboarding');
     const [persisted] = useState(loadPersisted);
     const [step, setStep] = useState<Step>(persisted.step || 'welcome');
 
@@ -61,7 +81,7 @@ export default function Onboarding() {
     // Template state
     const [templateId, setTemplateId] = useState<string | null>(persisted.templateId ?? null);
     const [answers, setAnswers] = useState<Record<string, string>>(persisted.answers ?? {});
-    const [language, setLanguage] = useState<string>(persisted.language ?? LANGUAGES[0]);
+    const [language, setLanguage] = useState<string>(persisted.language ?? LANGUAGES[0].value);
     const [savingAgent, setSavingAgent] = useState(false);
     const [agentId, setAgentId] = useState<string | null>(persisted.agentId ?? null);
 
@@ -137,10 +157,10 @@ export default function Onboarding() {
                 status: true,
             });
             setAgentId(res.data.id);
-            toast.success('Agent created.');
+            toast.success(t('toast.agentCreated'));
             setStep('connect');
         } catch (err) {
-            toast.error('Failed to create agent. You can edit it later.');
+            toast.error(t('errors.createAgent'));
         } finally {
             setSavingAgent(false);
         }
@@ -161,7 +181,7 @@ export default function Onboarding() {
         setSavingAgent(true);
         try {
             const res = await api.post('/agents/', {
-                name: draft.name || 'My Assistant',
+                name: draft.name || t('builder.defaultAgentName'),
                 description: draft.description || '',
                 system_prompt: applyLanguage(draft.system_prompt || '', language),
                 knowledge_base: draft.knowledge_base || '',
@@ -188,13 +208,13 @@ export default function Onboarding() {
                     }
                 } catch (e) {
                     console.error('Failed to upload attachment', att.file.name, e);
-                    toast.error(`Could not upload ${att.file.name}`);
+                    toast.error(t('toast.uploadFailed', { name: att.file.name }));
                 }
             }
-            toast.success('Agent created.');
+            toast.success(t('toast.agentCreated'));
             setStep('connect');
         } catch (err) {
-            toast.error('Failed to create agent. You can edit it later.');
+            toast.error(t('errors.createAgent'));
         } finally {
             setSavingAgent(false);
         }
@@ -203,12 +223,12 @@ export default function Onboarding() {
     // ───── Step 4 → request a QR and poll connection ─────
     const startWaConnect = async () => {
         try {
-            const res = await api.get('/channels/whatsapp/qr?channel_name=' + encodeURIComponent('My WhatsApp'));
+            const res = await api.get('/channels/whatsapp/qr?channel_name=' + encodeURIComponent(t('connect.defaultChannelName')));
             setQrLink(res.data.qr);
             setDeviceId(res.data.device_id);
         } catch (err: any) {
             if (err?.__handled || err?.response?.status === 402) return; // plan-gate toast already shown
-            toast.error('Could not get a QR code. Backend might be down.');
+            toast.error(t('errors.qr'));
         }
     };
 
@@ -240,7 +260,7 @@ export default function Onboarding() {
             const channels: any[] = tenants.data || [];
             const channel = channels.find(c => c.device_id === deviceId);
             if (!channel) {
-                toast.error('Channel not found yet — give it a moment and retry.');
+                toast.error(t('errors.channelNotFound'));
                 return null;
             }
             setChannelId(channel.id);
@@ -256,7 +276,7 @@ export default function Onboarding() {
             ]);
             return channel.id;
         } catch (err) {
-            toast.error('Failed to save channel settings. Try again.');
+            toast.error(t('errors.saveChannel'));
             return null;
         }
     };
@@ -287,12 +307,12 @@ export default function Onboarding() {
 
     const handleStartTest = async () => {
         if (normalizePhone(fallbackNumber).length < 8) {
-            toast.error('Enter a Human Fallback number first — the AI needs someone to escalate to.');
+            toast.error(t('errors.fallbackRequired'));
             return;
         }
         const cleaned = normalizePhone(testNumber);
         if (!cleaned || cleaned.length < 8) {
-            toast.error('Enter a valid WhatsApp number including the country code, e.g. 6281234567890.');
+            toast.error(t('errors.invalidTestNumber'));
             return;
         }
         const cid = await linkAgentToChannel(cleaned);
@@ -315,36 +335,36 @@ export default function Onboarding() {
     // Item 12: skip the test entirely and go straight to live.
     const handleGoLiveDirect = async () => {
         if (normalizePhone(fallbackNumber).length < 8) {
-            toast.error('Enter a Human Fallback number first — the AI needs someone to escalate to.');
+            toast.error(t('errors.fallbackRequired'));
             return;
         }
         const ok = await confirmDialog({
-            title: 'Go live now?',
-            message: 'Your AI will start replying to ALL incoming messages on this WhatsApp number right away. You can switch to test mode later from channel settings.',
-            confirmLabel: 'Go live',
+            title: t('confirm.goLiveNowTitle'),
+            message: t('confirm.goLiveNowMessage'),
+            confirmLabel: t('confirm.goLive'),
             danger: true,
         });
         if (!ok) return;
         const cid = await linkAgentToChannel(null);
         if (!cid) return;
-        toast.success("You're live! 🎉");
+        toast.success(t('toast.live'));
         clearPersisted();
         router.push('/inbox');
     };
 
     const handleGoLive = async () => {
         const ok = await confirmDialog({
-            title: 'Go live?',
-            message: 'Your AI will start replying to ALL incoming messages on this WhatsApp number. You can switch back to test mode any time from channel settings.',
-            confirmLabel: 'Go live',
+            title: t('confirm.goLiveTitle'),
+            message: t('confirm.goLiveMessage'),
+            confirmLabel: t('confirm.goLive'),
         });
         if (!ok) return;
         if (channelId) {
             try {
                 await api.put(`/tenants/channels/${channelId}/config`, { test_mode: false });
-                toast.success("You're live! 🎉");
+                toast.success(t('toast.live'));
             } catch {
-                toast.error('Failed to go live. You can toggle test mode later.');
+                toast.error(t('errors.goLive'));
                 return;
             }
         }
@@ -353,7 +373,7 @@ export default function Onboarding() {
     };
 
     const handleStayInTest = () => {
-        toast.info('Staying in test mode. You can flip to live later from channel settings.');
+        toast.info(t('toast.stayingInTest'));
         clearPersisted();
         router.push('/inbox');
     };
@@ -376,8 +396,9 @@ export default function Onboarding() {
                         onClick={handleSkip}
                         className="text-xs font-medium text-ink-soft hover:text-ink px-3 py-1.5 rounded-lg hover:bg-surface transition-colors"
                     >
-                        Skip onboarding
+                        {t('header.skip')}
                     </button>
+                    <LanguageSwitcher />
                     <ThemeToggle />
                 </div>
             </div>
@@ -404,7 +425,7 @@ export default function Onboarding() {
                             onBack={() => setMethod(null)}
                             onNext={() => {
                                 if (!templateId) {
-                                    toast.info('Pick one to continue.');
+                                    toast.info(t('toast.pickTemplate'));
                                     return;
                                 }
                                 goNext();
@@ -474,13 +495,14 @@ export default function Onboarding() {
 // ────────────────────────────────────────────────────────────────────────────
 
 function ProgressBar({ step }: { step: Step }) {
+    const t = useT('onboarding');
     const idx = STEP_ORDER.indexOf(step);
     const pct = ((idx) / (STEP_ORDER.length - 1)) * 100;
     return (
         <div className="space-y-2">
             <div className="flex items-center justify-between text-xs font-medium text-ink-soft">
-                <span>Step {idx + 1} of {STEP_ORDER.length}</span>
-                <span>{Math.round(pct)}% complete</span>
+                <span>{t('progress.step', { current: idx + 1, total: STEP_ORDER.length })}</span>
+                <span>{t('progress.complete', { percent: Math.round(pct) })}</span>
             </div>
             <div className="h-1.5 bg-surface-sunken rounded-full overflow-hidden">
                 <div
@@ -493,31 +515,32 @@ function ProgressBar({ step }: { step: Step }) {
 }
 
 function Welcome({ onNext }: { onNext: () => void }) {
+    const t = useT('onboarding');
     return (
         <div className="text-center">
             <div className="w-14 h-14 rounded-2xl bg-brand-500 mx-auto mb-5 flex items-center justify-center shadow-soft">
                 <Sparkles className="w-7 h-7 text-white" />
             </div>
-            <h1 className="text-2xl font-bold text-ink mb-2 tracking-tight">Welcome to Relay</h1>
+            <h1 className="text-2xl font-bold text-ink mb-2 tracking-tight">{t('welcome.title')}</h1>
             <p className="text-ink-muted leading-relaxed mb-8">
-                Set up an AI that replies to your customers on WhatsApp. Takes about 5 minutes — no code, no jargon.
+                {t('welcome.subtitle')}
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-8 text-left">
                 <div className="p-4 rounded-xl bg-surface-muted border border-surface-border">
                     <Bot className="w-5 h-5 text-brand-600 mb-2" />
-                    <div className="text-sm font-semibold text-ink">Build your AI</div>
-                    <div className="text-xs text-ink-soft mt-0.5">Chat with us, or pick a role.</div>
+                    <div className="text-sm font-semibold text-ink">{t('welcome.buildTitle')}</div>
+                    <div className="text-xs text-ink-soft mt-0.5">{t('welcome.buildText')}</div>
                 </div>
                 <div className="p-4 rounded-xl bg-surface-muted border border-surface-border">
                     <Phone className="w-5 h-5 text-brand-600 mb-2" />
-                    <div className="text-sm font-semibold text-ink">Connect WhatsApp</div>
-                    <div className="text-xs text-ink-soft mt-0.5">Scan a QR — same as Web.</div>
+                    <div className="text-sm font-semibold text-ink">{t('welcome.connectTitle')}</div>
+                    <div className="text-xs text-ink-soft mt-0.5">{t('welcome.connectText')}</div>
                 </div>
                 <div className="p-4 rounded-xl bg-surface-muted border border-surface-border">
                     <MessageSquare className="w-5 h-5 text-brand-600 mb-2" />
-                    <div className="text-sm font-semibold text-ink">Test it live</div>
-                    <div className="text-xs text-ink-soft mt-0.5">See a real reply in seconds.</div>
+                    <div className="text-sm font-semibold text-ink">{t('welcome.testTitle')}</div>
+                    <div className="text-xs text-ink-soft mt-0.5">{t('welcome.testText')}</div>
                 </div>
             </div>
 
@@ -525,7 +548,7 @@ function Welcome({ onNext }: { onNext: () => void }) {
                 onClick={onNext}
                 className="px-6 py-3 bg-brand-500 hover:bg-brand-600 text-white font-semibold rounded-xl shadow-soft transition-colors inline-flex items-center gap-2"
             >
-                Let's go
+                {t('welcome.start')}
                 <ArrowRight className="w-4 h-4" />
             </button>
         </div>
@@ -540,27 +563,29 @@ function MethodChooser({
     language: string;
     setLanguage: (l: string) => void;
 }) {
+    const t = useT('onboarding');
+    const tc = useT('common');
     return (
         <div>
-            <h2 className="text-xl font-bold text-ink tracking-tight mb-1">How do you want to build your AI?</h2>
-            <p className="text-sm text-ink-soft mb-4">Chat with our assistant, or pick a ready-made role and fill in a short form.</p>
+            <h2 className="text-xl font-bold text-ink tracking-tight mb-1">{t('method.title')}</h2>
+            <p className="text-sm text-ink-soft mb-4">{t('method.subtitle')}</p>
 
             <div className="mb-6 p-4 rounded-xl bg-surface-muted border border-surface-border">
-                <label className="block text-sm font-semibold text-ink mb-2">What language should your AI reply in?</label>
+                <label className="block text-sm font-semibold text-ink mb-2">{t('method.languageLabel')}</label>
                 <div className="flex flex-wrap gap-2">
                     {LANGUAGES.map(l => (
                         <button
-                            key={l}
+                            key={l.value}
                             type="button"
-                            onClick={() => setLanguage(l)}
+                            onClick={() => setLanguage(l.value)}
                             className={
                                 'px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ' +
-                                (language === l
+                                (language === l.value
                                     ? 'border-brand-500 bg-brand-50 text-brand-700'
                                     : 'border-surface-border bg-surface text-ink-muted hover:bg-surface-muted')
                             }
                         >
-                            {l}
+                            {t(l.labelKey)}
                         </button>
                     ))}
                 </div>
@@ -575,10 +600,10 @@ function MethodChooser({
                         <Sparkles className="w-5 h-5" />
                     </div>
                     <div className="text-sm font-semibold text-ink flex items-center gap-2">
-                        Build with AI
-                        <span className="text-[10px] font-bold text-brand-700 bg-brand-100 border border-brand-300 px-1.5 py-0.5 rounded uppercase tracking-wide">Recommended</span>
+                        {t('method.chatTitle')}
+                        <span className="text-[10px] font-bold text-brand-700 bg-brand-100 border border-brand-300 px-1.5 py-0.5 rounded uppercase tracking-wide">{t('method.recommended')}</span>
                     </div>
-                    <div className="text-xs text-ink-soft mt-1 leading-relaxed">Answer a few questions in chat — we draft everything for you.</div>
+                    <div className="text-xs text-ink-soft mt-1 leading-relaxed">{t('method.chatText')}</div>
                 </button>
 
                 <button
@@ -588,14 +613,14 @@ function MethodChooser({
                     <div className="w-10 h-10 rounded-xl bg-surface-muted text-brand-600 ring-1 ring-surface-border flex items-center justify-center mb-3">
                         <LayoutGrid className="w-5 h-5" />
                     </div>
-                    <div className="text-sm font-semibold text-ink">Choose a template</div>
-                    <div className="text-xs text-ink-soft mt-1 leading-relaxed">Pick a role — support, sales, receptionist — and fill a short form.</div>
+                    <div className="text-sm font-semibold text-ink">{t('method.templateTitle')}</div>
+                    <div className="text-xs text-ink-soft mt-1 leading-relaxed">{t('method.templateText')}</div>
                 </button>
             </div>
 
             <div className="border-t border-surface-border -mx-8 sm:-mx-10 px-8 sm:px-10 pt-6">
                 <button onClick={onBack} className="text-sm font-medium text-ink-soft hover:text-ink inline-flex items-center gap-1">
-                    <ArrowLeft className="w-4 h-4" /> Back
+                    <ArrowLeft className="w-4 h-4" /> {tc('actions.back')}
                 </button>
             </div>
         </div>
@@ -603,9 +628,22 @@ function MethodChooser({
 }
 
 // `content` goes to the AI; `display` (when set) is the short bubble text so
-// extracted document text never lands in the visible chat.
-type BuilderMsg = { role: 'user' | 'assistant'; content: string; display?: string };
+// extracted document text never lands in the visible chat. The greeting and the
+// attachment note are rendered from the dictionary instead, so they follow the
+// UI language while the AI keeps receiving the same English history.
+type BuilderMsg = {
+    role: 'user' | 'assistant';
+    content: string;
+    display?: string;
+    greeting?: boolean;
+    attachedNames?: string[];
+};
 type WizardAttachment = { id: string; file: File; kind: 'document' | 'image'; caption: string };
+
+// The opening turn sent to the setup assistant as history. It stays English like
+// the [Attached …] markers below; the operator sees builder.greeting instead.
+const BUILDER_GREETING_FOR_AI =
+    "Hi! I can help you build any kind of AI agent — support, sales, bookings, an FAQ bot, a personal assistant, whatever you have in mind. Tell me what you'd like it to do, in your own words. You can also attach documents or images to give it knowledge.";
 
 function WizardBuilder({
     onBack, onDraft, saving,
@@ -617,11 +655,10 @@ function WizardBuilder({
     ) => void;
     saving: boolean;
 }) {
+    const t = useT('onboarding');
+    const tc = useT('common');
     const [messages, setMessages] = useState<BuilderMsg[]>([
-        {
-            role: 'assistant',
-            content: "Hi! I can help you build any kind of AI agent — support, sales, bookings, an FAQ bot, a personal assistant, whatever you have in mind. Tell me what you'd like it to do, in your own words. You can also attach documents or images to give it knowledge.",
-        },
+        { role: 'assistant', content: BUILDER_GREETING_FOR_AI, greeting: true },
     ]);
     const [input, setInput] = useState('');
     const [sending, setSending] = useState(false);
@@ -690,13 +727,10 @@ function WizardBuilder({
         if (hasDocs) setReadingDoc(false);
 
         const content = [text, ...blocks].filter(Boolean).join('\n\n');
-        let display = content;
-        if (newAtts.length > 0) {
-            const names = newAtts.map(a => a.file.name).join(', ');
-            const note = `[Attached ${newAtts.length === 1 ? 'file' : 'files'}: ${names}]`;
-            display = text ? `${text}\n\n${note}` : note;
-        }
-        const next: BuilderMsg[] = [...messages, { role: 'user', content, display }];
+        const userMsg: BuilderMsg = newAtts.length > 0
+            ? { role: 'user', content, display: text, attachedNames: newAtts.map(a => a.file.name) }
+            : { role: 'user', content };
+        const next: BuilderMsg[] = [...messages, userMsg];
         setMessages(next);
         try {
             const res = await api.post('/agents/wizard/chat', {
@@ -716,19 +750,29 @@ function WizardBuilder({
                 setDraft(newDraft);
             }
         } catch (err) {
-            toast.error('Could not reach the setup assistant. Please try again.');
+            toast.error(t('errors.assistant'));
         } finally {
             setSending(false);
             setReadingDoc(false);
         }
     };
 
+    const bubbleText = (m: BuilderMsg): string => {
+        if (m.greeting) return t('builder.greeting');
+        if (!m.attachedNames?.length) return m.display ?? m.content;
+        const note = t('builder.attachedNote', {
+            count: m.attachedNames.length,
+            names: m.attachedNames.join(', '),
+        });
+        return m.display ? `${m.display}\n\n${note}` : note;
+    };
+
     const busy = sending || handedOff || saving;
 
     return (
         <div>
-            <h2 className="text-xl font-bold text-ink tracking-tight mb-1">Build with AI</h2>
-            <p className="text-sm text-ink-soft mb-4">Answer in plain language — I'll draft your AI from your answers.</p>
+            <h2 className="text-xl font-bold text-ink tracking-tight mb-1">{t('builder.title')}</h2>
+            <p className="text-sm text-ink-soft mb-4">{t('builder.subtitle')}</p>
 
             <div
                 ref={scrollRef}
@@ -746,8 +790,8 @@ function WizardBuilder({
                         >
                             {/* The model answers in Markdown; what the operator typed stays literal. */}
                             {m.role === 'assistant'
-                                ? <FormattedText syntax="markdown" text={m.display ?? m.content} />
-                                : m.display ?? m.content}
+                                ? <FormattedText syntax="markdown" text={bubbleText(m)} />
+                                : bubbleText(m)}
                         </div>
                     </div>
                 ))}
@@ -755,7 +799,7 @@ function WizardBuilder({
                     <div className="flex justify-start">
                         <div className="px-3.5 py-2.5 rounded-2xl bg-surface text-ink-soft border border-surface-border flex items-center gap-2">
                             <Loader2 className="w-4 h-4 animate-spin" />
-                            <span className="text-sm font-medium">{saving ? 'Creating your agent…' : readingDoc ? 'Reading your document…' : 'Thinking…'}</span>
+                            <span className="text-sm font-medium">{saving ? t('builder.creating') : readingDoc ? t('builder.reading') : t('builder.thinking')}</span>
                         </div>
                     </div>
                 )}
@@ -776,7 +820,7 @@ function WizardBuilder({
                                     <input
                                         value={att.caption}
                                         onChange={e => setCaption(att.id, e.target.value)}
-                                        placeholder="Caption — when should the agent send this image?"
+                                        placeholder={t('builder.captionPlaceholder')}
                                         className="mt-1 w-full text-[11px] px-2 py-1 bg-surface-muted border border-surface-border rounded-lg text-ink placeholder:text-ink-faint focus:outline-none focus:ring-1 focus:ring-brand-200"
                                     />
                                 )}
@@ -799,12 +843,12 @@ function WizardBuilder({
                     disabled={busy}
                     className="mt-3 w-full py-3.5 px-6 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-xl shadow-soft transition-colors inline-flex items-center justify-center gap-2"
                 >
-                    <CheckCircle2 className="w-5 h-5" /> Create Agent from this draft
+                    <CheckCircle2 className="w-5 h-5" /> {t('builder.createFromDraft')}
                 </button>
             )}
 
             <div className="flex items-end gap-2 mt-3">
-                <label className={'px-3 py-3 bg-surface border border-surface-border hover:bg-surface-muted text-ink-soft hover:text-ink rounded-xl transition-colors flex items-center shrink-0 ' + (busy ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer')} title="Attach documents or images">
+                <label className={'px-3 py-3 bg-surface border border-surface-border hover:bg-surface-muted text-ink-soft hover:text-ink rounded-xl transition-colors flex items-center shrink-0 ' + (busy ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer')} title={t('builder.attachTitle')}>
                     <Paperclip className="w-4 h-4" />
                     <input
                         type="file"
@@ -827,7 +871,7 @@ function WizardBuilder({
                             send();
                         }
                     }}
-                    placeholder="Describe what you want, or ask a question…"
+                    placeholder={t('builder.inputPlaceholder')}
                     rows={1}
                     disabled={busy}
                     className="flex-1 px-4 py-3 bg-surface border border-surface-border rounded-xl text-sm focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none placeholder:text-ink-faint resize-none disabled:opacity-60"
@@ -840,11 +884,15 @@ function WizardBuilder({
                     <Send className="w-4 h-4" />
                 </button>
             </div>
-            <p className="text-[11px] text-ink-soft mt-2">Keep chatting to refine your agent, and click <span className="font-semibold">Create Agent</span> when you're happy. Never share passwords or API keys here{INTEGRATIONS_ENABLED ? " — you'll connect those securely later" : ''}. Attached files are added to your agent after it's created.</p>
+            <p className="text-[11px] text-ink-soft mt-2">
+                {t.rich(INTEGRATIONS_ENABLED ? 'builder.hintIntegrations' : 'builder.hint', {
+                    b: chunks => <span className="font-semibold">{chunks}</span>,
+                })}
+            </p>
 
             <div className="flex justify-between items-center border-t border-surface-border -mx-8 sm:-mx-10 px-8 sm:px-10 pt-6 mt-6">
                 <button onClick={onBack} disabled={busy} className="text-sm font-medium text-ink-soft hover:text-ink inline-flex items-center gap-1 disabled:opacity-50">
-                    <ArrowLeft className="w-4 h-4" /> Back
+                    <ArrowLeft className="w-4 h-4" /> {tc('actions.back')}
                 </button>
             </div>
         </div>
@@ -859,26 +907,27 @@ function TemplatePicker({
     onBack: () => void;
     onNext: () => void;
 }) {
+    const t = useT('onboarding');
     return (
         <div>
-            <h2 className="text-xl font-bold text-ink tracking-tight mb-1">What is your AI for?</h2>
-            <p className="text-sm text-ink-soft mb-6">Pick the role that fits — you can always tweak it later.</p>
+            <h2 className="text-xl font-bold text-ink tracking-tight mb-1">{t('picker.title')}</h2>
+            <p className="text-sm text-ink-soft mb-6">{t('picker.subtitle')}</p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-8">
-                {AGENT_TEMPLATES.map(t => (
+                {AGENT_TEMPLATES.map(tpl => (
                     <button
-                        key={t.id}
-                        onClick={() => onSelect(t.id)}
+                        key={tpl.id}
+                        onClick={() => onSelect(tpl.id)}
                         className={
                             'text-left p-4 rounded-xl border-2 transition-all ' +
-                            (selectedId === t.id
+                            (selectedId === tpl.id
                                 ? 'border-brand-500 bg-brand-50'
                                 : 'border-surface-border bg-surface hover:border-brand-300 hover:bg-surface-muted')
                         }
                     >
-                        <div className="text-2xl mb-2">{t.emoji}</div>
-                        <div className="text-sm font-semibold text-ink">{t.name}</div>
-                        <div className="text-xs text-ink-soft mt-1 leading-relaxed">{t.description}</div>
+                        <div className="text-2xl mb-2">{tpl.emoji}</div>
+                        <div className="text-sm font-semibold text-ink">{tpl.name}</div>
+                        <div className="text-xs text-ink-soft mt-1 leading-relaxed">{tpl.description}</div>
                     </button>
                 ))}
             </div>
@@ -898,61 +947,66 @@ function Questions({
     onNext: () => void;
     saving: boolean;
 }) {
+    const t = useT('onboarding');
+    const roleKey = ROLE_KEYS[template.id];
     return (
         <div>
             <h2 className="text-xl font-bold text-ink tracking-tight mb-1">
-                Tell us a bit about your {template.name.toLowerCase()}
+                {t('questions.title', { role: roleKey ? t(roleKey) : template.name.toLowerCase() })}
             </h2>
             <p className="text-sm text-ink-soft mb-6">
-                Plain English is fine. The AI uses these answers to talk like you.
+                {t('questions.subtitle')}
             </p>
 
             <div className="space-y-4 mb-8">
-                {template.questions.map(q => (
-                    <div key={q.key}>
-                        <label className="block text-sm font-medium text-ink mb-1.5">{q.label}</label>
-                        {q.type === 'choice' ? (
-                            <div className="flex flex-wrap gap-2">
-                                {q.choices?.map(c => (
-                                    <button
-                                        key={c}
-                                        onClick={() => onChange(q.key, c)}
-                                        className={
-                                            'px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ' +
-                                            ((answers[q.key] || '') === c
-                                                ? 'border-brand-500 bg-brand-50 text-brand-700'
-                                                : 'border-surface-border bg-surface text-ink-muted hover:bg-surface-muted')
-                                        }
-                                    >
-                                        {c}
-                                    </button>
-                                ))}
-                            </div>
-                        ) : q.type === 'textarea' ? (
-                            <textarea
-                                rows={3}
-                                value={answers[q.key] || ''}
-                                onChange={e => onChange(q.key, e.target.value)}
-                                placeholder={q.placeholder}
-                                className="w-full px-3 py-2 bg-surface border border-surface-border rounded-lg text-sm focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none placeholder:text-ink-faint resize-none"
-                            />
-                        ) : (
-                            <input
-                                type="text"
-                                value={answers[q.key] || ''}
-                                onChange={e => onChange(q.key, e.target.value)}
-                                placeholder={q.placeholder}
-                                className="w-full px-3 py-2 bg-surface border border-surface-border rounded-lg text-sm focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none placeholder:text-ink-faint"
-                            />
-                        )}
-                        {q.helper && (
-                            <p className="text-xs text-ink-soft mt-1">{q.helper}</p>
-                        )}
-                    </div>
-                ))}
+                {template.questions.map(q => {
+                    const placeholder = q.placeholder;
+                    return (
+                        <div key={q.key}>
+                            <label className="block text-sm font-medium text-ink mb-1.5">{q.label}</label>
+                            {q.type === 'choice' ? (
+                                <div className="flex flex-wrap gap-2">
+                                    {q.choices?.map(c => (
+                                        <button
+                                            key={c}
+                                            onClick={() => onChange(q.key, c)}
+                                            className={
+                                                'px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ' +
+                                                ((answers[q.key] || '') === c
+                                                    ? 'border-brand-500 bg-brand-50 text-brand-700'
+                                                    : 'border-surface-border bg-surface text-ink-muted hover:bg-surface-muted')
+                                            }
+                                        >
+                                            {choiceLabel(c)}
+                                        </button>
+                                    ))}
+                                </div>
+                            ) : q.type === 'textarea' ? (
+                                <textarea
+                                    rows={3}
+                                    value={answers[q.key] || ''}
+                                    onChange={e => onChange(q.key, e.target.value)}
+                                    placeholder={placeholder}
+                                    className="w-full px-3 py-2 bg-surface border border-surface-border rounded-lg text-sm focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none placeholder:text-ink-faint resize-none"
+                                />
+                            ) : (
+                                <input
+                                    type="text"
+                                    value={answers[q.key] || ''}
+                                    onChange={e => onChange(q.key, e.target.value)}
+                                    placeholder={placeholder}
+                                    className="w-full px-3 py-2 bg-surface border border-surface-border rounded-lg text-sm focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none placeholder:text-ink-faint"
+                                />
+                            )}
+                            {q.helper && (
+                                <p className="text-xs text-ink-soft mt-1">{q.helper}</p>
+                            )}
+                        </div>
+                    );
+                })}
             </div>
 
-            <Footer onBack={onBack} onNext={onNext} saving={saving} nextLabel="Create my AI" />
+            <Footer onBack={onBack} onNext={onNext} saving={saving} nextLabel={t('questions.submit')} />
         </div>
     );
 }
@@ -972,6 +1026,8 @@ function ConnectWA({
     fallbackNumber: string;
     setFallbackNumber: (s: string) => void;
 }) {
+    const t = useT('onboarding');
+    const tc = useT('common');
     // Connected form takes priority — after a refresh we may know the channel is
     // connected before a QR has been (re)requested.
     if (connected) {
@@ -982,14 +1038,14 @@ function ConnectWA({
                         <CheckCircle2 className="w-5 h-5" />
                     </div>
                     <div>
-                        <div className="text-sm font-semibold text-ink">WhatsApp connected{phone ? ` (${phone})` : ''}</div>
-                        <div className="text-xs text-ink-soft">Loading your past chats in the background — this can take a few minutes.</div>
+                        <div className="text-sm font-semibold text-ink">{phone ? t('connect.connectedWithPhone', { phone }) : t('connect.connected')}</div>
+                        <div className="text-xs text-ink-soft">{t('connect.syncing')}</div>
                     </div>
                 </div>
 
-                <h2 className="text-xl font-bold text-ink tracking-tight mb-2">Test it first (recommended)</h2>
+                <h2 className="text-xl font-bold text-ink tracking-tight mb-2">{t('connect.testTitle')}</h2>
                 <p className="text-sm text-ink-muted mb-4 leading-relaxed">
-                    Enter a phone number you can message <strong>from another phone</strong>. Your AI will only reply to this number until you go live — a safe way to try it. Or skip and go live right away.
+                    {t.rich('connect.testText', { strong: chunks => <strong>{chunks}</strong> })}
                 </p>
 
                 <input
@@ -997,23 +1053,23 @@ function ConnectWA({
                     inputMode="tel"
                     value={testNumber}
                     onChange={e => setTestNumber(e.target.value)}
-                    placeholder="e.g. 6281234567890"
+                    placeholder={t('connect.phonePlaceholder')}
                     className="w-full px-4 py-3 bg-surface border border-surface-border rounded-xl text-base focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none placeholder:text-ink-faint"
                 />
 
                 <div className="mt-5">
                     <label className="block text-sm font-semibold text-ink mb-1.5">
-                        Human fallback number <span className="text-red-500">*</span>
+                        {t('connect.fallbackLabel')} <span className="text-red-500">*</span>
                     </label>
                     <p className="text-xs text-ink-soft mb-2 leading-relaxed">
-                        When the AI can't help — or a customer asks for a person — it hands the chat to this number. Required.
+                        {t('connect.fallbackHelp')}
                     </p>
                     <input
                         type="text"
                         inputMode="tel"
                         value={fallbackNumber}
                         onChange={e => setFallbackNumber(e.target.value)}
-                        placeholder="e.g. 6281234567890"
+                        placeholder={t('connect.phonePlaceholder')}
                         className={
                             'w-full px-4 py-3 bg-surface border rounded-xl text-base focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none placeholder:text-ink-faint ' +
                             (fallbackNumber.trim() ? 'border-surface-border' : 'border-red-300')
@@ -1022,14 +1078,14 @@ function ConnectWA({
                 </div>
 
                 <div className="mt-6">
-                    <Footer onBack={onBack} onNext={onNext} nextDisabled={!testNumber.trim() || !fallbackNumber.trim()} nextLabel="Continue to test" />
+                    <Footer onBack={onBack} onNext={onNext} nextDisabled={!testNumber.trim() || !fallbackNumber.trim()} nextLabel={t('connect.continueToTest')} />
                 </div>
                 <div className="text-center mt-4">
                     <button
                         onClick={onGoLiveDirect}
                         className="text-sm font-medium text-ink-soft hover:text-ink underline underline-offset-2"
                     >
-                        Skip the test — go live now
+                        {t('connect.goLiveNow')}
                     </button>
                 </div>
             </div>
@@ -1042,16 +1098,16 @@ function ConnectWA({
                 <div className="w-12 h-12 rounded-xl bg-wa/10 text-wa mx-auto mb-4 flex items-center justify-center ring-1 ring-wa/20">
                     <Phone className="w-6 h-6" />
                 </div>
-                <h2 className="text-xl font-bold text-ink tracking-tight mb-2">Connect your WhatsApp</h2>
+                <h2 className="text-xl font-bold text-ink tracking-tight mb-2">{t('connect.title')}</h2>
                 <p className="text-sm text-ink-muted mb-6 max-w-md mx-auto leading-relaxed">
-                    We'll show a QR code — scan it from <span className="font-semibold">WhatsApp → Settings → Linked Devices</span> on the phone you want to use.
+                    {t.rich('connect.intro', { b: chunks => <span className="font-semibold">{chunks}</span> })}
                 </p>
                 <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-left mb-6 text-sm text-amber-800">
                     <div className="flex gap-2">
                         <ShieldCheck className="w-5 h-5 flex-shrink-0 mt-0.5 text-amber-600" />
                         <div>
-                            <div className="font-semibold mb-1">Don't worry — we won't spam your contacts</div>
-                            <div className="text-amber-700">After connecting, your AI starts in <strong>test mode</strong>. It only replies to a number you choose, so you can try it safely. You go live when you're ready.</div>
+                            <div className="font-semibold mb-1">{t('connect.safeTitle')}</div>
+                            <div className="text-amber-700">{t.rich('connect.safeText', { strong: chunks => <strong>{chunks}</strong> })}</div>
                         </div>
                     </div>
                 </div>
@@ -1060,11 +1116,11 @@ function ConnectWA({
                     className="px-6 py-3 bg-wa hover:bg-[#128C7E] text-white font-semibold rounded-xl shadow-soft transition-colors inline-flex items-center gap-2"
                 >
                     <QrCode className="w-4 h-4" />
-                    Show QR code
+                    {t('connect.showQr')}
                 </button>
                 <div className="mt-6">
                     <button onClick={onBack} className="text-sm text-ink-soft hover:text-ink inline-flex items-center gap-1">
-                        <ArrowLeft className="w-4 h-4" /> Back
+                        <ArrowLeft className="w-4 h-4" /> {tc('actions.back')}
                     </button>
                 </div>
             </div>
@@ -1074,20 +1130,20 @@ function ConnectWA({
     // Not connected yet and a QR is available → show the scan screen.
     return (
         <div className="text-center">
-            <h2 className="text-xl font-bold text-ink tracking-tight mb-2">Scan with WhatsApp</h2>
+            <h2 className="text-xl font-bold text-ink tracking-tight mb-2">{t('connect.scanTitle')}</h2>
             <p className="text-sm text-ink-muted mb-6">
-                Open WhatsApp → Settings → Linked Devices → Link a device
+                {t('connect.scanSteps')}
             </p>
             <div className="bg-white p-4 rounded-2xl mx-auto w-56 h-56 ring-2 ring-wa/20 flex items-center justify-center mb-4">
-                <img src={qr} alt="QR code" className="w-full h-full object-contain" />
+                <img src={qr} alt={t('connect.qrAlt')} className="w-full h-full object-contain" />
             </div>
             <div className="inline-flex items-center gap-2 text-sm text-ink-soft">
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Waiting for you to scan...
+                {t('connect.waiting')}
             </div>
             <div className="mt-6">
                 <button onClick={onBack} className="text-sm text-ink-soft hover:text-ink inline-flex items-center gap-1">
-                    <ArrowLeft className="w-4 h-4" /> Back
+                    <ArrowLeft className="w-4 h-4" /> {tc('actions.back')}
                 </button>
             </div>
         </div>
@@ -1103,29 +1159,31 @@ function SelfTest({
     lastMessage: string;
     onContinue: () => void;
 }) {
+    const t = useT('onboarding');
+    const bold = (chunks: ReactNode) => <span className="font-semibold text-ink">{chunks}</span>;
     return (
         <div>
-            <h2 className="text-xl font-bold text-ink tracking-tight mb-1">Try it out</h2>
+            <h2 className="text-xl font-bold text-ink tracking-tight mb-1">{t('test.title')}</h2>
             <p className="text-sm text-ink-muted mb-6 leading-relaxed">
-                From <span className="font-semibold text-ink">+{testNumber}</span>, send a WhatsApp message
-                {phone ? <> to <span className="font-semibold text-ink">+{phone}</span></> : ' to your business number'}.
-                Your AI should reply within a few seconds.
+                {phone
+                    ? t.rich('test.instructionsWithPhone', { from: testNumber, to: phone, b: bold })
+                    : t.rich('test.instructions', { from: testNumber, b: bold })}
             </p>
 
             {!detected ? (
                 <div className="border-2 border-dashed border-surface-border rounded-xl p-8 text-center">
                     <Loader2 className="w-8 h-8 text-brand-500 animate-spin mx-auto mb-3" />
-                    <div className="text-sm font-semibold text-ink mb-1">Waiting for your test message...</div>
-                    <div className="text-xs text-ink-soft">Open WhatsApp on the test phone and send any message.</div>
+                    <div className="text-sm font-semibold text-ink mb-1">{t('test.waitingTitle')}</div>
+                    <div className="text-xs text-ink-soft">{t('test.waitingText')}</div>
                 </div>
             ) : (
                 <div className="border border-emerald-200 bg-emerald-50 rounded-xl p-6 text-center">
                     <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto mb-2" />
-                    <div className="text-base font-semibold text-emerald-800 mb-1">It works! 🎉</div>
+                    <div className="text-base font-semibold text-emerald-800 mb-1">{t('test.success')}</div>
                     {lastMessage && (
                         <div className="text-xs text-emerald-700 italic">"{lastMessage.slice(0, 120)}{lastMessage.length > 120 ? '…' : ''}"</div>
                     )}
-                    <div className="text-xs text-emerald-700 mt-2">The AI received your message and is generating a reply.</div>
+                    <div className="text-xs text-emerald-700 mt-2">{t('test.successText')}</div>
                 </div>
             )}
 
@@ -1134,7 +1192,7 @@ function SelfTest({
                     onClick={onContinue}
                     className="px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white font-semibold rounded-xl shadow-soft transition-colors inline-flex items-center gap-2"
                 >
-                    {detected ? "Looks good, continue" : "Skip test"}
+                    {detected ? t('test.continue') : t('test.skip')}
                     <ArrowRight className="w-4 h-4" />
                 </button>
             </div>
@@ -1148,22 +1206,23 @@ function Done({
     onGoLive: () => void;
     onStayInTest: () => void;
 }) {
+    const t = useT('onboarding');
     return (
         <div className="text-center">
             <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 mx-auto mb-4 flex items-center justify-center ring-1 ring-emerald-200">
                 <CheckCircle2 className="w-7 h-7" />
             </div>
-            <h2 className="text-xl font-bold text-ink tracking-tight mb-2">You're set up!</h2>
+            <h2 className="text-xl font-bold text-ink tracking-tight mb-2">{t('done.title')}</h2>
             <p className="text-sm text-ink-muted mb-8 max-w-md mx-auto leading-relaxed">
-                Your AI is ready. Right now it's in <strong>test mode</strong> — it only replies to the number you tested with. Flip to live whenever you're ready for real customers.
+                {t.rich('done.text', { strong: chunks => <strong>{chunks}</strong> })}
             </p>
 
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-left mb-6 text-sm text-amber-800 max-w-md mx-auto">
                 <div className="flex gap-2">
                     <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-amber-600" />
                     <div>
-                        <div className="font-semibold mb-1">Going live means everyone</div>
-                        <div className="text-amber-700">Once live, the AI replies to every new message — including friends and group chats. You can exclude specific contacts from inbox settings.</div>
+                        <div className="font-semibold mb-1">{t('done.warningTitle')}</div>
+                        <div className="text-amber-700">{t('done.warningText')}</div>
                     </div>
                 </div>
             </div>
@@ -1173,13 +1232,13 @@ function Done({
                     onClick={onStayInTest}
                     className="px-5 py-2.5 bg-surface border border-surface-border hover:bg-surface-muted text-ink font-semibold rounded-xl transition-colors"
                 >
-                    Stay in test mode
+                    {t('done.stayInTest')}
                 </button>
                 <button
                     onClick={onGoLive}
                     className="px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white font-semibold rounded-xl shadow-soft transition-colors inline-flex items-center justify-center gap-2"
                 >
-                    Go live
+                    {t('done.goLive')}
                     <ArrowRight className="w-4 h-4" />
                 </button>
             </div>
@@ -1188,7 +1247,7 @@ function Done({
 }
 
 function Footer({
-    onBack, onNext, nextDisabled, nextLabel = 'Continue', saving = false,
+    onBack, onNext, nextDisabled, nextLabel, saving = false,
 }: {
     onBack?: () => void;
     onNext: () => void;
@@ -1196,6 +1255,7 @@ function Footer({
     nextLabel?: string;
     saving?: boolean;
 }) {
+    const tc = useT('common');
     return (
         <div className="flex justify-between items-center border-t border-surface-border -mx-8 sm:-mx-10 px-8 sm:px-10 pt-6">
             {onBack ? (
@@ -1203,7 +1263,7 @@ function Footer({
                     onClick={onBack}
                     className="text-sm font-medium text-ink-soft hover:text-ink inline-flex items-center gap-1"
                 >
-                    <ArrowLeft className="w-4 h-4" /> Back
+                    <ArrowLeft className="w-4 h-4" /> {tc('actions.back')}
                 </button>
             ) : <span />}
             <button
@@ -1212,7 +1272,7 @@ function Footer({
                 className="px-5 py-2.5 bg-brand-500 hover:bg-brand-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-xl shadow-soft transition-colors inline-flex items-center gap-2"
             >
                 {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                {nextLabel}
+                {nextLabel ?? tc('actions.continue')}
                 {!saving && <ArrowRight className="w-4 h-4" />}
             </button>
         </div>

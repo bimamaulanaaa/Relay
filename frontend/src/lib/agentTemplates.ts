@@ -1,7 +1,10 @@
 // Agent templates power onboarding for non-technical users.
-// Each template has a friendly name, a few plain-English questions, and a
+// Each template has a friendly name, a few plain-language questions, and a
 // system-prompt that the answers get inlined into. The user never has to
 // understand "system prompt" — they just answer the questions.
+
+import { translate } from '@/lib/i18n/translate';
+import type { TKey, Vars } from '@/lib/i18n/types';
 
 export interface TemplateQuestion {
     key: string;
@@ -21,21 +24,61 @@ export interface AgentTemplate {
     systemPrompt: (answers: Record<string, string>) => string;
 }
 
+type AgentsKey = TKey<'agents'>;
+
+const tr = (key: AgentsKey, vars?: Vars) => translate(`agents.${key}`, vars);
+
+// Visible text is looked up each time it is read rather than once at module
+// load, so callers that read template.name or question.label during render get
+// the current UI language without any changes on their side.
+function question(spec: {
+    key: string;
+    label: AgentsKey;
+    placeholder?: AgentsKey;
+    helper?: AgentsKey;
+    type?: TemplateQuestion['type'];
+    choices?: string[];
+}): TemplateQuestion {
+    const { label, placeholder, helper, ...rest } = spec;
+    return {
+        ...rest,
+        get label() { return tr(label); },
+        get placeholder() { return placeholder && tr(placeholder); },
+        get helper() { return helper && tr(helper); },
+    };
+}
+
+// Choice values stay English: they are stored as answers and written into the
+// English system prompt. Only the label a choice is shown with is translated.
+const CHOICE_KEYS: Record<string, AgentsKey> = {
+    Friendly: 'templates.tones.friendly',
+    Professional: 'templates.tones.professional',
+    Casual: 'templates.tones.casual',
+    Warm: 'templates.tones.warm',
+    Energetic: 'templates.tones.energetic',
+    Confident: 'templates.tones.confident',
+};
+
+export function choiceLabel(choice: string): string {
+    const key = CHOICE_KEYS[choice];
+    return key ? tr(key) : choice;
+}
+
 const tone = (a: Record<string, string>) =>
     (a.tone || 'Friendly and helpful').toLowerCase();
 
 export const AGENT_TEMPLATES: AgentTemplate[] = [
     {
         id: 'support',
-        name: 'Customer Support',
+        get name() { return tr('templates.support.name'); },
         emoji: '🎧',
-        description: 'Answers common questions, handles requests, and escalates when needed.',
+        get description() { return tr('templates.support.description'); },
         questions: [
-            { key: 'business_name', label: "What's your business called?", placeholder: 'e.g. Sunny Bakery' },
-            { key: 'what_you_do', label: 'What do you sell or offer?', type: 'textarea', placeholder: 'e.g. Fresh bread, cakes, and coffee' },
-            { key: 'hours', label: 'When are you open?', placeholder: 'e.g. Mon-Sat 8am-6pm, closed Sundays' },
-            { key: 'common_questions', label: 'Top questions customers ask (optional)', type: 'textarea', placeholder: 'e.g. Do you deliver? What is the price of...? Are you open today?', helper: 'List a few — the AI will answer them in your voice.' },
-            { key: 'tone', label: 'How should the AI sound?', type: 'choice', choices: ['Friendly', 'Professional', 'Casual', 'Warm'] },
+            question({ key: 'business_name', label: 'templates.support.businessName.label', placeholder: 'templates.support.businessName.placeholder' }),
+            question({ key: 'what_you_do', label: 'templates.support.whatYouDo.label', type: 'textarea', placeholder: 'templates.support.whatYouDo.placeholder' }),
+            question({ key: 'hours', label: 'templates.support.hours.label', placeholder: 'templates.support.hours.placeholder' }),
+            question({ key: 'common_questions', label: 'templates.support.commonQuestions.label', type: 'textarea', placeholder: 'templates.support.commonQuestions.placeholder', helper: 'templates.support.commonQuestions.helper' }),
+            question({ key: 'tone', label: 'templates.support.tone.label', type: 'choice', choices: ['Friendly', 'Professional', 'Casual', 'Warm'] }),
         ],
         systemPrompt: a => `You are the customer support assistant for ${a.business_name || 'this business'}.
 
@@ -50,15 +93,15 @@ ${a.common_questions ? `Common questions to handle:\n${a.common_questions}\n` : 
     },
     {
         id: 'sales',
-        name: 'Sales Assistant',
+        get name() { return tr('templates.sales.name'); },
         emoji: '🛒',
-        description: 'Greets leads, qualifies them, and steers them toward a call or your offer.',
+        get description() { return tr('templates.sales.description'); },
         questions: [
-            { key: 'business_name', label: "What's your business called?", placeholder: 'e.g. Acme Marketing' },
-            { key: 'offer', label: 'What are you selling?', type: 'textarea', placeholder: 'e.g. SEO services for local restaurants, $499/mo' },
-            { key: 'ideal_customer', label: 'Who is your ideal customer?', placeholder: 'e.g. Restaurant owners in Jakarta' },
-            { key: 'call_to_action', label: 'What should the AI ask the lead to do?', placeholder: 'e.g. Book a free consultation', helper: 'The AI will guide the conversation toward this.' },
-            { key: 'tone', label: 'How should the AI sound?', type: 'choice', choices: ['Friendly', 'Professional', 'Energetic', 'Confident'] },
+            question({ key: 'business_name', label: 'templates.sales.businessName.label', placeholder: 'templates.sales.businessName.placeholder' }),
+            question({ key: 'offer', label: 'templates.sales.offer.label', type: 'textarea', placeholder: 'templates.sales.offer.placeholder' }),
+            question({ key: 'ideal_customer', label: 'templates.sales.idealCustomer.label', placeholder: 'templates.sales.idealCustomer.placeholder' }),
+            question({ key: 'call_to_action', label: 'templates.sales.callToAction.label', placeholder: 'templates.sales.callToAction.placeholder', helper: 'templates.sales.callToAction.helper' }),
+            question({ key: 'tone', label: 'templates.sales.tone.label', type: 'choice', choices: ['Friendly', 'Professional', 'Energetic', 'Confident'] }),
         ],
         systemPrompt: a => `You are a sales assistant for ${a.business_name || 'this business'}.
 
@@ -74,15 +117,15 @@ If the lead asks for specific pricing, technical details, or anything you don't 
     },
     {
         id: 'receptionist',
-        name: 'Front Desk / Receptionist',
+        get name() { return tr('templates.receptionist.name'); },
         emoji: '🛎️',
-        description: 'Greets visitors, collects their info, and hands them over to your team.',
+        get description() { return tr('templates.receptionist.description'); },
         questions: [
-            { key: 'business_name', label: "What's your business called?", placeholder: 'e.g. Bright Smile Dental' },
-            { key: 'services', label: 'What services do you offer?', type: 'textarea', placeholder: 'e.g. Dental cleaning, fillings, whitening' },
-            { key: 'hours', label: 'When are you open?', placeholder: 'e.g. Mon-Fri 9am-5pm' },
-            { key: 'collect', label: 'What info should the AI collect?', placeholder: 'e.g. Full name, phone, reason for inquiry', helper: 'The AI will politely ask for these details.' },
-            { key: 'tone', label: 'How should the AI sound?', type: 'choice', choices: ['Warm', 'Professional', 'Friendly'] },
+            question({ key: 'business_name', label: 'templates.receptionist.businessName.label', placeholder: 'templates.receptionist.businessName.placeholder' }),
+            question({ key: 'services', label: 'templates.receptionist.services.label', type: 'textarea', placeholder: 'templates.receptionist.services.placeholder' }),
+            question({ key: 'hours', label: 'templates.receptionist.hours.label', placeholder: 'templates.receptionist.hours.placeholder' }),
+            question({ key: 'collect', label: 'templates.receptionist.collect.label', placeholder: 'templates.receptionist.collect.placeholder', helper: 'templates.receptionist.collect.helper' }),
+            question({ key: 'tone', label: 'templates.receptionist.tone.label', type: 'choice', choices: ['Warm', 'Professional', 'Friendly'] }),
         ],
         systemPrompt: a => `You are the front-desk receptionist for ${a.business_name || 'this business'}.
 
@@ -99,12 +142,12 @@ If the visitor asks something detailed (specific prices, medical/legal advice, e
     },
     {
         id: 'custom',
-        name: 'Custom',
+        get name() { return tr('templates.custom.name'); },
         emoji: '✨',
-        description: 'Start blank — write your own instructions if you know what you want.',
+        get description() { return tr('templates.custom.description'); },
         questions: [
-            { key: 'name', label: 'Name your AI agent', placeholder: 'e.g. My Assistant' },
-            { key: 'instructions', label: 'Describe what your AI should do', type: 'textarea', placeholder: 'Tell the AI who it is, what to help with, and how to behave.', helper: 'You can edit this later from the AI Agents page.' },
+            question({ key: 'name', label: 'templates.custom.agentName.label', placeholder: 'templates.custom.agentName.placeholder' }),
+            question({ key: 'instructions', label: 'templates.custom.instructions.label', type: 'textarea', placeholder: 'templates.custom.instructions.placeholder', helper: 'templates.custom.instructions.helper' }),
         ],
         systemPrompt: a => a.instructions || 'You are a helpful assistant.',
     },
@@ -116,7 +159,7 @@ export function getTemplate(id: string | null): AgentTemplate | undefined {
 }
 
 export function defaultAgentName(template: AgentTemplate, answers: Record<string, string>): string {
-    if (template.id === 'custom') return answers.name || 'My Assistant';
-    if (answers.business_name) return `${answers.business_name} ${template.name}`;
+    if (template.id === 'custom') return answers.name || tr('defaults.agentName');
+    if (answers.business_name) return tr('templates.defaultName', { business: answers.business_name, role: template.name });
     return template.name;
 }

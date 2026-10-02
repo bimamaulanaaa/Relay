@@ -13,7 +13,10 @@ import {
 import { auth } from '@/lib/firebase';
 import ThemeToggle from '@/components/ThemeToggle';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
+import LanguageSwitcher from '@/components/LanguageSwitcher';
 import { safeNext, withNext } from '@/lib/nextPath';
+import { useI18n, useT } from '@/lib/i18n/client';
+import type { TKey } from '@/lib/i18n/types';
 
 // Password rules enforced client-side (Firebase itself accepts anything ≥6).
 // The zxcvbn score adds a second dimension: even a rule-compliant password
@@ -22,12 +25,30 @@ const MIN_PW_LENGTH = 8;
 const MIN_ZXCVBN_SCORE = 2;
 
 const strengthMeta = [
-    { label: 'Very weak',    color: 'bg-red-500',    text: 'text-red-600' },
-    { label: 'Weak',         color: 'bg-orange-500', text: 'text-orange-600' },
-    { label: 'Fair',         color: 'bg-amber-500',  text: 'text-amber-600' },
-    { label: 'Strong',       color: 'bg-emerald-500',text: 'text-emerald-600' },
-    { label: 'Very strong',  color: 'bg-emerald-600',text: 'text-emerald-700' },
-];
+    { level: 'veryWeak',    color: 'bg-red-500',    text: 'text-red-600' },
+    { level: 'weak',        color: 'bg-orange-500', text: 'text-orange-600' },
+    { level: 'fair',        color: 'bg-amber-500',  text: 'text-amber-600' },
+    { level: 'strong',      color: 'bg-emerald-500',text: 'text-emerald-600' },
+    { level: 'veryStrong',  color: 'bg-emerald-600',text: 'text-emerald-700' },
+] as const;
+
+// zxcvbn only speaks English, so its warning text is matched back to our keys.
+const ZXCVBN_WARNING_KEY: Record<string, TKey<'auth'>> = {
+    'Straight rows of keys are easy to guess': 'register.warnings.straightRow',
+    'Short keyboard patterns are easy to guess': 'register.warnings.shortKeyboardPattern',
+    'Repeats like "aaa" are easy to guess': 'register.warnings.repeatedChar',
+    'Repeats like "abcabcabc" are only slightly harder to guess than "abc"': 'register.warnings.repeatedPattern',
+    'Sequences like abc or 6543 are easy to guess': 'register.warnings.sequence',
+    'Recent years are easy to guess': 'register.warnings.recentYear',
+    'Dates are often easy to guess': 'register.warnings.date',
+    'This is a top-10 common password': 'register.warnings.top10',
+    'This is a top-100 common password': 'register.warnings.top100',
+    'This is a very common password': 'register.warnings.veryCommon',
+    'This is similar to a commonly used password': 'register.warnings.similarToCommon',
+    'A word by itself is easy to guess': 'register.warnings.singleWord',
+    'Names and surnames by themselves are easy to guess': 'register.warnings.namesAlone',
+    'Common names and surnames are easy to guess': 'register.warnings.commonNames',
+};
 
 // useSearchParams() opts this page out of static generation; Next.js requires a
 // Suspense boundary around it during the build's page-info pass.
@@ -41,6 +62,8 @@ export default function RegisterPage() {
 
 function Register() {
     const router = useRouter();
+    const t = useT('auth');
+    const { locale } = useI18n();
     // Preserved when arriving from a pricing CTA, so signup can land on checkout.
     const searchParams = useSearchParams();
     const [name, setName] = useState('');
@@ -63,12 +86,18 @@ function Register() {
     const scoreOK = strength ? strength.score >= MIN_ZXCVBN_SCORE : false;
     const passwordOK = meetsLength && hasLetter && hasNumber && scoreOK;
 
+    // An unmapped warning (a future zxcvbn release) is still useful in English
+    // but would be the only English line on an Indonesian form, so drop it there.
+    const rawWarning = strength?.feedback.warning || '';
+    const warningKey = ZXCVBN_WARNING_KEY[rawWarning];
+    const strengthWarning = warningKey ? t(warningKey) : locale === 'en' ? rawWarning : '';
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setError('');
 
         if (!passwordOK) {
-            setError('Please choose a stronger password.');
+            setError(t('register.errors.weakPassword'));
             return;
         }
 
@@ -89,11 +118,11 @@ function Register() {
         } catch (err: any) {
             const code: string = err?.code || '';
             const msg =
-                code === 'auth/email-already-in-use' ? 'That email is already registered. Try signing in.' :
-                code === 'auth/invalid-email' ? 'That email address looks invalid.' :
-                code === 'auth/weak-password' ? 'That password is too weak.' :
-                code === 'auth/network-request-failed' ? 'Network error — check your connection.' :
-                'Registration failed. Please try again.';
+                code === 'auth/email-already-in-use' ? t('register.errors.emailInUse') :
+                code === 'auth/invalid-email' ? t('register.errors.invalidEmail') :
+                code === 'auth/weak-password' ? t('register.errors.passwordTooWeak') :
+                code === 'auth/network-request-failed' ? t('shared.networkError') :
+                t('register.errors.failed');
             setError(msg);
         } finally {
             setLoading(false);
@@ -102,7 +131,8 @@ function Register() {
 
     return (
         <div className="min-h-screen flex items-center justify-center p-4 bg-surface-muted relative">
-            <div className="absolute top-4 right-4">
+            <div className="absolute top-4 right-4 flex items-center gap-2">
+                <LanguageSwitcher />
                 <ThemeToggle />
             </div>
             <div className="max-w-md w-full bg-surface rounded-2xl shadow-soft p-8 border border-surface-border">
@@ -111,8 +141,8 @@ function Register() {
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src="/logo.png" alt="Relay" className="w-full h-full object-cover scale-150" />
                     </div>
-                    <h2 className="text-2xl font-semibold text-ink">Get Started</h2>
-                    <p className="text-ink-soft mt-1 text-sm">Create your Relay account — we&apos;ll set up your workspace automatically.</p>
+                    <h2 className="text-2xl font-semibold text-ink">{t('register.title')}</h2>
+                    <p className="text-ink-soft mt-1 text-sm">{t('register.subtitle')}</p>
                 </div>
 
                 {error && (
@@ -123,34 +153,34 @@ function Register() {
 
                 <form onSubmit={handleSubmit} className="space-y-4">
                     <div>
-                        <label className="block text-sm font-medium text-ink-muted mb-1.5">Full Name</label>
+                        <label className="block text-sm font-medium text-ink-muted mb-1.5">{t('register.nameLabel')}</label>
                         <input
                             type="text"
                             required
-                            placeholder="John Doe"
+                            placeholder={t('register.namePlaceholder')}
                             className="w-full px-4 py-2.5 bg-surface border border-surface-border rounded-lg focus:ring-2 focus:ring-brand-200 focus:border-brand-400 focus:outline-none text-ink transition-colors placeholder:text-ink-faint"
                             value={name}
                             onChange={e => setName(e.target.value)}
                         />
                     </div>
                     <div>
-                        <label className="block text-sm font-medium text-ink-muted mb-1.5">Email Address</label>
+                        <label className="block text-sm font-medium text-ink-muted mb-1.5">{t('shared.emailLabel')}</label>
                         <input
                             type="email"
                             required
-                            placeholder="name@company.com"
+                            placeholder={t('register.emailPlaceholder')}
                             className="w-full px-4 py-2.5 bg-surface border border-surface-border rounded-lg focus:ring-2 focus:ring-brand-200 focus:border-brand-400 focus:outline-none text-ink transition-colors placeholder:text-ink-faint"
                             value={email}
                             onChange={e => setEmail(e.target.value)}
                         />
                     </div>
                     <div>
-                        <label className="block text-sm font-medium text-ink-muted mb-1.5">Password</label>
+                        <label className="block text-sm font-medium text-ink-muted mb-1.5">{t('shared.passwordLabel')}</label>
                         <input
                             type="password"
                             required
                             minLength={MIN_PW_LENGTH}
-                            placeholder="At least 8 characters, mix of letters & numbers"
+                            placeholder={t('register.passwordPlaceholder', { min: MIN_PW_LENGTH })}
                             className="w-full px-4 py-2.5 bg-surface border border-surface-border rounded-lg focus:ring-2 focus:ring-brand-200 focus:border-brand-400 focus:outline-none text-ink transition-colors placeholder:text-ink-faint"
                             value={password}
                             onChange={e => setPassword(e.target.value)}
@@ -170,17 +200,17 @@ function Register() {
                                 </div>
                                 <div className="flex items-center justify-between mt-1.5 text-[11px]">
                                     <span className={'font-semibold ' + strengthMeta[strength.score].text}>
-                                        {strengthMeta[strength.score].label}
+                                        {t(`register.strength.${strengthMeta[strength.score].level}`)}
                                     </span>
-                                    {strength.feedback.warning && (
-                                        <span className="text-ink-soft">{strength.feedback.warning}</span>
+                                    {strengthWarning && (
+                                        <span className="text-ink-soft">{strengthWarning}</span>
                                     )}
                                 </div>
                                 <ul className="mt-2 space-y-0.5 text-[11px] text-ink-soft">
-                                    <li className={meetsLength ? 'text-emerald-600' : ''}>{meetsLength ? '✓' : '•'} At least 8 characters</li>
-                                    <li className={hasLetter ? 'text-emerald-600' : ''}>{hasLetter ? '✓' : '•'} At least one letter</li>
-                                    <li className={hasNumber ? 'text-emerald-600' : ''}>{hasNumber ? '✓' : '•'} At least one number</li>
-                                    <li className={scoreOK ? 'text-emerald-600' : ''}>{scoreOK ? '✓' : '•'} Not easily guessable</li>
+                                    <li className={meetsLength ? 'text-emerald-600' : ''}>{meetsLength ? '✓' : '•'} {t('register.rules.length', { min: MIN_PW_LENGTH })}</li>
+                                    <li className={hasLetter ? 'text-emerald-600' : ''}>{hasLetter ? '✓' : '•'} {t('register.rules.letter')}</li>
+                                    <li className={hasNumber ? 'text-emerald-600' : ''}>{hasNumber ? '✓' : '•'} {t('register.rules.number')}</li>
+                                    <li className={scoreOK ? 'text-emerald-600' : ''}>{scoreOK ? '✓' : '•'} {t('register.rules.notGuessable')}</li>
                                 </ul>
                             </div>
                         )}
@@ -190,20 +220,22 @@ function Register() {
                         disabled={loading || !passwordOK}
                         className="w-full py-2.5 px-4 bg-brand-500 hover:bg-brand-600 text-white font-semibold rounded-lg shadow-soft transition-colors disabled:opacity-50 disabled:cursor-not-allowed mt-2"
                     >
-                        {loading ? 'Creating account…' : 'Create account'}
+                        {loading ? t('register.submitting') : t('register.submit')}
                     </button>
                 </form>
 
                 <div className="my-6 flex items-center gap-3">
                     <div className="flex-1 h-px bg-surface-border" />
-                    <span className="text-xs text-ink-soft uppercase tracking-wide">or</span>
+                    <span className="text-xs text-ink-soft uppercase tracking-wide">{t('shared.or')}</span>
                     <div className="flex-1 h-px bg-surface-border" />
                 </div>
 
                 <GoogleSignInButton redirectTo={safeNext(searchParams?.get('next'), '/onboarding')} onError={setError} />
 
                 <p className="mt-8 text-center text-sm text-ink-soft">
-                    Already have an account? <Link href={withNext('/login', searchParams?.get('next'))} className="text-brand-600 hover:text-brand-700 font-medium hover:underline">Sign In</Link>
+                    {t.rich('register.haveAccount', {
+                        link: chunks => <Link href={withNext('/login', searchParams?.get('next'))} className="text-brand-600 hover:text-brand-700 font-medium hover:underline">{chunks}</Link>,
+                    })}
                 </p>
             </div>
         </div>

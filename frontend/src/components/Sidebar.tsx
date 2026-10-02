@@ -8,10 +8,14 @@ import { signOut } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { cn } from '@/lib/utils';
 import { applyTheme, getStoredTheme, type Theme } from '@/lib/theme';
+import { useT } from '@/lib/i18n/client';
+import LanguageSwitcher from '@/components/LanguageSwitcher';
 
 export default function Sidebar() {
     const pathname = usePathname();
     const router = useRouter();
+    const t = useT('nav');
+    const tc = useT('common');
     const [workspace, setWorkspace] = useState<any>(null);
     const [theme, setTheme] = useState<Theme>('light');
 
@@ -39,12 +43,12 @@ export default function Sidebar() {
     };
 
     const menu = [
-        { name: 'Inbox', icon: MessageSquare, href: '/inbox' },
-        { name: 'Channels', icon: Blocks, href: '/channels' },
-        { name: 'AI Agents', icon: Bot, href: '/agents' },
-        { name: 'Dashboard', icon: LayoutDashboard, href: '/dashboard' },
-        { name: 'Billing', icon: CreditCard, href: '/billing' },
-        { name: 'Settings', icon: SettingsIcon, href: '/settings' },
+        { name: t('inbox'), icon: MessageSquare, href: '/inbox' },
+        { name: t('channels'), icon: Blocks, href: '/channels' },
+        { name: t('agents'), icon: Bot, href: '/agents' },
+        { name: t('dashboard'), icon: LayoutDashboard, href: '/dashboard' },
+        { name: t('billing'), icon: CreditCard, href: '/billing' },
+        { name: t('settings'), icon: SettingsIcon, href: '/settings' },
     ];
 
     return (
@@ -92,21 +96,26 @@ export default function Sidebar() {
                 <button
                     onClick={toggleTheme}
                     className="flex items-center justify-center md:justify-start w-full px-3 py-2.5 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-lg transition-colors"
-                    title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                    aria-label="Toggle theme"
+                    title={theme === 'dark' ? tc('theme.switchToLight') : tc('theme.switchToDark')}
+                    aria-label={tc('theme.toggle')}
                 >
                     {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
                     <span className="ml-3 hidden md:block font-medium text-sm">
-                        {theme === 'dark' ? 'Light mode' : 'Dark mode'}
+                        {theme === 'dark' ? tc('theme.light') : tc('theme.dark')}
                     </span>
                 </button>
+                <LanguageSwitcher
+                    placement="top-start"
+                    triggerClassName="flex items-center justify-center md:justify-start w-full px-3 py-2.5 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-lg transition-colors"
+                    nameClassName="ml-3 hidden md:block font-medium text-sm"
+                />
                 <button
                     onClick={handleLogout}
                     className="flex items-center justify-center md:justify-start w-full px-3 py-2.5 text-ink-soft hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors group"
-                    title="Logout"
+                    title={t('logout')}
                 >
                     <LogOut className="w-5 h-5" />
-                    <span className="ml-3 hidden md:block font-medium text-sm">Logout</span>
+                    <span className="ml-3 hidden md:block font-medium text-sm">{t('logout')}</span>
                 </button>
             </div>
         </div>

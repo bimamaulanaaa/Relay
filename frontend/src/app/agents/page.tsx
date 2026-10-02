@@ -11,6 +11,8 @@ import BrandLogo from '@/components/BrandLogo';
 import ExpandableTextarea from '@/components/ExpandableTextarea';
 import { FormattedText } from '@/lib/formatMessage';
 import { INTEGRATIONS_ENABLED } from '@/lib/features';
+import { useT, useI18n } from '@/lib/i18n/client';
+import type { TKey } from '@/lib/i18n/types';
 
 interface Agent {
     id: string;
@@ -54,15 +56,67 @@ interface Integration {
 }
 
 // Friendly labels for integration IDs the wizard can suggest. Mirrors the
-// provider catalog plus the custom HTTP tile.
+// provider catalog; the custom HTTP tile has no brand name, so its label is
+// translated where it is rendered.
 const INTEGRATION_LABELS: Record<string, string> = {
     GMAIL: 'Gmail',
     GOOGLE_SHEETS: 'Google Sheets',
     GOOGLE_DOCS: 'Google Docs',
-    HTTP_REQUEST: 'Custom API',
+};
+
+// Translated display copy for the provider catalog, keyed by its provider and
+// action ids. The catalog itself stays English because an action's description
+// is also the default tool description sent to the model; unknown ids fall
+// back to the catalog text.
+type ActionCopy = { name: TKey<'agents'>; description: TKey<'agents'> };
+const PROVIDER_COPY: Record<string, { description: TKey<'agents'>; actions: Record<string, ActionCopy> }> = {
+    GMAIL: {
+        description: 'providers.gmail.description',
+        actions: {
+            send_email: { name: 'providers.gmail.actions.sendEmail.name', description: 'providers.gmail.actions.sendEmail.description' },
+            search_messages: { name: 'providers.gmail.actions.searchMessages.name', description: 'providers.gmail.actions.searchMessages.description' },
+            get_message: { name: 'providers.gmail.actions.getMessage.name', description: 'providers.gmail.actions.getMessage.description' },
+        },
+    },
+    GOOGLE_SHEETS: {
+        description: 'providers.sheets.description',
+        actions: {
+            read_range: { name: 'providers.sheets.actions.readRange.name', description: 'providers.sheets.actions.readRange.description' },
+            append_row: { name: 'providers.sheets.actions.appendRow.name', description: 'providers.sheets.actions.appendRow.description' },
+        },
+    },
+    GOOGLE_DOCS: {
+        description: 'providers.docs.description',
+        actions: {
+            get_document: { name: 'providers.docs.actions.getDocument.name', description: 'providers.docs.actions.getDocument.description' },
+            create_document: { name: 'providers.docs.actions.createDocument.name', description: 'providers.docs.actions.createDocument.description' },
+            append_text: { name: 'providers.docs.actions.appendText.name', description: 'providers.docs.actions.appendText.description' },
+        },
+    },
+};
+
+// The Google OAuth callback reports raw codes in ?error=. Only the ones the
+// operator can act on get their own message; the rest share a generic one.
+const GOOGLE_ERROR_KEYS: Record<string, TKey<'agents'>> = {
+    access_denied: 'google.accessDenied',
+    no_refresh_token_grant_again: 'google.grantAgain',
 };
 
 export default function Agents() {
+    const t = useT('agents');
+    const tc = useT('common');
+    const { formatNumber } = useI18n();
+    const formatKb = (bytes: number) =>
+        t('upload.fileSize', { size: formatNumber(bytes / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) });
+    const providerDescription = (p: ProviderDef) => {
+        const key = PROVIDER_COPY[p.id]?.description;
+        return key ? t(key) : p.description;
+    };
+    const actionCopy = (p: ProviderDef, a: ProviderAction, field: keyof ActionCopy) => {
+        const key = PROVIDER_COPY[p.id]?.actions[a.id]?.[field];
+        return key ? t(key) : a[field];
+    };
+
     const [agents, setAgents] = useState<Agent[]>([]);
     const [loading, setLoading] = useState(true);
     
@@ -256,7 +310,7 @@ export default function Agents() {
                 }
             } catch (e) {
                 console.error('Failed to upload attachment', att.file.name, e);
-                toast.error(`Could not upload ${att.file.name}`);
+                toast.error(t('save.attachmentFailed', { name: att.file.name }));
             }
         }
     };
@@ -272,7 +326,7 @@ export default function Agents() {
         const params = new URLSearchParams(window.location.search);
         if (params.get('connected') === 'google') {
             const email = params.get('email') || '';
-            toast.success(email ? `Connected ${email}` : 'Google account connected');
+            toast.success(email ? t('google.connectedAs', { email }) : t('google.connected'));
             fetchGoogleConn();
             const agentId = params.get('agent');
             if (agentId) setReopenAgentId(agentId);
@@ -282,7 +336,7 @@ export default function Agents() {
             url.searchParams.delete('agent');
             window.history.replaceState({}, '', url.toString());
         } else if (params.get('error')) {
-            toast.error(`Google connect failed: ${params.get('error')}`);
+            toast.error(t(GOOGLE_ERROR_KEYS[params.get('error') || ''] || 'google.connectFailed'));
             const url = new URL(window.location.href);
             url.searchParams.delete('error');
             window.history.replaceState({}, '', url.toString());
@@ -324,22 +378,24 @@ export default function Agents() {
                 window.location.href = res.data.auth_url;
                 return;
             }
-            toast.error('Server did not return an authorization URL');
+            toast.error(t('google.startFailed'));
         } catch (err: any) {
-            toast.error(err?.response?.data?.error || 'Failed to start Google authorization');
+            // Plan limits are already toasted by the api client.
+            if (err?.__handled) return;
+            toast.error(t('google.startFailed'));
         } finally {
             setGoogleAuthLoading(false);
         }
     };
 
     const disconnectGoogle = async () => {
-        if (!(await confirmDialog({ message: 'Disconnect the workspace Google account? Any integrations relying on it will stop working until reconnected.', danger: true }))) return;
+        if (!(await confirmDialog({ message: t('google.disconnectConfirm'), confirmLabel: tc('actions.disconnect'), danger: true }))) return;
         try {
             await api.delete('/api/integrations/oauth/google/disconnect');
             setGoogleConn({ connected: false });
-            toast.success('Google account disconnected');
+            toast.success(t('google.disconnected'));
         } catch {
-            toast.error('Failed to disconnect');
+            toast.error(t('google.disconnectFailed'));
         }
     };
 
@@ -358,7 +414,7 @@ export default function Agents() {
                 setResourceFiles(null);
             } else {
                 setResourceFiles([]);
-                toast.error(err?.response?.data?.error || 'Failed to load Drive files');
+                toast.error(t('resource.loadFailed'));
             }
         } finally {
             setResourceLoading(false);
@@ -437,7 +493,7 @@ export default function Agents() {
             setIsUploadModalOpen(false);
             fetchDocuments(currentAgent.id);
         } catch (err) {
-            toast.error('Failed to upload document');
+            toast.error(t('documents.uploadFailed'));
         } finally {
             setIsUploading(false);
         }
@@ -465,21 +521,23 @@ export default function Agents() {
             fetchDocuments(currentAgent.id);
         } catch (err: any) {
             if (err?.__handled || err?.response?.status === 402) return;
-            toast.error(err?.response?.data?.error || 'Failed to add website');
+            // The backend explains rejections in English only; a 400 here means
+            // the address itself was refused (malformed or not a public page).
+            toast.error(t(err?.response?.status === 400 ? 'upload.websiteInvalid' : 'upload.websiteFailed'));
         } finally {
             setIsUploading(false);
         }
     };
 
     const handleDeleteDocument = async (docId: string) => {
-        if (!(await confirmDialog({ message: 'Are you sure you want to delete this document?', danger: true }))) return;
+        if (!(await confirmDialog({ message: t('documents.deleteConfirm'), danger: true }))) return;
         if (!currentAgent) return;
 
         try {
             await api.delete(`/agents/${currentAgent.id}/documents/${docId}`);
             fetchDocuments(currentAgent.id);
         } catch (err) {
-            toast.error('Failed to delete document');
+            toast.error(t('documents.deleteFailed'));
         }
     };
 
@@ -497,7 +555,7 @@ export default function Agents() {
         if (!currentAgent || !imageFile) return;
         const caption = imageCaption.trim();
         if (!caption) {
-            toast.error('Caption is required — the agent uses it to decide when to send the image.');
+            toast.error(t('images.captionRequired'));
             return;
         }
         setIsImageUploading(true);
@@ -513,31 +571,40 @@ export default function Agents() {
             setIsImageModalOpen(false);
             fetchImages(currentAgent.id);
         } catch (err: any) {
-            toast.error(err?.response?.data?.error || 'Failed to upload image');
+            if (err?.__handled) return;
+            // The backend's reasons are English-only, so map the ones a user can
+            // fix (size, file type) to our own copy.
+            const status = err?.response?.status;
+            const reason: string = err?.response?.data?.error || '';
+            toast.error(t(
+                status === 413 ? 'images.tooLarge'
+                    : /unsupported image type/i.test(reason) ? 'images.unsupportedType'
+                    : 'images.uploadFailed',
+            ));
         } finally {
             setIsImageUploading(false);
         }
     };
 
     const handleDeleteImage = async (imageId: string) => {
-        if (!(await confirmDialog({ message: 'Delete this image from the knowledge base?', danger: true }))) return;
+        if (!(await confirmDialog({ message: t('images.deleteConfirm'), danger: true }))) return;
         if (!currentAgent) return;
         try {
             await api.delete(`/agents/${currentAgent.id}/images/${imageId}`);
             fetchImages(currentAgent.id);
         } catch (err) {
-            toast.error('Failed to delete image');
+            toast.error(t('images.deleteFailed'));
         }
     };
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
         const confirmed = await confirmDialog({
-            title: currentAgent ? 'Save changes?' : 'Create this agent?',
+            title: currentAgent ? t('save.confirmEditTitle') : t('save.confirmCreateTitle'),
             message: currentAgent
-                ? 'Save your changes to this AI agent?'
-                : 'Create this AI agent with the settings you entered?',
-            confirmLabel: currentAgent ? 'Save Changes' : 'Create Agent',
+                ? t('save.confirmEditMessage')
+                : t('save.confirmCreateMessage'),
+            confirmLabel: currentAgent ? t('save.confirmEditLabel') : t('header.createAgent'),
         });
         if (!confirmed) return;
         try {
@@ -554,20 +621,20 @@ export default function Agents() {
                 if (pendingAttachments.length) {
                     await uploadPendingAttachments(currentAgent.id, pendingAttachments);
                 }
-                toast.success('Agent updated successfully!');
+                toast.success(t('save.updated'));
             } else {
                 const res = await api.post('/agents/', payload);
                 const newId: string | undefined = res.data?.id;
                 if (newId && pendingAttachments.length) {
                     await uploadPendingAttachments(newId, pendingAttachments);
                 }
-                toast.success('Agent created successfully!');
+                toast.success(t('save.created'));
             }
             setPendingAttachments([]);
             setIsEditing(false);
             fetchAgents();
         } catch (err) {
-            toast.error('Failed to save agent');
+            toast.error(t('save.failed'));
             console.error(err);
         }
     };
@@ -665,7 +732,7 @@ export default function Agents() {
             resetToolForm();
             fetchIntegrations(currentAgent.id);
         } catch (err) {
-            toast.error('Failed to create tool');
+            toast.error(t('tools.createFailed'));
         }
     };
 
@@ -837,12 +904,12 @@ export default function Agents() {
         // Validate required credentials
         for (const f of activeProvider.credentialFields) {
             if (!providerCreds[f.key]?.trim()) {
-                toast.error(`Missing credential: ${f.label}`);
+                toast.error(t('tools.missingCredential', { field: f.label }));
                 return;
             }
         }
         if (!providerToolName.trim()) {
-            toast.info('Tool name is required');
+            toast.info(t('tools.nameRequired'));
             return;
         }
 
@@ -874,13 +941,13 @@ export default function Agents() {
             // connection at runtime. Record auth_type so executeHTTPTool's
             // preprocessing knows to do the swap.
             if (!googleConn?.connected) {
-                toast.error('Connect a Google account before saving this tool.');
+                toast.error(t('google.connectFirst'));
                 return;
             }
             const required = activeAction.scopes || [];
             const missing = required.filter(s => !(googleConn.scopes || []).includes(s));
             if (missing.length > 0) {
-                toast.error(`Missing Google permission${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}. Click "Grant permission" first.`);
+                toast.error(t('google.missingPermissions', { count: missing.length, scopes: missing.join(', ') }));
                 return;
             }
             credentials.auth_type = 'google_oauth';
@@ -897,7 +964,7 @@ export default function Agents() {
         let displayName = `${activeProvider.name} · ${activeAction.name}`;
         if (activeAction.resource) {
             if (!pickedResource) {
-                toast.error(`Pick a ${activeAction.resource.kind} first.`);
+                toast.error(t(`resource.${activeAction.resource.kind}.pickFirst`));
                 setProviderSaving(false);
                 return;
             }
@@ -922,30 +989,30 @@ export default function Agents() {
             closeProviderConfig();
             fetchIntegrations(currentAgent.id);
         } catch (err) {
-            toast.error('Failed to save integration');
+            toast.error(t('tools.saveFailed'));
         } finally {
             setProviderSaving(false);
         }
     };
 
     const handleDeleteIntegration = async (integId: string) => {
-        if (!(await confirmDialog({ message: 'Delete this tool?', danger: true }))) return;
+        if (!(await confirmDialog({ message: t('tools.deleteConfirm'), danger: true }))) return;
         if (!currentAgent) return;
         try {
             await api.delete(`/agents/${currentAgent.id}/integrations/${integId}`);
             fetchIntegrations(currentAgent.id);
         } catch (err) {
-            toast.error('Failed to delete integration');
+            toast.error(t('tools.deleteFailed'));
         }
     };
 
     const handleDelete = async (id: string) => {
-        if (!(await confirmDialog({ message: 'Are you sure you want to delete this AI agent?', danger: true }))) return;
+        if (!(await confirmDialog({ message: t('list.deleteConfirm'), danger: true }))) return;
         try {
             await api.delete(`/agents/${id}`);
             fetchAgents();
         } catch (err) {
-            toast.error('Failed to delete agent');
+            toast.error(t('list.deleteFailed'));
         }
     };
 
@@ -953,7 +1020,9 @@ export default function Agents() {
         setCurrentAgent(null);
         setName('');
         setDescription('');
-        setSystemPrompt('You are a helpful customer support agent for our business. Always be polite and concise.');
+        // A starter the operator edits, so it follows the UI language. The
+        // model still replies in the customer's language either way.
+        setSystemPrompt(t('form.defaultInstructions'));
         setKnowledgeBase('');
         setStatus(true);
         setSuggestedIntegrations([]);
@@ -994,8 +1063,9 @@ export default function Agents() {
         setWizardMessages([
             {
                 role: 'assistant',
-                content:
-                    "Hi! I can help you build any kind of AI agent for your WhatsApp — support, sales, bookings, an FAQ bot, a personal assistant, whatever you have in mind. Tell me what you'd like it to do, in your own words. You can also attach documents or images to give it knowledge.",
+                // Sent to the model as the opening turn too, so it sees the
+                // same greeting (and language) the operator does.
+                content: t('wizard.greeting'),
             },
         ]);
         setWizardInput('');
@@ -1024,7 +1094,7 @@ export default function Agents() {
             {
                 role: 'assistant',
                 content: configSummary,
-                display: `You're editing "${agent.name}". Tell me what you'd like to adjust — its tone, what it knows, how it replies, anything — and I'll update the draft for you.`,
+                display: t('wizard.editGreeting', { name: agent.name }),
             },
         ]);
         setWizardInput('');
@@ -1046,7 +1116,7 @@ export default function Agents() {
         // the existing docs/integrations/images stay attached. Fall back to the
         // agent's own values for any field the draft left blank.
         setCurrentAgent(editing);
-        setName(wizardDraft.name || editing?.name || 'My Assistant');
+        setName(wizardDraft.name || editing?.name || t('defaults.agentName'));
         setDescription(wizardDraft.description ?? editing?.description ?? '');
         setSystemPrompt(wizardDraft.system_prompt || editing?.system_prompt || '');
         setKnowledgeBase(wizardDraft.knowledge_base ?? editing?.knowledge_base ?? '');
@@ -1058,7 +1128,7 @@ export default function Agents() {
         setPendingAttachments([...carriedAttachments, ...wizardAttachments]);
         setIsWizardOpen(false);
         setIsEditing(true);
-        toast.success(editing ? 'Changes ready — review and save your agent.' : 'Draft ready — review and save your agent.');
+        toast.success(editing ? t('wizard.changesReady') : t('wizard.draftReady'));
     };
 
     const sendWizardMessage = async () => {
@@ -1106,7 +1176,7 @@ export default function Agents() {
         let display = content;
         if (newAtts.length > 0) {
             const names = newAtts.map(a => a.file.name).join(', ');
-            const note = `[Attached ${newAtts.length === 1 ? 'file' : 'files'}: ${names}]`;
+            const note = t('wizard.attachedNote', { count: newAtts.length, names });
             display = text ? `${text}\n\n${note}` : note;
         }
         const nextHistory: WizardMsg[] = [...wizardMessages, { role: 'user', content, display }];
@@ -1137,7 +1207,7 @@ export default function Agents() {
                 setWizardDraft(draft);
             }
         } catch (err) {
-            toast.error('Could not reach the setup assistant. Please try again.');
+            toast.error(t('wizard.unreachable'));
             console.error(err);
         } finally {
             setWizardSending(false);
@@ -1154,8 +1224,8 @@ export default function Agents() {
                     <>
                         <div className="flex justify-between items-center mb-8">
                             <div>
-                                <h1 className="text-3xl font-bold text-ink mb-2 tracking-tight">AI Agents</h1>
-                                <p className="text-ink-soft font-medium">Configure auto-reply agents with custom knowledge bases.</p>
+                                <h1 className="text-3xl font-bold text-ink mb-2 tracking-tight">{t('header.title')}</h1>
+                                <p className="text-ink-soft font-medium">{t('header.subtitle')}</p>
                             </div>
                             <div className="flex items-center gap-3">
                                 <button
@@ -1163,31 +1233,31 @@ export default function Agents() {
                                     className="px-5 py-3 bg-surface border border-brand-500/30 text-brand-700 hover:bg-brand-500/5 font-bold rounded-xl transition-all shadow-soft flex items-center active:scale-95"
                                 >
                                     <Sparkles className="w-5 h-5 mr-2" />
-                                    Build with AI
+                                    {t('header.buildWithAi')}
                                 </button>
                                 <button
                                     onClick={openCreateForm}
                                     className="px-5 py-3 bg-brand-600 hover:bg-brand-500 text-white font-bold rounded-xl transition-all shadow-lg shadow-brand-500/30 flex items-center active:scale-95"
                                 >
                                     <Plus className="w-5 h-5 mr-2" />
-                                    Create Agent
+                                    {t('header.createAgent')}
                                 </button>
                             </div>
                         </div>
 
                         {loading ? (
-                            <div className="text-center py-10 text-ink-soft font-bold tracking-widest uppercase">Loading agents...</div>
+                            <div className="text-center py-10 text-ink-soft font-bold tracking-widest uppercase">{t('list.loading')}</div>
                         ) : agents.length === 0 ? (
                             <div className="text-center py-16 bg-surface rounded-3xl border border-surface-border shadow-soft">
                                 <Bot className="w-16 h-16 text-ink-faint mx-auto mb-6" />
-                                <h3 className="text-xl font-bold text-ink mb-2">No AI Agents</h3>
-                                <p className="text-ink-soft mb-6 font-medium">You haven't created any AI agents yet.</p>
+                                <h3 className="text-xl font-bold text-ink mb-2">{t('empty.title')}</h3>
+                                <p className="text-ink-soft mb-6 font-medium">{t('empty.body')}</p>
                                 <div className="flex items-center justify-center gap-3">
                                     <button onClick={openWizard} className="px-5 py-2.5 bg-brand-600 hover:bg-brand-500 text-white font-bold rounded-xl transition-all shadow-lg shadow-brand-500/30 flex items-center active:scale-95">
-                                        <Sparkles className="w-4 h-4 mr-2" /> Build with AI
+                                        <Sparkles className="w-4 h-4 mr-2" /> {t('header.buildWithAi')}
                                     </button>
                                     <button onClick={openCreateForm} className="text-brand-600 font-bold hover:text-brand-700 transition-colors uppercase tracking-widest text-sm">
-                                        Or create manually &rarr;
+                                        {t('empty.createManually')} &rarr;
                                     </button>
                                 </div>
                             </div>
@@ -1200,13 +1270,13 @@ export default function Agents() {
                                                 <Bot className="w-7 h-7" />
                                             </div>
                                             <div className="flex space-x-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                                                <button onClick={() => openEditWithAI(agent)} title="Edit with AI" className="p-2 text-ink-soft hover:text-brand-600 hover:bg-brand-500/10 rounded-xl transition-all bg-surface-muted border border-surface-border">
+                                                <button onClick={() => openEditWithAI(agent)} title={t('list.editWithAi')} className="p-2 text-ink-soft hover:text-brand-600 hover:bg-brand-500/10 rounded-xl transition-all bg-surface-muted border border-surface-border">
                                                     <Sparkles className="w-4 h-4" />
                                                 </button>
-                                                <button onClick={() => openEditForm(agent)} title="Edit manually" className="p-2 text-ink-soft hover:text-brand-600 hover:bg-brand-500/10 rounded-xl transition-all bg-surface-muted border border-surface-border">
+                                                <button onClick={() => openEditForm(agent)} title={t('list.editManually')} className="p-2 text-ink-soft hover:text-brand-600 hover:bg-brand-500/10 rounded-xl transition-all bg-surface-muted border border-surface-border">
                                                     <Edit2 className="w-4 h-4" />
                                                 </button>
-                                                <button onClick={() => handleDelete(agent.id)} title="Delete" className="p-2 text-ink-soft hover:text-red-600 hover:bg-red-50 rounded-xl transition-all bg-surface-muted border border-surface-border">
+                                                <button onClick={() => handleDelete(agent.id)} title={tc('actions.delete')} className="p-2 text-ink-soft hover:text-red-600 hover:bg-red-50 rounded-xl transition-all bg-surface-muted border border-surface-border">
                                                     <Trash2 className="w-4 h-4" />
                                                 </button>
                                             </div>
@@ -1215,11 +1285,11 @@ export default function Agents() {
                                             <h3 className="text-xl font-bold text-ink tracking-tight">{agent.name}</h3>
                                             {agent.status ? (
                                                 <span className="flex items-center text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 uppercase tracking-widest">
-                                                    <CheckCircle2 className="w-3 h-3 mr-1" /> Active
+                                                    <CheckCircle2 className="w-3 h-3 mr-1" /> {tc('status.active')}
                                                 </span>
                                             ) : (
                                                 <span className="flex items-center text-[10px] font-bold text-ink-soft bg-surface-muted px-2.5 py-1 rounded-lg border border-surface-border uppercase tracking-widest">
-                                                    <XCircle className="w-3 h-3 mr-1" /> Inactive
+                                                    <XCircle className="w-3 h-3 mr-1" /> {t('list.inactive')}
                                                 </span>
                                             )}
                                         </div>
@@ -1238,9 +1308,9 @@ export default function Agents() {
                         <div className="flex items-center justify-between mb-8">
                             <h1 className="text-3xl font-bold text-ink flex items-center tracking-tight">
                                 <button onClick={() => setIsEditing(false)} className="mr-4 text-ink-soft hover:text-ink transition tracking-normal font-bold text-base flex items-center">
-                                    <span className="mr-2">&larr;</span> Back
+                                    <span className="mr-2">&larr;</span> {tc('actions.back')}
                                 </button>
-                                {currentAgent ? 'Edit AI Agent' : 'Create AI Agent'}
+                                {currentAgent ? t('form.editTitle') : t('form.createTitle')}
                             </h1>
                         </div>
 
@@ -1251,15 +1321,15 @@ export default function Agents() {
                                         <Sparkles className="w-5 h-5" />
                                     </div>
                                     <div className="flex-1">
-                                        <h3 className="text-sm font-bold text-ink">Recommended next steps</h3>
+                                        <h3 className="text-sm font-bold text-ink">{t('suggestions.title')}</h3>
 
                                         {/* Only ever non-empty while INTEGRATIONS_ENABLED (see createAgentFromWizard). */}
                                         {suggestedIntegrations.length > 0 && (
                                             <>
                                                 <p className="text-xs text-ink-soft font-medium mt-0.5">
                                                     {currentAgent
-                                                        ? 'Based on your chat, set up these securely — you’ll connect accounts here, never in the chat.'
-                                                        : 'Save your agent first, then come back here to connect these securely.'}
+                                                        ? t('suggestions.connectSecurely')
+                                                        : t('suggestions.saveFirst')}
                                                 </p>
                                                 <div className="flex flex-wrap gap-2 mt-4">
                                                     {suggestedIntegrations.map(id => (
@@ -1273,12 +1343,14 @@ export default function Agents() {
                                                                 {id === 'HTTP_REQUEST'
                                                                     ? <Globe className="w-4 h-4" />
                                                                     : <BrandLogo providerId={id} className="w-4 h-4" />}
-                                                                Connect {INTEGRATION_LABELS[id] || id}
+                                                                {t('suggestions.connect', {
+                                                                    name: id === 'HTTP_REQUEST' ? t('suggestions.customApi') : INTEGRATION_LABELS[id] || id,
+                                                                })}
                                                             </button>
                                                             <button
                                                                 type="button"
                                                                 onClick={() => dismissSuggestion(id)}
-                                                                title="Dismiss"
+                                                                title={tc('actions.dismiss')}
                                                                 className="p-1 text-ink-faint hover:text-ink hover:bg-surface-muted rounded-lg transition-colors"
                                                             >
                                                                 <X className="w-3.5 h-3.5" />
@@ -1293,8 +1365,11 @@ export default function Agents() {
                                             <div className={cn('flex items-center gap-2 text-xs text-ink-soft font-medium', suggestedIntegrations.length > 0 ? 'mt-4' : 'mt-1.5')}>
                                                 <Info className="w-4 h-4 text-brand-600 shrink-0" />
                                                 <span>
-                                                    You mentioned this agent should answer on <span className="font-bold text-ink">{suggestedChannelHint}</span>. Assign it on the{' '}
-                                                    <a href="/channels" className="text-brand-600 font-bold hover:text-brand-700 underline underline-offset-2">Channels</a> page once saved.
+                                                    {t.rich('suggestions.channelHint', {
+                                                        channel: suggestedChannelHint,
+                                                        b: chunks => <span className="font-bold text-ink">{chunks}</span>,
+                                                        link: chunks => <a href="/channels" className="text-brand-600 font-bold hover:text-brand-700 underline underline-offset-2">{chunks}</a>,
+                                                    })}
                                                 </span>
                                             </div>
                                         )}
@@ -1306,17 +1381,17 @@ export default function Agents() {
                         <form onSubmit={handleSave} className="space-y-6">
                             {/* Basic Info */}
                             <div className="bg-surface border border-surface-border rounded-3xl shadow-soft p-8 space-y-6">
-                                <h2 className="text-xl font-bold text-ink border-b border-surface-border pb-4">General Settings</h2>
+                                <h2 className="text-xl font-bold text-ink border-b border-surface-border pb-4">{t('form.generalSettings')}</h2>
                                 
                                 <div className="grid grid-cols-2 gap-6">
                                     <div className="col-span-2 sm:col-span-1">
-                                        <label className="block text-xs font-bold text-ink-soft mb-2 uppercase tracking-widest">Agent Name <span className="text-brand-500">*</span></label>
+                                        <label className="block text-xs font-bold text-ink-soft mb-2 uppercase tracking-widest">{t('form.nameLabel')} <span className="text-brand-500">*</span></label>
                                         <input
                                             required
                                             type="text"
                                             value={name}
                                             onChange={e => setName(e.target.value)}
-                                            placeholder="e.g. Sales Assistant"
+                                            placeholder={t('form.namePlaceholder')}
                                             className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium placeholder:text-ink-faint transition-all"
                                         />
                                     </div>
@@ -1328,32 +1403,32 @@ export default function Agents() {
                                                 onChange={e => setStatus(e.target.checked)}
                                                 className="w-5 h-5 text-brand-600 bg-surface-muted border-surface-border rounded focus:ring-brand-500 focus:ring-offset-white"
                                             />
-                                            <span className="ml-3 text-sm font-bold text-ink-muted group-hover:text-ink transition-colors">Agent Active</span>
+                                            <span className="ml-3 text-sm font-bold text-ink-muted group-hover:text-ink transition-colors">{t('form.activeLabel')}</span>
                                         </label>
                                     </div>
                                 </div>
 
                                 <div>
-                                    <label className="block text-xs font-bold text-ink-soft mb-1 uppercase tracking-widest">Agent Description <span className="text-brand-500/50">(for orchestration routing)</span></label>
-                                    <p className="text-xs text-brand-600/60 mb-3 font-medium">Briefly describe what this agent specializes in. The orchestrator uses this to route messages.</p>
+                                    <label className="block text-xs font-bold text-ink-soft mb-1 uppercase tracking-widest">{t('form.descriptionLabel')} <span className="text-brand-500/50">{t('form.descriptionHint')}</span></label>
+                                    <p className="text-xs text-brand-600/60 mb-3 font-medium">{t('form.descriptionHelp')}</p>
                                     <input
                                         type="text"
                                         value={description}
                                         onChange={e => setDescription(e.target.value)}
-                                        placeholder="e.g. Handles all FAQ and general inquiries about our business"
+                                        placeholder={t('form.descriptionPlaceholder')}
                                         className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium placeholder:text-ink-faint transition-all"
                                     />
                                 </div>
 
                                 <div>
-                                    <label className="block text-xs font-bold text-ink-soft mb-1 uppercase tracking-widest">System Prompt</label>
-                                    <p className="text-xs text-brand-600/60 mb-3 font-medium">Define the personality and direct goal of the AI.</p>
+                                    <label className="block text-xs font-bold text-ink-soft mb-1 uppercase tracking-widest">{t('form.instructionsLabel')}</label>
+                                    <p className="text-xs text-brand-600/60 mb-3 font-medium">{t('form.instructionsHelp')}</p>
                                     <ExpandableTextarea
-                                        title="System Prompt"
+                                        title={t('form.instructionsLabel')}
                                         value={systemPrompt}
                                         onChange={e => setSystemPrompt(e.target.value)}
                                         rows={4}
-                                        placeholder="You are a helpful customer support agent for our business..."
+                                        placeholder={t('form.instructionsPlaceholder')}
                                         className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none resize-none text-ink font-medium placeholder:text-ink-faint transition-all custom-scrollbar"
                                     />
                                 </div>
@@ -1362,19 +1437,19 @@ export default function Agents() {
                             {/* Knowledge Base */}
                             <div className="bg-surface border border-surface-border rounded-3xl shadow-soft p-8 space-y-8">
                                 <div className="border-b border-surface-border pb-4 flex justify-between items-center">
-                                    <h2 className="text-xl font-bold text-ink">Knowledge Base</h2>
-                                    <p className="text-[10px] text-brand-600 font-bold bg-brand-500/10 border border-brand-500/20 px-3 py-1.5 rounded-lg uppercase tracking-widest shadow-inner shadow-brand-500/30">RAG Engine Active</p>
+                                    <h2 className="text-xl font-bold text-ink">{t('knowledge.title')}</h2>
+                                    <p className="text-[10px] text-brand-600 font-bold bg-brand-500/10 border border-brand-500/20 px-3 py-1.5 rounded-lg uppercase tracking-widest shadow-inner shadow-brand-500/30">{t('knowledge.badge')}</p>
                                 </div>
 
                                 <div>
-                                    <label className="block text-xs font-bold text-ink-soft mb-1 uppercase tracking-widest">Primary Instructions & Facts</label>
-                                    <p className="text-xs text-brand-600/60 mb-3 font-medium">Quick facts or core instructions that don't need a formal document.</p>
+                                    <label className="block text-xs font-bold text-ink-soft mb-1 uppercase tracking-widest">{t('knowledge.factsLabel')}</label>
+                                    <p className="text-xs text-brand-600/60 mb-3 font-medium">{t('knowledge.factsHelp')}</p>
                                     <ExpandableTextarea
-                                        title="Knowledge Base"
+                                        title={t('knowledge.title')}
                                         value={knowledgeBase}
                                         onChange={e => setKnowledgeBase(e.target.value)}
                                         rows={5}
-                                        placeholder="Our store hours are 9 AM to 5 PM Monday through Friday..."
+                                        placeholder={t('knowledge.factsPlaceholder')}
                                         className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none resize-none text-ink font-medium placeholder:text-ink-faint transition-all custom-scrollbar"
                                     />
                                 </div>
@@ -1382,8 +1457,8 @@ export default function Agents() {
                                 <div className="space-y-5 pt-4">
                                     <div className="flex justify-between items-center">
                                         <div>
-                                            <h3 className="text-sm font-bold text-ink uppercase tracking-wider">Documents</h3>
-                                            <p className="text-xs text-ink-soft font-medium mt-1">Upload PDFs, Docs, or PPTs for deep semantic knowledge.</p>
+                                            <h3 className="text-sm font-bold text-ink uppercase tracking-wider">{t('documents.title')}</h3>
+                                            <p className="text-xs text-ink-soft font-medium mt-1">{t('documents.help')}</p>
                                         </div>
                                         {currentAgent ? (
                                             <button
@@ -1392,12 +1467,12 @@ export default function Agents() {
                                                 className="px-4 py-2 bg-brand-500/10 text-brand-600 hover:bg-brand-500/20 hover:text-ink border border-brand-500/20 text-xs font-bold rounded-xl transition-all flex items-center shadow-lg shadow-brand-500/5 active:scale-95"
                                             >
                                                 <Upload className="w-4 h-4 mr-2" />
-                                                Add Document
+                                                {t('documents.add')}
                                             </button>
                                         ) : (
                                             <label className="px-4 py-2 bg-brand-500/10 text-brand-600 hover:bg-brand-500/20 hover:text-ink border border-brand-500/20 text-xs font-bold rounded-xl transition-all flex items-center shadow-lg shadow-brand-500/5 active:scale-95 cursor-pointer">
                                                 <Upload className="w-4 h-4 mr-2" />
-                                                Add Document
+                                                {t('documents.add')}
                                                 <input
                                                     type="file"
                                                     multiple
@@ -1413,8 +1488,8 @@ export default function Agents() {
                                         pendingAttachments.filter(a => a.kind === 'document').length === 0 ? (
                                             <div className="p-10 border-2 border-dashed border-surface-border rounded-2xl text-center bg-surface-muted/50 hover:border-brand-500/30 transition-colors">
                                                 <FileText className="w-10 h-10 text-ink-faint mx-auto mb-3" />
-                                                <p className="text-sm text-ink-soft font-bold tracking-wide">No documents added yet.</p>
-                                                <p className="text-xs text-ink-faint mt-1 font-medium">Added files upload automatically when you save the agent.</p>
+                                                <p className="text-sm text-ink-soft font-bold tracking-wide">{t('documents.emptyPending')}</p>
+                                                <p className="text-xs text-ink-faint mt-1 font-medium">{t('documents.emptyPendingHelp')}</p>
                                             </div>
                                         ) : (
                                             <div className="space-y-3">
@@ -1426,7 +1501,7 @@ export default function Agents() {
                                                             </div>
                                                             <div className="overflow-hidden">
                                                                 <h4 className="text-sm font-bold text-ink truncate">{att.file.name}</h4>
-                                                                <span className="text-[10px] text-amber-600 font-bold uppercase tracking-widest">Uploads on save</span>
+                                                                <span className="text-[10px] text-amber-600 font-bold uppercase tracking-widest">{t('documents.uploadsOnSave')}</span>
                                                             </div>
                                                         </div>
                                                         <button
@@ -1443,7 +1518,7 @@ export default function Agents() {
                                     ) : documents.length === 0 ? (
                                         <div className="p-10 border-2 border-dashed border-surface-border rounded-2xl text-center bg-surface-muted/50 hover:border-brand-500/30 transition-colors">
                                             <FileText className="w-10 h-10 text-ink-faint mx-auto mb-3" />
-                                            <p className="text-sm text-ink-soft font-bold tracking-wide">No documents uploaded yet.</p>
+                                            <p className="text-sm text-ink-soft font-bold tracking-wide">{t('documents.empty')}</p>
                                         </div>
                                     ) : (
                                         <div className="space-y-4">
@@ -1456,22 +1531,22 @@ export default function Agents() {
                                                         <div className="overflow-hidden">
                                                             <h4 className="text-base font-bold text-ink truncate mb-1">{doc.title}</h4>
                                                             <div className="flex items-center space-x-3">
-                                                                <span className="text-[10px] text-ink-soft font-bold uppercase tracking-widest">{doc.purpose || 'General Knowledge'}</span>
+                                                                <span className="text-[10px] text-ink-soft font-bold uppercase tracking-widest">{doc.purpose || t('documents.generalPurpose')}</span>
                                                                 <span className="text-[10px] text-ink-faint">•</span>
                                                                 {doc.status === 'PROCESSING' ? (
                                                                     <span className="flex items-center text-[10px] font-bold text-amber-600 tracking-widest uppercase">
                                                                         <Loader2 className="w-3 h-3 mr-1.5 animate-spin" />
-                                                                        Analyzing {doc.progress || 0}%...
+                                                                        {t('documents.analyzing', { progress: doc.progress || 0 })}
                                                                     </span>
                                                                 ) : doc.status === 'FAILED' ? (
                                                                     <span className="flex items-center text-[10px] font-bold text-red-600 tracking-widest uppercase">
                                                                         <XCircle className="w-3 h-3 mr-1.5" />
-                                                                        Failed
+                                                                        {t('documents.failed')}
                                                                     </span>
                                                                 ) : (
                                                                     <span className="flex items-center text-[10px] font-bold text-emerald-700 tracking-widest uppercase">
                                                                         <CheckCircle2 className="w-3 h-3 mr-1.5" />
-                                                                        Ready
+                                                                        {t('documents.ready')}
                                                                     </span>
                                                                 )}
                                                             </div>
@@ -1494,8 +1569,8 @@ export default function Agents() {
                                 <div className="space-y-5 pt-4">
                                     <div className="flex justify-between items-center">
                                         <div>
-                                            <h3 className="text-sm font-bold text-ink uppercase tracking-wider">Images</h3>
-                                            <p className="text-xs text-ink-soft font-medium mt-1">PNG, JPEG, or WebP. The agent sends the image whose caption best matches the customer&apos;s request.</p>
+                                            <h3 className="text-sm font-bold text-ink uppercase tracking-wider">{t('images.title')}</h3>
+                                            <p className="text-xs text-ink-soft font-medium mt-1">{t('images.help')}</p>
                                         </div>
                                         {currentAgent ? (
                                             <button
@@ -1504,12 +1579,12 @@ export default function Agents() {
                                                 className="px-4 py-2 bg-brand-500/10 text-brand-600 hover:bg-brand-500/20 hover:text-ink border border-brand-500/20 text-xs font-bold rounded-xl transition-all flex items-center shadow-lg shadow-brand-500/5 active:scale-95"
                                             >
                                                 <Upload className="w-4 h-4 mr-2" />
-                                                Add Image
+                                                {t('images.add')}
                                             </button>
                                         ) : (
                                             <label className="px-4 py-2 bg-brand-500/10 text-brand-600 hover:bg-brand-500/20 hover:text-ink border border-brand-500/20 text-xs font-bold rounded-xl transition-all flex items-center shadow-lg shadow-brand-500/5 active:scale-95 cursor-pointer">
                                                 <Upload className="w-4 h-4 mr-2" />
-                                                Add Image
+                                                {t('images.add')}
                                                 <input
                                                     type="file"
                                                     multiple
@@ -1525,8 +1600,8 @@ export default function Agents() {
                                         pendingAttachments.filter(a => a.kind === 'image').length === 0 ? (
                                             <div className="p-10 border-2 border-dashed border-surface-border rounded-2xl text-center bg-surface-muted/50 hover:border-brand-500/30 transition-colors">
                                                 <ImageIcon className="w-10 h-10 text-ink-faint mx-auto mb-3" />
-                                                <p className="text-sm text-ink-soft font-bold tracking-wide">No images added yet.</p>
-                                                <p className="text-xs text-ink-faint mt-1 font-medium">Added images upload automatically when you save the agent.</p>
+                                                <p className="text-sm text-ink-soft font-bold tracking-wide">{t('images.emptyPending')}</p>
+                                                <p className="text-xs text-ink-faint mt-1 font-medium">{t('images.emptyPendingHelp')}</p>
                                             </div>
                                         ) : (
                                             <div className="space-y-3">
@@ -1541,10 +1616,10 @@ export default function Agents() {
                                                                 type="text"
                                                                 value={att.caption}
                                                                 onChange={e => setPendingCaption(att.id, e.target.value)}
-                                                                placeholder="Caption (when should the agent send this?)"
+                                                                placeholder={t('images.captionPlaceholder')}
                                                                 className="w-full px-3 py-2 bg-surface border border-surface-border rounded-lg text-sm focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none"
                                                             />
-                                                            <span className="text-[10px] text-amber-600 font-bold uppercase tracking-widest">Uploads on save</span>
+                                                            <span className="text-[10px] text-amber-600 font-bold uppercase tracking-widest">{t('documents.uploadsOnSave')}</span>
                                                         </div>
                                                         <button
                                                             type="button"
@@ -1560,7 +1635,7 @@ export default function Agents() {
                                     ) : images.length === 0 ? (
                                         <div className="p-10 border-2 border-dashed border-surface-border rounded-2xl text-center bg-surface-muted/50 hover:border-brand-500/30 transition-colors">
                                             <ImageIcon className="w-10 h-10 text-ink-faint mx-auto mb-3" />
-                                            <p className="text-sm text-ink-soft font-bold tracking-wide">No images uploaded yet.</p>
+                                            <p className="text-sm text-ink-soft font-bold tracking-wide">{t('images.empty')}</p>
                                         </div>
                                     ) : (
                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1581,7 +1656,7 @@ export default function Agents() {
                                                             type="button"
                                                             onClick={() => handleDeleteImage(img.id)}
                                                             className="p-2 text-ink-soft hover:text-red-600 hover:bg-red-50 rounded-xl opacity-0 group-hover:opacity-100 transition-all flex-shrink-0"
-                                                            title="Delete image"
+                                                            title={t('images.delete')}
                                                         >
                                                             <Trash2 className="w-4 h-4" />
                                                         </button>
@@ -1596,33 +1671,29 @@ export default function Agents() {
                             {/* Integrations — HTTP Request Tools */}
                             <div className="bg-surface border border-surface-border rounded-3xl shadow-soft p-8 space-y-6">
                                 <div className="flex items-center justify-between border-b border-surface-border pb-4">
-                                    <h2 className="text-xl font-bold text-ink">Tools (Integrations)</h2>
+                                    <h2 className="text-xl font-bold text-ink">{t('tools.title')}</h2>
                                     {/* While integrations are off, adding new tools is paused.
                                         Tools an agent already has stay listed and keep working. */}
                                     {INTEGRATIONS_ENABLED ? (
                                         <button type="button" onClick={openProviderGallery} className="px-4 py-2 bg-brand-600 hover:bg-brand-500 text-white text-xs font-bold rounded-xl transition-all active:scale-95 flex items-center">
-                                            <Plus className="w-4 h-4 mr-1" /> Add Tool
+                                            <Plus className="w-4 h-4 mr-1" /> {t('tools.add')}
                                         </button>
                                     ) : (
                                         <span className="px-3 py-1.5 bg-surface-muted border border-surface-border text-ink-soft text-xs font-bold rounded-xl">
-                                            Coming soon
+                                            {tc('status.comingSoon')}
                                         </span>
                                     )}
                                 </div>
                                 <p className="text-sm text-ink-soft font-medium">
-                                    {INTEGRATIONS_ENABLED
-                                        ? 'Give your AI the ability to call external services like Gmail, Sheets, Docs, or any HTTP API.'
-                                        : 'Soon your AI will be able to call external services like Gmail, Sheets, Docs and any HTTP API. We’re putting the finishing touches on it.'}
+                                    {INTEGRATIONS_ENABLED ? t('tools.help') : t('tools.helpComingSoon')}
                                 </p>
 
                                 {integrations.length === 0 ? (
                                     <div className="text-center py-8 text-ink-soft">
                                         <Globe className="w-12 h-12 mx-auto mb-3 opacity-30" />
-                                        <p className="font-medium">{INTEGRATIONS_ENABLED ? 'No tools connected yet.' : 'Tool integrations are coming soon.'}</p>
+                                        <p className="font-medium">{INTEGRATIONS_ENABLED ? t('tools.empty') : t('tools.emptyComingSoon')}</p>
                                         <p className="text-xs mt-1">
-                                            {INTEGRATIONS_ENABLED
-                                                ? 'Pick from Gmail, Sheets, Docs, or connect any HTTP API.'
-                                                : 'Gmail, Sheets, Docs and custom HTTP tools are on the way.'}
+                                            {INTEGRATIONS_ENABLED ? t('tools.emptyHelp') : t('tools.emptyHelpComingSoon')}
                                         </p>
                                     </div>
                                 ) : (
@@ -1654,7 +1725,7 @@ export default function Agents() {
                                                                 href={provider.docsUrl}
                                                                 target="_blank"
                                                                 rel="noreferrer noopener"
-                                                                title={`${provider.name} API documentation`}
+                                                                title={t('tools.docsTitle', { name: provider.name })}
                                                                 className="p-2 text-ink-soft hover:text-brand-600 hover:bg-brand-500/10 rounded-lg transition-colors"
                                                             >
                                                                 <BookOpen className="w-4 h-4" />
@@ -1678,13 +1749,13 @@ export default function Agents() {
                                     onClick={() => setIsEditing(false)}
                                     className="px-8 py-3.5 mr-4 text-ink-soft font-bold hover:text-ink hover:bg-surface-muted rounded-xl transition-all"
                                 >
-                                    Cancel
+                                    {tc('actions.cancel')}
                                 </button>
                                 <button
                                     type="submit"
                                     className="px-8 py-3.5 bg-brand-600 hover:bg-brand-500 text-white font-bold rounded-xl shadow-lg shadow-brand-500/30 transition-all active:scale-95"
                                 >
-                                    Save AI Agent
+                                    {t('form.save')}
                                 </button>
                             </div>
                         </form>
@@ -1697,7 +1768,7 @@ export default function Agents() {
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/60 backdrop-blur-md animate-in fade-in duration-200">
                     <div className="bg-surface border border-surface-border rounded-3xl shadow-soft w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
                         <div className="px-8 py-6 border-b border-surface-border flex justify-between items-center bg-surface-muted/50">
-                            <h3 className="text-xl font-bold text-ink tracking-tight">Add New Document</h3>
+                            <h3 className="text-xl font-bold text-ink tracking-tight">{t('upload.title')}</h3>
                             <button onClick={() => setIsUploadModalOpen(false)} className="p-2 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-colors">
                                 <X className="w-5 h-5" />
                             </button>
@@ -1705,61 +1776,61 @@ export default function Agents() {
                         <form onSubmit={uploadMode === 'url' ? handleAddWebsite : handleUpload} className="p-8 space-y-6">
                             <div className="flex gap-2 p-1 bg-surface-muted rounded-xl">
                                 <button type="button" onClick={() => setUploadMode('file')} className={`flex-1 py-2 rounded-lg text-sm font-bold transition-all ${uploadMode === 'file' ? 'bg-surface text-ink shadow-soft' : 'text-ink-soft hover:text-ink'}`}>
-                                    <Upload className="w-4 h-4 inline mr-1.5 -mt-0.5" />File
+                                    <Upload className="w-4 h-4 inline mr-1.5 -mt-0.5" />{t('upload.modeFile')}
                                 </button>
                                 <button type="button" onClick={() => setUploadMode('url')} className={`flex-1 py-2 rounded-lg text-sm font-bold transition-all ${uploadMode === 'url' ? 'bg-surface text-ink shadow-soft' : 'text-ink-soft hover:text-ink'}`}>
-                                    <Globe className="w-4 h-4 inline mr-1.5 -mt-0.5" />Website
+                                    <Globe className="w-4 h-4 inline mr-1.5 -mt-0.5" />{t('upload.modeWebsite')}
                                 </button>
                             </div>
                             <div>
                                 <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">
-                                    {uploadMode === 'url' ? 'Title (optional)' : 'Document Title'} {uploadMode === 'file' && <span className="text-brand-500">*</span>}
+                                    {uploadMode === 'url' ? t('upload.titleOptional') : t('upload.titleLabel')} {uploadMode === 'file' && <span className="text-brand-500">*</span>}
                                 </label>
                                 <input
                                     required={uploadMode === 'file'}
                                     type="text"
                                     value={uploadTitle}
                                     onChange={e => setUploadTitle(e.target.value)}
-                                    placeholder="e.g. Employee Handbook"
+                                    placeholder={t('upload.titlePlaceholder')}
                                     className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium placeholder:text-ink-faint transition-all"
                                 />
                             </div>
                             <div>
-                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Purpose / Role</label>
+                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">{t('upload.purposeLabel')}</label>
                                 <input
                                     type="text"
                                     value={uploadPurpose}
                                     onChange={e => setUploadPurpose(e.target.value)}
-                                    placeholder="e.g. Shipping Policies"
+                                    placeholder={t('upload.purposePlaceholder')}
                                     className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium placeholder:text-ink-faint transition-all"
                                 />
                             </div>
                             <div>
-                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Description</label>
+                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">{t('upload.descriptionLabel')}</label>
                                 <textarea
                                     value={uploadDescription}
                                     onChange={e => setUploadDescription(e.target.value)}
                                     rows={3}
-                                    placeholder="Short summary of what this doc contains..."
+                                    placeholder={t('upload.descriptionPlaceholder')}
                                     className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium placeholder:text-ink-faint transition-all resize-none custom-scrollbar"
                                 />
                             </div>
                             
                             {uploadMode === 'url' ? (
                                 <div className="pt-2">
-                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-3">Website URL <span className="text-brand-500">*</span></label>
+                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-3">{t('upload.urlLabel')} <span className="text-brand-500">*</span></label>
                                     <input
                                         type="url"
                                         value={uploadUrl}
                                         onChange={e => setUploadUrl(e.target.value)}
-                                        placeholder="https://yourbusiness.com/about"
+                                        placeholder={t('upload.urlPlaceholder')}
                                         className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium placeholder:text-ink-faint transition-all"
                                     />
-                                    <p className="text-[11px] text-ink-soft mt-2">We&apos;ll read this page&apos;s text into the knowledge base. Add one page at a time.</p>
+                                    <p className="text-[11px] text-ink-soft mt-2">{t('upload.urlHelp')}</p>
                                 </div>
                             ) : (
                             <div className="pt-2">
-                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-3">Select File <span className="text-brand-500">*</span></label>
+                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-3">{t('upload.fileLabel')} <span className="text-brand-500">*</span></label>
                                 <div className="border-2 border-dashed border-surface-border rounded-2xl p-10 text-center hover:border-brand-500/50 hover:bg-brand-500/5 transition-all cursor-pointer group relative bg-surface-muted">
                                     <input
                                         type="file"
@@ -1774,15 +1845,15 @@ export default function Agents() {
                                                 <CheckCircle2 className="w-6 h-6" />
                                             </div>
                                             <p className="text-base font-bold text-ink truncate max-w-[200px] tracking-wide mb-1">{uploadFile.name}</p>
-                                            <p className="text-[10px] text-brand-600 font-bold tracking-widest uppercase">{(uploadFile.size / 1024).toFixed(1)} KB</p>
+                                            <p className="text-[10px] text-brand-600 font-bold tracking-widest uppercase">{formatKb(uploadFile.size)}</p>
                                         </div>
                                     ) : (
                                         <div className="flex flex-col items-center">
                                             <div className="w-12 h-12 bg-surface-muted text-ink-soft rounded-xl flex items-center justify-center mb-3 group-hover:text-brand-600 group-hover:bg-brand-500/10 transition-colors">
                                                 <Upload className="w-6 h-6" />
                                             </div>
-                                            <p className="text-sm font-bold text-ink tracking-wide">Drop PDF or Click to Browse</p>
-                                            <p className="text-[10px] text-ink-soft font-bold uppercase tracking-widest mt-2">MAX 20MB</p>
+                                            <p className="text-sm font-bold text-ink tracking-wide">{t('upload.dropHint')}</p>
+                                            <p className="text-[10px] text-ink-soft font-bold uppercase tracking-widest mt-2">{t('upload.maxSize')}</p>
                                         </div>
                                     )}
                                 </div>
@@ -1795,7 +1866,7 @@ export default function Agents() {
                                     onClick={() => setIsUploadModalOpen(false)}
                                     className="flex-1 px-5 py-3.5 text-sm font-bold text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-all"
                                 >
-                                    Cancel
+                                    {tc('actions.cancel')}
                                 </button>
                                 <button
                                     disabled={isUploading || (uploadMode === 'file' ? !uploadFile : !uploadUrl.trim())}
@@ -1805,9 +1876,9 @@ export default function Agents() {
                                     {isUploading ? (
                                         <>
                                             <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                            Uploading...
+                                            {t('upload.uploading')}
                                         </>
-                                    ) : 'Start Processing'}
+                                    ) : t('upload.start')}
                                 </button>
                             </div>
                         </form>
@@ -1820,28 +1891,28 @@ export default function Agents() {
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/60 backdrop-blur-md animate-in fade-in duration-200">
                     <div className="bg-surface border border-surface-border rounded-3xl shadow-soft w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
                         <div className="px-8 py-6 border-b border-surface-border flex justify-between items-center bg-surface-muted/50">
-                            <h3 className="text-xl font-bold text-ink tracking-tight">Add Image</h3>
+                            <h3 className="text-xl font-bold text-ink tracking-tight">{t('images.add')}</h3>
                             <button onClick={() => setIsImageModalOpen(false)} className="p-2 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-colors">
                                 <X className="w-5 h-5" />
                             </button>
                         </div>
                         <form onSubmit={handleImageUpload} className="p-8 space-y-6">
                             <div>
-                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Caption <span className="text-brand-500">*</span></label>
+                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">{t('images.modal.captionLabel')} <span className="text-brand-500">*</span></label>
                                 <textarea
                                     required
                                     value={imageCaption}
                                     onChange={e => setImageCaption(e.target.value)}
                                     rows={3}
                                     maxLength={500}
-                                    placeholder="e.g. Product packaging — green box, 250ml bottle"
+                                    placeholder={t('images.modal.captionPlaceholder')}
                                     className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium placeholder:text-ink-faint transition-all resize-none custom-scrollbar"
                                 />
-                                <p className="text-[10px] text-ink-soft font-medium mt-2">The agent reads this to decide when to send the image. Be specific.</p>
+                                <p className="text-[10px] text-ink-soft font-medium mt-2">{t('images.modal.captionHelp')}</p>
                             </div>
 
                             <div className="pt-2">
-                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-3">Image <span className="text-brand-500">*</span></label>
+                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-3">{t('images.modal.fileLabel')} <span className="text-brand-500">*</span></label>
                                 <div className="border-2 border-dashed border-surface-border rounded-2xl p-10 text-center hover:border-brand-500/50 hover:bg-brand-500/5 transition-all cursor-pointer group relative bg-surface-muted">
                                     <input
                                         type="file"
@@ -1856,15 +1927,15 @@ export default function Agents() {
                                                 <CheckCircle2 className="w-6 h-6" />
                                             </div>
                                             <p className="text-base font-bold text-ink truncate max-w-[200px] tracking-wide mb-1">{imageFile.name}</p>
-                                            <p className="text-[10px] text-brand-600 font-bold tracking-widest uppercase">{(imageFile.size / 1024).toFixed(1)} KB</p>
+                                            <p className="text-[10px] text-brand-600 font-bold tracking-widest uppercase">{formatKb(imageFile.size)}</p>
                                         </div>
                                     ) : (
                                         <div className="flex flex-col items-center">
                                             <div className="w-12 h-12 bg-surface-muted text-ink-soft rounded-xl flex items-center justify-center mb-3 group-hover:text-brand-600 group-hover:bg-brand-500/10 transition-colors">
                                                 <ImageIcon className="w-6 h-6" />
                                             </div>
-                                            <p className="text-sm font-bold text-ink tracking-wide">PNG, JPEG, or WebP</p>
-                                            <p className="text-[10px] text-ink-soft font-bold uppercase tracking-widest mt-2">MAX 5MB</p>
+                                            <p className="text-sm font-bold text-ink tracking-wide">{t('images.modal.fileTypes')}</p>
+                                            <p className="text-[10px] text-ink-soft font-bold uppercase tracking-widest mt-2">{t('images.modal.maxSize')}</p>
                                         </div>
                                     )}
                                 </div>
@@ -1876,7 +1947,7 @@ export default function Agents() {
                                     onClick={() => setIsImageModalOpen(false)}
                                     className="flex-1 px-5 py-3.5 text-sm font-bold text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-all"
                                 >
-                                    Cancel
+                                    {tc('actions.cancel')}
                                 </button>
                                 <button
                                     disabled={isImageUploading || !imageFile || !imageCaption.trim()}
@@ -1886,9 +1957,9 @@ export default function Agents() {
                                     {isImageUploading ? (
                                         <>
                                             <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                            Uploading...
+                                            {t('upload.uploading')}
                                         </>
-                                    ) : 'Save Image'}
+                                    ) : t('images.modal.save')}
                                 </button>
                             </div>
                         </form>
@@ -1901,7 +1972,7 @@ export default function Agents() {
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/60 backdrop-blur-md animate-in fade-in duration-200">
                     <div className="bg-surface border border-surface-border rounded-3xl shadow-soft w-full max-w-2xl overflow-hidden animate-in zoom-in-95 duration-200 max-h-[92vh] overflow-y-auto custom-scrollbar">
                         <div className="px-8 py-6 border-b border-surface-border flex justify-between items-center bg-surface-muted/50 sticky top-0 z-10">
-                            <h3 className="text-xl font-bold text-ink tracking-tight">HTTP Request</h3>
+                            <h3 className="text-xl font-bold text-ink tracking-tight">{t('httpTool.title')}</h3>
                             <button onClick={() => setIsToolModalOpen(false)} className="p-2 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-colors">
                                 <X className="w-5 h-5" />
                             </button>
@@ -1909,42 +1980,42 @@ export default function Agents() {
                         <div className="p-8 space-y-6">
                             {/* === IDENTITY === */}
                             <section className="space-y-4">
-                                <h4 className="text-[11px] font-bold text-brand-600 uppercase tracking-widest">Tool Identity</h4>
+                                <h4 className="text-[11px] font-bold text-brand-600 uppercase tracking-widest">{t('httpTool.identity')}</h4>
                                 <div>
-                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Tool Name (function name) <span className="text-brand-500">*</span></label>
-                                    <input value={toolName} onChange={e => setToolName(e.target.value.replace(/[^a-z0-9_]/gi, '_').toLowerCase())} placeholder="e.g. lookup_customer" className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
+                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">{t('httpTool.nameLabel')} <span className="text-brand-500">*</span></label>
+                                    <input value={toolName} onChange={e => setToolName(e.target.value.replace(/[^a-z0-9_]/gi, '_').toLowerCase())} placeholder={t('httpTool.namePlaceholder')} className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
                                 </div>
                                 <div>
-                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Display Name</label>
-                                    <input value={toolDisplayName} onChange={e => setToolDisplayName(e.target.value)} placeholder="e.g. CRM Lookup" className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium text-sm placeholder:text-ink-faint" />
+                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">{t('httpTool.displayNameLabel')}</label>
+                                    <input value={toolDisplayName} onChange={e => setToolDisplayName(e.target.value)} placeholder={t('httpTool.displayNamePlaceholder')} className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium text-sm placeholder:text-ink-faint" />
                                 </div>
                                 <div>
-                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Description (for the AI) <span className="text-brand-500">*</span></label>
-                                    <textarea value={toolDescription} onChange={e => setToolDescription(e.target.value)} rows={2} placeholder="Describe when and why the AI should use this tool..." className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium text-sm placeholder:text-ink-faint resize-none" />
+                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">{t('httpTool.descriptionLabel')} <span className="text-brand-500">*</span></label>
+                                    <textarea value={toolDescription} onChange={e => setToolDescription(e.target.value)} rows={2} placeholder={t('httpTool.descriptionPlaceholder')} className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium text-sm placeholder:text-ink-faint resize-none" />
                                 </div>
                             </section>
 
                             {/* === cURL IMPORT === */}
                             <section className="pt-2 border-t border-surface-border">
                                 <label className="block text-[11px] font-bold text-brand-600 uppercase tracking-widest mb-2 pt-4 flex justify-between">
-                                    <span>Import from cURL</span>
-                                    <span className="text-ink-soft font-normal normal-case">Optional</span>
+                                    <span>{t('httpTool.curlLabel')}</span>
+                                    <span className="text-ink-soft font-normal normal-case">{t('httpTool.optional')}</span>
                                 </label>
                                 <textarea
                                     value={curlString}
                                     onChange={handleCurlPaste}
                                     rows={2}
-                                    placeholder="Paste a raw curl command — URL, method, headers, query, body, and auth get auto-filled into the right sections."
+                                    placeholder={t('httpTool.curlPlaceholder')}
                                     className="w-full px-4 py-3 bg-surface-muted border border-surface-border border-dashed rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink-muted font-mono text-xs placeholder:text-ink-faint resize-none custom-scrollbar"
                                 />
                             </section>
 
                             {/* === METHOD + URL === */}
                             <section className="pt-2 border-t border-surface-border space-y-4">
-                                <h4 className="text-[11px] font-bold text-brand-600 uppercase tracking-widest pt-4">Request</h4>
+                                <h4 className="text-[11px] font-bold text-brand-600 uppercase tracking-widest pt-4">{t('httpTool.request')}</h4>
                                 <div className="grid grid-cols-4 gap-3">
                                     <div>
-                                        <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Method</label>
+                                        <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">{t('httpTool.method')}</label>
                                         <select value={toolMethod} onChange={e => setToolMethod(e.target.value)} className="w-full px-3 py-3 bg-surface-muted border border-surface-border rounded-xl text-ink font-bold text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none cursor-pointer">
                                             <option value="GET">GET</option>
                                             <option value="POST">POST</option>
@@ -1958,38 +2029,41 @@ export default function Agents() {
                                         <input value={toolUrl} onChange={e => setToolUrl(e.target.value)} placeholder="https://api.example.com/endpoint" className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
                                     </div>
                                 </div>
-                                <p className="text-[11px] text-ink-soft font-medium">Use <code className="font-mono bg-surface-muted px-1.5 py-0.5 rounded text-brand-600">{`{{param}}`}</code> placeholders in the URL to inject AI-extracted values.</p>
+                                <p className="text-[11px] text-ink-soft font-medium">{t.rich('httpTool.urlHelp', {
+                                    token: '{{param}}',
+                                    code: chunks => <code className="font-mono bg-surface-muted px-1.5 py-0.5 rounded text-brand-600">{chunks}</code>,
+                                })}</p>
                             </section>
 
                             {/* === AUTHENTICATION === */}
                             <section className="pt-2 border-t border-surface-border space-y-4">
-                                <h4 className="text-[11px] font-bold text-brand-600 uppercase tracking-widest pt-4">Authentication</h4>
+                                <h4 className="text-[11px] font-bold text-brand-600 uppercase tracking-widest pt-4">{t('httpTool.auth')}</h4>
                                 <select value={toolAuthType} onChange={e => setToolAuthType(e.target.value)} className="w-full px-3 py-3 bg-surface-muted border border-surface-border rounded-xl text-ink font-medium text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none cursor-pointer">
-                                    <option value="none">No Authentication</option>
-                                    <option value="basic">Basic Auth</option>
-                                    <option value="bearer">Bearer Token</option>
-                                    <option value="api_key">Header Auth (custom)</option>
-                                    <option value="query">Query Auth (param)</option>
+                                    <option value="none">{t('httpTool.authNone')}</option>
+                                    <option value="basic">{t('httpTool.authBasic')}</option>
+                                    <option value="bearer">{t('httpTool.authBearer')}</option>
+                                    <option value="api_key">{t('httpTool.authHeader')}</option>
+                                    <option value="query">{t('httpTool.authQuery')}</option>
                                 </select>
                                 {toolAuthType === 'basic' && (
                                     <div className="grid grid-cols-2 gap-3">
-                                        <input value={toolAuthUsername} onChange={e => setToolAuthUsername(e.target.value)} placeholder="Username" className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
-                                        <input type="password" value={toolAuthPassword} onChange={e => setToolAuthPassword(e.target.value)} placeholder="Password" className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
+                                        <input value={toolAuthUsername} onChange={e => setToolAuthUsername(e.target.value)} placeholder={t('httpTool.username')} className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
+                                        <input type="password" value={toolAuthPassword} onChange={e => setToolAuthPassword(e.target.value)} placeholder={t('httpTool.password')} className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
                                     </div>
                                 )}
                                 {toolAuthType === 'bearer' && (
-                                    <input type="password" value={toolAuthToken} onChange={e => setToolAuthToken(e.target.value)} placeholder="Bearer token" className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
+                                    <input type="password" value={toolAuthToken} onChange={e => setToolAuthToken(e.target.value)} placeholder={t('httpTool.bearerToken')} className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
                                 )}
                                 {toolAuthType === 'api_key' && (
                                     <div className="grid grid-cols-2 gap-3">
-                                        <input value={toolAuthHeaderName} onChange={e => setToolAuthHeaderName(e.target.value)} placeholder="Header name (e.g. X-API-Key)" className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
-                                        <input type="password" value={toolAuthToken} onChange={e => setToolAuthToken(e.target.value)} placeholder="Header value" className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
+                                        <input value={toolAuthHeaderName} onChange={e => setToolAuthHeaderName(e.target.value)} placeholder={t('httpTool.headerNamePlaceholder')} className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
+                                        <input type="password" value={toolAuthToken} onChange={e => setToolAuthToken(e.target.value)} placeholder={t('httpTool.headerValuePlaceholder')} className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
                                     </div>
                                 )}
                                 {toolAuthType === 'query' && (
                                     <div className="grid grid-cols-2 gap-3">
-                                        <input value={toolAuthQueryName} onChange={e => setToolAuthQueryName(e.target.value)} placeholder="Param name (e.g. api_key)" className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
-                                        <input type="password" value={toolAuthToken} onChange={e => setToolAuthToken(e.target.value)} placeholder="Param value" className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
+                                        <input value={toolAuthQueryName} onChange={e => setToolAuthQueryName(e.target.value)} placeholder={t('httpTool.paramNamePlaceholder')} className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
+                                        <input type="password" value={toolAuthToken} onChange={e => setToolAuthToken(e.target.value)} placeholder={t('httpTool.paramValuePlaceholder')} className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
                                     </div>
                                 )}
                             </section>
@@ -1997,23 +2071,26 @@ export default function Agents() {
                             {/* === SEND QUERY PARAMETERS === */}
                             <section className="pt-2 border-t border-surface-border">
                                 <label className="flex items-center justify-between pt-4 cursor-pointer">
-                                    <span className="text-[11px] font-bold text-brand-600 uppercase tracking-widest">Send Query Parameters</span>
+                                    <span className="text-[11px] font-bold text-brand-600 uppercase tracking-widest">{t('httpTool.sendQuery')}</span>
                                     <input type="checkbox" checked={toolSendQueryParams} onChange={e => setToolSendQueryParams(e.target.checked)} className="w-5 h-5 text-brand-600 bg-surface-muted border-surface-border rounded focus:ring-brand-500" />
                                 </label>
                                 {toolSendQueryParams && (
                                     <div className="space-y-2 mt-3">
-                                        <p className="text-[11px] text-ink-soft font-medium">Static query params, always sent. Use <code className="font-mono bg-surface-muted px-1 rounded">{`{{param}}`}</code> in value to interpolate AI args.</p>
+                                        <p className="text-[11px] text-ink-soft font-medium">{t.rich('httpTool.queryHelp', {
+                                            token: '{{param}}',
+                                            code: chunks => <code className="font-mono bg-surface-muted px-1 rounded">{chunks}</code>,
+                                        })}</p>
                                         {toolQueryParams.map((q, i) => (
                                             <div key={i} className="flex gap-2">
-                                                <input value={q.key} onChange={e => { const n = [...toolQueryParams]; n[i].key = e.target.value; setToolQueryParams(n); }} placeholder="Name" className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
-                                                <input value={q.value} onChange={e => { const n = [...toolQueryParams]; n[i].value = e.target.value; setToolQueryParams(n); }} placeholder="Value" className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
+                                                <input value={q.key} onChange={e => { const n = [...toolQueryParams]; n[i].key = e.target.value; setToolQueryParams(n); }} placeholder={t('httpTool.name')} className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
+                                                <input value={q.value} onChange={e => { const n = [...toolQueryParams]; n[i].value = e.target.value; setToolQueryParams(n); }} placeholder={t('httpTool.value')} className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
                                                 <button type="button" onClick={() => setToolQueryParams(toolQueryParams.filter((_, j) => j !== i))} className="flex items-center justify-center px-2 text-ink-soft hover:text-red-600 transition-colors">
                                                     <X className="w-4 h-4" />
                                                 </button>
                                             </div>
                                         ))}
                                         <button type="button" onClick={() => setToolQueryParams([...toolQueryParams, {key: '', value: ''}])} className="text-brand-600 text-xs font-bold hover:text-brand-700 transition-colors">
-                                            + Add Query Parameter
+                                            + {t('httpTool.addQuery')}
                                         </button>
                                     </div>
                                 )}
@@ -2022,22 +2099,22 @@ export default function Agents() {
                             {/* === SEND HEADERS === */}
                             <section className="pt-2 border-t border-surface-border">
                                 <label className="flex items-center justify-between pt-4 cursor-pointer">
-                                    <span className="text-[11px] font-bold text-brand-600 uppercase tracking-widest">Send Headers</span>
+                                    <span className="text-[11px] font-bold text-brand-600 uppercase tracking-widest">{t('httpTool.sendHeaders')}</span>
                                     <input type="checkbox" checked={toolSendHeaders} onChange={e => setToolSendHeaders(e.target.checked)} className="w-5 h-5 text-brand-600 bg-surface-muted border-surface-border rounded focus:ring-brand-500" />
                                 </label>
                                 {toolSendHeaders && (
                                     <div className="space-y-2 mt-3">
                                         {toolHeaders.map((h, i) => (
                                             <div key={i} className="flex gap-2">
-                                                <input value={h.key} onChange={e => { const n = [...toolHeaders]; n[i].key = e.target.value; setToolHeaders(n); }} placeholder="Header Name" className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
-                                                <input value={h.value} onChange={e => { const n = [...toolHeaders]; n[i].value = e.target.value; setToolHeaders(n); }} placeholder="Value" className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
+                                                <input value={h.key} onChange={e => { const n = [...toolHeaders]; n[i].key = e.target.value; setToolHeaders(n); }} placeholder={t('httpTool.headerName')} className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
+                                                <input value={h.value} onChange={e => { const n = [...toolHeaders]; n[i].value = e.target.value; setToolHeaders(n); }} placeholder={t('httpTool.value')} className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
                                                 <button type="button" onClick={() => setToolHeaders(toolHeaders.filter((_, j) => j !== i))} className="flex items-center justify-center px-2 text-ink-soft hover:text-red-600 transition-colors">
                                                     <X className="w-4 h-4" />
                                                 </button>
                                             </div>
                                         ))}
                                         <button type="button" onClick={() => setToolHeaders([...toolHeaders, {key: '', value: ''}])} className="text-brand-600 text-xs font-bold hover:text-brand-700 transition-colors">
-                                            + Add Header
+                                            + {t('httpTool.addHeader')}
                                         </button>
                                     </div>
                                 )}
@@ -2047,36 +2124,36 @@ export default function Agents() {
                             {['POST', 'PUT', 'PATCH'].includes(toolMethod) && (
                                 <section className="pt-2 border-t border-surface-border">
                                     <label className="flex items-center justify-between pt-4 cursor-pointer">
-                                        <span className="text-[11px] font-bold text-brand-600 uppercase tracking-widest">Send Body</span>
+                                        <span className="text-[11px] font-bold text-brand-600 uppercase tracking-widest">{t('httpTool.sendBody')}</span>
                                         <input type="checkbox" checked={toolSendBody} onChange={e => setToolSendBody(e.target.checked)} className="w-5 h-5 text-brand-600 bg-surface-muted border-surface-border rounded focus:ring-brand-500" />
                                     </label>
                                     {toolSendBody && (
                                         <div className="space-y-3 mt-3">
                                             <div>
-                                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">Body Content Type</label>
+                                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">{t('httpTool.bodyType')}</label>
                                                 <select value={toolBodyType} onChange={e => setToolBodyType(e.target.value as any)} className="w-full px-3 py-3 bg-surface-muted border border-surface-border rounded-xl text-ink font-medium text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none cursor-pointer">
                                                     <option value="json">JSON</option>
                                                     <option value="form">Form-Urlencoded</option>
-                                                    <option value="raw">Raw</option>
+                                                    <option value="raw">{t('httpTool.bodyRaw')}</option>
                                                 </select>
                                             </div>
 
                                             {(toolBodyType === 'json' || toolBodyType === 'form') && (
                                                 <div className="space-y-2">
                                                     <p className="text-[11px] text-ink-soft font-medium">
-                                                        Static body fields. AI-extracted parameters (defined below) are merged in automatically — fields here take effect when the AI doesn't provide that key.
+                                                        {t('httpTool.bodyFieldsHelp')}
                                                     </p>
                                                     {toolBodyFields.map((f, i) => (
                                                         <div key={i} className="flex gap-2">
-                                                            <input value={f.key} onChange={e => { const n = [...toolBodyFields]; n[i].key = e.target.value; setToolBodyFields(n); }} placeholder="Name" className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
-                                                            <input value={f.value} onChange={e => { const n = [...toolBodyFields]; n[i].value = e.target.value; setToolBodyFields(n); }} placeholder="Value" className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
+                                                            <input value={f.key} onChange={e => { const n = [...toolBodyFields]; n[i].key = e.target.value; setToolBodyFields(n); }} placeholder={t('httpTool.name')} className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
+                                                            <input value={f.value} onChange={e => { const n = [...toolBodyFields]; n[i].value = e.target.value; setToolBodyFields(n); }} placeholder={t('httpTool.value')} className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
                                                             <button type="button" onClick={() => setToolBodyFields(toolBodyFields.filter((_, j) => j !== i))} className="flex items-center justify-center px-2 text-ink-soft hover:text-red-600 transition-colors">
                                                                 <X className="w-4 h-4" />
                                                             </button>
                                                         </div>
                                                     ))}
                                                     <button type="button" onClick={() => setToolBodyFields([...toolBodyFields, {key: '', value: ''}])} className="text-brand-600 text-xs font-bold hover:text-brand-700 transition-colors">
-                                                        + Add Field
+                                                        + {t('httpTool.addField')}
                                                     </button>
                                                 </div>
                                             )}
@@ -2090,7 +2167,7 @@ export default function Agents() {
                                                         <option value="text/html">text/html</option>
                                                         <option value="text/csv">text/csv</option>
                                                     </select>
-                                                    <textarea value={toolBodyRaw} onChange={e => setToolBodyRaw(e.target.value)} rows={5} placeholder="Raw body string. Use {{param}} for AI-extracted values." className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-xs placeholder:text-ink-faint resize-none custom-scrollbar" />
+                                                    <textarea value={toolBodyRaw} onChange={e => setToolBodyRaw(e.target.value)} rows={5} placeholder={t('httpTool.rawPlaceholder', { token: '{{param}}' })} className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-xs placeholder:text-ink-faint resize-none custom-scrollbar" />
                                                 </div>
                                             )}
                                         </div>
@@ -2100,36 +2177,39 @@ export default function Agents() {
 
                             {/* === AI PARAMETERS === */}
                             <section className="pt-2 border-t border-surface-border">
-                                <h4 className="text-[11px] font-bold text-brand-600 uppercase tracking-widest pt-4 mb-2">AI Parameters</h4>
+                                <h4 className="text-[11px] font-bold text-brand-600 uppercase tracking-widest pt-4 mb-2">{t('httpTool.aiParams')}</h4>
                                 <p className="text-[11px] text-ink-soft font-medium mb-3">
-                                    What the AI extracts from the conversation and passes as arguments. Available as <code className="font-mono bg-surface-muted px-1 rounded text-brand-600">{`{{name}}`}</code> in URL, query params, body, and headers.
+                                    {t.rich('httpTool.aiParamsHelp', {
+                                        token: '{{name}}',
+                                        code: chunks => <code className="font-mono bg-surface-muted px-1 rounded text-brand-600">{chunks}</code>,
+                                    })}
                                 </p>
                                 <div className="space-y-2">
                                     {toolParams.map((p, i) => (
                                         <div key={i} className="grid grid-cols-12 gap-2">
-                                            <input value={p.name} onChange={e => { const n = [...toolParams]; n[i].name = e.target.value; setToolParams(n); }} placeholder="name" className="col-span-3 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
+                                            <input value={p.name} onChange={e => { const n = [...toolParams]; n[i].name = e.target.value; setToolParams(n); }} placeholder={t('httpTool.paramName')} className="col-span-3 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
                                             <select value={p.type} onChange={e => { const n = [...toolParams]; n[i].type = e.target.value; setToolParams(n); }} className="col-span-3 px-2 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink text-xs focus:ring-1 focus:ring-brand-500 focus:outline-none cursor-pointer">
                                                 <option value="string">string</option>
                                                 <option value="number">number</option>
                                                 <option value="boolean">boolean</option>
                                             </select>
-                                            <input value={p.description} onChange={e => { const n = [...toolParams]; n[i].description = e.target.value; setToolParams(n); }} placeholder="description" className="col-span-5 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
+                                            <input value={p.description} onChange={e => { const n = [...toolParams]; n[i].description = e.target.value; setToolParams(n); }} placeholder={t('httpTool.paramDescription')} className="col-span-5 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
                                             <button type="button" onClick={() => setToolParams(toolParams.filter((_, j) => j !== i))} className="col-span-1 flex items-center justify-center text-ink-soft hover:text-red-600 transition-colors">
                                                 <X className="w-4 h-4" />
                                             </button>
                                         </div>
                                     ))}
                                     <button type="button" onClick={() => setToolParams([...toolParams, {name: '', type: 'string', description: ''}])} className="text-brand-600 text-xs font-bold hover:text-brand-700 transition-colors">
-                                        + Add Parameter
+                                        + {t('httpTool.addParam')}
                                     </button>
                                 </div>
                             </section>
 
                             {/* === FOOTER === */}
                             <div className="pt-4 flex space-x-4 border-t border-surface-border">
-                                <button type="button" onClick={() => { setIsToolModalOpen(false); resetToolForm(); }} className="flex-1 px-5 py-3.5 text-sm font-bold text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-all">Cancel</button>
+                                <button type="button" onClick={() => { setIsToolModalOpen(false); resetToolForm(); }} className="flex-1 px-5 py-3.5 text-sm font-bold text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-all">{tc('actions.cancel')}</button>
                                 <button type="button" onClick={handleCreateTool} disabled={!toolName || !toolUrl || !toolDescription} className="flex-1 px-5 py-3.5 bg-brand-600 hover:bg-brand-500 disabled:bg-surface-sunken disabled:text-ink-soft text-white text-sm font-bold rounded-xl shadow-lg shadow-brand-500/30 disabled:shadow-none transition-all active:scale-95">
-                                    Save Tool
+                                    {t('tools.save')}
                                 </button>
                             </div>
                         </div>
@@ -2143,8 +2223,8 @@ export default function Agents() {
                     <div className="bg-surface border border-surface-border rounded-3xl shadow-soft w-full max-w-3xl overflow-hidden animate-in zoom-in-95 duration-200 max-h-[90vh] flex flex-col">
                         <div className="px-8 py-6 border-b border-surface-border flex justify-between items-center bg-surface-muted/50">
                             <div>
-                                <h3 className="text-xl font-bold text-ink tracking-tight">Add Tool</h3>
-                                <p className="text-xs text-ink-soft font-medium mt-1">Pick an integration to give your AI new abilities.</p>
+                                <h3 className="text-xl font-bold text-ink tracking-tight">{t('gallery.title')}</h3>
+                                <p className="text-xs text-ink-soft font-medium mt-1">{t('gallery.subtitle')}</p>
                             </div>
                             <button onClick={() => setIsProviderGalleryOpen(false)} className="p-2 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-colors">
                                 <X className="w-5 h-5" />
@@ -2164,9 +2244,9 @@ export default function Agents() {
                                                     <BrandLogo providerId={p.id} className="w-6 h-6" />
                                                 </div>
                                                 <h4 className="font-bold text-ink text-sm mb-1">{p.name}</h4>
-                                                <p className="text-[11px] text-ink-soft font-medium leading-snug line-clamp-2">{p.description}</p>
+                                                <p className="text-[11px] text-ink-soft font-medium leading-snug line-clamp-2">{providerDescription(p)}</p>
                                                 <div className="mt-3 text-[10px] text-brand-600 font-bold uppercase tracking-widest opacity-0 group-hover:opacity-100 transition-opacity flex items-center">
-                                                    Configure <ChevronRight className="w-3 h-3 ml-0.5" />
+                                                    {t('gallery.configure')} <ChevronRight className="w-3 h-3 ml-0.5" />
                                                 </div>
                                             </button>
                                             {p.docsUrl && (
@@ -2175,7 +2255,7 @@ export default function Agents() {
                                                     target="_blank"
                                                     rel="noreferrer noopener"
                                                     onClick={e => e.stopPropagation()}
-                                                    title={`${p.name} API documentation`}
+                                                    title={t('tools.docsTitle', { name: p.name })}
                                                     className="absolute top-3 right-3 z-10 p-1.5 rounded-lg bg-surface text-ink-soft hover:text-brand-600 hover:bg-brand-500/10 border border-surface-border opacity-0 group-hover:opacity-100 transition-all"
                                                 >
                                                     <ExternalLink className="w-3.5 h-3.5" />
@@ -2201,10 +2281,10 @@ export default function Agents() {
                                     <div className="w-11 h-11 rounded-xl bg-brand-500/10 text-brand-600 ring-1 ring-brand-500/20 flex items-center justify-center mb-3">
                                         <Globe className="w-5 h-5" />
                                     </div>
-                                    <h4 className="font-bold text-ink text-sm mb-1">HTTP Request</h4>
-                                    <p className="text-[11px] text-ink-soft font-medium leading-snug line-clamp-2">Custom HTTP API. Paste a cURL command to auto-fill.</p>
+                                    <h4 className="font-bold text-ink text-sm mb-1">{t('httpTool.title')}</h4>
+                                    <p className="text-[11px] text-ink-soft font-medium leading-snug line-clamp-2">{t('gallery.httpDescription')}</p>
                                     <div className="mt-3 text-[10px] text-brand-600 font-bold uppercase tracking-widest opacity-0 group-hover:opacity-100 transition-opacity flex items-center">
-                                        Configure <ChevronRight className="w-3 h-3 ml-0.5" />
+                                        {t('gallery.configure')} <ChevronRight className="w-3 h-3 ml-0.5" />
                                     </div>
                                 </button>
                             </div>
@@ -2224,7 +2304,7 @@ export default function Agents() {
                                 </div>
                                 <div className="min-w-0">
                                     <h3 className="text-lg font-bold text-ink tracking-tight truncate">{activeProvider.name}</h3>
-                                    <p className="text-[11px] text-ink-soft font-medium truncate">{activeProvider.description}</p>
+                                    <p className="text-[11px] text-ink-soft font-medium truncate">{providerDescription(activeProvider)}</p>
                                 </div>
                             </div>
                             <div className="flex items-center gap-2 flex-shrink-0">
@@ -2233,11 +2313,11 @@ export default function Agents() {
                                         href={activeProvider.docsUrl}
                                         target="_blank"
                                         rel="noreferrer noopener"
-                                        title={`${activeProvider.name} API documentation`}
+                                        title={t('tools.docsTitle', { name: activeProvider.name })}
                                         className="px-3 py-2 text-[11px] font-bold text-brand-600 hover:text-white hover:bg-brand-600 border border-brand-500/30 hover:border-brand-600 rounded-xl uppercase tracking-widest transition-all flex items-center"
                                     >
                                         <BookOpen className="w-3.5 h-3.5 mr-1.5" />
-                                        Docs
+                                        {t('provider.docs')}
                                     </a>
                                 )}
                                 <button onClick={closeProviderConfig} className="p-2 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-colors">
@@ -2250,7 +2330,7 @@ export default function Agents() {
                             {/* Action picker */}
                             <div>
                                 <div className="flex items-center justify-between mb-2">
-                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest">Action</label>
+                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest">{t('provider.action')}</label>
                                     {activeAction.docsUrl && (
                                         <a
                                             href={activeAction.docsUrl}
@@ -2259,7 +2339,7 @@ export default function Agents() {
                                             className="text-[10px] font-bold text-brand-600 hover:text-brand-700 uppercase tracking-widest transition-colors flex items-center"
                                         >
                                             <ExternalLink className="w-3 h-3 mr-1" />
-                                            Endpoint docs
+                                            {t('provider.endpointDocs')}
                                         </a>
                                     )}
                                 </div>
@@ -2269,23 +2349,23 @@ export default function Agents() {
                                     className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl text-ink font-medium text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none cursor-pointer"
                                 >
                                     {activeProvider.actions.map(a => (
-                                        <option key={a.id} value={a.id}>{a.name}</option>
+                                        <option key={a.id} value={a.id}>{actionCopy(activeProvider, a, 'name')}</option>
                                     ))}
                                 </select>
-                                <p className="text-[11px] text-ink-soft font-medium mt-2 leading-snug">{activeAction.description}</p>
+                                <p className="text-[11px] text-ink-soft font-medium mt-2 leading-snug">{actionCopy(activeProvider, activeAction, 'description')}</p>
                             </div>
 
                             {/* Connection — OAuth providers use a workspace-level account.
                                 Non-OAuth providers fall through to the static credential inputs. */}
                             {activeProvider.oauthProvider === 'google' ? (
                                 <div className="space-y-3 pt-2 border-t border-surface-border">
-                                    <h4 className="text-xs font-bold text-brand-600 uppercase tracking-widest pt-3">Google Connection</h4>
+                                    <h4 className="text-xs font-bold text-brand-600 uppercase tracking-widest pt-3">{t('google.heading')}</h4>
                                     {!googleConn ? (
-                                        <div className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl text-xs text-ink-soft font-medium">Checking connection…</div>
+                                        <div className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl text-xs text-ink-soft font-medium">{t('google.checking')}</div>
                                     ) : !googleConn.connected ? (
                                         <div className="space-y-3">
                                             <div className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl text-xs text-ink-soft leading-relaxed">
-                                                No Google account is connected to this workspace yet. Sign in with the Google account this agent should act on behalf of. You'll be asked to grant only the permissions needed for "{activeAction.name}" ({(activeAction.scopes || []).length} requested).
+                                                {t('google.notConnected', { action: actionCopy(activeProvider, activeAction, 'name'), count: (activeAction.scopes || []).length })}
                                             </div>
                                             <button
                                                 type="button"
@@ -2294,9 +2374,9 @@ export default function Agents() {
                                                 className="w-full px-4 py-3 bg-white hover:bg-surface-muted disabled:bg-surface-sunken border border-surface-border rounded-xl text-sm font-bold text-ink active:scale-[0.99] transition-all flex items-center justify-center gap-3 shadow-soft"
                                             >
                                                 {googleAuthLoading ? (
-                                                    <><Loader2 className="w-4 h-4 animate-spin" /> Opening Google…</>
+                                                    <><Loader2 className="w-4 h-4 animate-spin" /> {t('google.opening')}</>
                                                 ) : (
-                                                    <>Connect Google Account</>
+                                                    <>{t('google.connectAccount')}</>
                                                 )}
                                             </button>
                                         </div>
@@ -2305,10 +2385,10 @@ export default function Agents() {
                                             <div className="px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-3">
                                                 <CheckCircle2 className="w-4 h-4 text-emerald-700 mt-0.5 flex-shrink-0" />
                                                 <div className="min-w-0 flex-1">
-                                                    <div className="text-xs font-bold text-emerald-700 uppercase tracking-widest">Connected</div>
+                                                    <div className="text-xs font-bold text-emerald-700 uppercase tracking-widest">{tc('status.connected')}</div>
                                                     <div className="text-sm font-semibold text-ink truncate">{googleConn.email}</div>
                                                     <div className="text-[11px] text-ink-soft font-medium mt-0.5">
-                                                        {(googleConn.scopes?.length || 0)} permission{(googleConn.scopes?.length || 0) === 1 ? '' : 's'} granted
+                                                        {t('google.permissionsGranted', { count: googleConn.scopes?.length || 0 })}
                                                     </div>
                                                 </div>
                                             </div>
@@ -2319,7 +2399,7 @@ export default function Agents() {
                                                 if (missing.length === 0) {
                                                     return (
                                                         <div className="px-4 py-2.5 bg-surface-muted border border-surface-border rounded-xl text-[11px] text-ink-soft font-medium">
-                                                            This action's required permission is already granted.
+                                                            {t('google.permissionReady')}
                                                         </div>
                                                     );
                                                 }
@@ -2329,7 +2409,7 @@ export default function Agents() {
                                                             <div className="flex items-start gap-2">
                                                                 <Info className="w-4 h-4 text-amber-700 mt-0.5 flex-shrink-0" />
                                                                 <div className="text-[11px] text-amber-900 font-medium leading-relaxed">
-                                                                    <span className="font-bold">"{activeAction.name}" needs additional permission{missing.length > 1 ? 's' : ''}:</span>
+                                                                    <span className="font-bold">{t('google.needsPermissions', { count: missing.length, action: actionCopy(activeProvider, activeAction, 'name') })}</span>
                                                                     <ul className="mt-1 ml-3 list-disc font-mono text-[10px]">
                                                                         {missing.map(s => <li key={s}>{s.replace('https://www.googleapis.com/auth/', '')}</li>)}
                                                                     </ul>
@@ -2343,7 +2423,7 @@ export default function Agents() {
                                                             className="w-full px-4 py-3 bg-brand-600 hover:bg-brand-500 disabled:bg-surface-sunken text-white text-sm font-bold rounded-xl transition-all active:scale-[0.99] flex items-center justify-center gap-2"
                                                         >
                                                             {googleAuthLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                                                            Grant permission
+                                                            {t('google.grant')}
                                                         </button>
                                                     </div>
                                                 );
@@ -2356,14 +2436,14 @@ export default function Agents() {
                                                     disabled={googleAuthLoading}
                                                     className="flex-1 px-3 py-2 text-[11px] font-bold text-ink-soft hover:text-ink hover:bg-surface-muted border border-surface-border rounded-lg transition-all uppercase tracking-widest"
                                                 >
-                                                    Reauthorize
+                                                    {t('google.reauthorize')}
                                                 </button>
                                                 <button
                                                     type="button"
                                                     onClick={disconnectGoogle}
                                                     className="flex-1 px-3 py-2 text-[11px] font-bold text-red-600 hover:bg-red-50 border border-red-200 rounded-lg transition-all uppercase tracking-widest"
                                                 >
-                                                    Disconnect
+                                                    {tc('actions.disconnect')}
                                                 </button>
                                             </div>
                                         </div>
@@ -2371,7 +2451,7 @@ export default function Agents() {
                                 </div>
                             ) : activeProvider.credentialFields.length > 0 ? (
                                 <div className="space-y-4 pt-2 border-t border-surface-border">
-                                    <h4 className="text-xs font-bold text-brand-600 uppercase tracking-widest pt-3">Credentials</h4>
+                                    <h4 className="text-xs font-bold text-brand-600 uppercase tracking-widest pt-3">{t('provider.credentials')}</h4>
                                     {activeProvider.credentialFields.map(f => (
                                         <div key={f.key}>
                                             <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">
@@ -2398,19 +2478,18 @@ export default function Agents() {
                             {activeAction.resource && activeProvider.oauthProvider === 'google' && googleConn?.connected && (() => {
                                 const hasDrive = (googleConn.scopes || []).includes('https://www.googleapis.com/auth/drive.metadata.readonly');
                                 const kind = activeAction.resource.kind;
-                                const label = kind === 'spreadsheet' ? 'Spreadsheet' : 'Document';
                                 return (
                                     <div className="space-y-3 pt-2 border-t border-surface-border">
                                         <div className="flex items-center justify-between pt-3">
-                                            <h4 className="text-xs font-bold text-brand-600 uppercase tracking-widest">{label} to use <span className="text-brand-500">*</span></h4>
+                                            <h4 className="text-xs font-bold text-brand-600 uppercase tracking-widest">{t(`resource.${kind}.heading`)} <span className="text-brand-500">*</span></h4>
                                             {hasDrive && (
                                                 <button
                                                     type="button"
                                                     onClick={() => fetchResources(kind, resourceSearch)}
                                                     className="text-[10px] font-bold text-ink-soft hover:text-ink uppercase tracking-widest"
-                                                    title="Refresh list"
+                                                    title={t('resource.refreshTitle')}
                                                 >
-                                                    Refresh
+                                                    {t('resource.refresh')}
                                                 </button>
                                             )}
                                         </div>
@@ -2419,7 +2498,10 @@ export default function Agents() {
                                                 <div className="px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2">
                                                     <Info className="w-4 h-4 text-amber-700 mt-0.5 flex-shrink-0" />
                                                     <div className="text-[11px] text-amber-900 font-medium leading-relaxed">
-                                                        To pick a {kind} from your Drive, grant <span className="font-mono">drive.metadata.readonly</span> (lists file names only — never reads contents).
+                                                        {t.rich(`resource.${kind}.grantHint`, {
+                                                            scope: 'drive.metadata.readonly',
+                                                            mono: chunks => <span className="font-mono">{chunks}</span>,
+                                                        })}
                                                     </div>
                                                 </div>
                                                 <button
@@ -2429,7 +2511,7 @@ export default function Agents() {
                                                     className="w-full px-4 py-3 bg-brand-600 hover:bg-brand-500 disabled:bg-surface-sunken text-white text-sm font-bold rounded-xl transition-all active:scale-[0.99] flex items-center justify-center gap-2"
                                                 >
                                                     {googleAuthLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                                                    Grant Drive permission
+                                                    {t('resource.grantDrive')}
                                                 </button>
                                             </div>
                                         ) : (
@@ -2437,7 +2519,7 @@ export default function Agents() {
                                                 {pickedResource && (
                                                     <div className="px-3 py-2.5 bg-brand-50 border border-brand-200 rounded-xl flex items-center justify-between gap-2">
                                                         <div className="min-w-0 flex-1">
-                                                            <div className="text-[10px] font-bold text-brand-700 uppercase tracking-widest">Selected</div>
+                                                            <div className="text-[10px] font-bold text-brand-700 uppercase tracking-widest">{t('resource.selected')}</div>
                                                             <div className="text-sm font-semibold text-ink truncate">{pickedResource.name}</div>
                                                         </div>
                                                         <button
@@ -2445,13 +2527,13 @@ export default function Agents() {
                                                             onClick={() => setPickedResource(null)}
                                                             className="text-[10px] font-bold text-ink-soft hover:text-red-600 uppercase tracking-widest"
                                                         >
-                                                            Clear
+                                                            {t('resource.clear')}
                                                         </button>
                                                     </div>
                                                 )}
                                                 <input
                                                     type="text"
-                                                    placeholder={`Search ${label.toLowerCase()}s by name…`}
+                                                    placeholder={t(`resource.${kind}.search`)}
                                                     value={resourceSearch}
                                                     onChange={e => {
                                                         const v = e.target.value;
@@ -2463,11 +2545,11 @@ export default function Agents() {
                                                 <div className="max-h-48 overflow-y-auto custom-scrollbar border border-surface-border rounded-xl divide-y divide-surface-border">
                                                     {resourceLoading ? (
                                                         <div className="px-3 py-3 text-[11px] text-ink-soft font-medium flex items-center gap-2">
-                                                            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading…
+                                                            <Loader2 className="w-3.5 h-3.5 animate-spin" /> {tc('status.loading')}
                                                         </div>
                                                     ) : !resourceFiles || resourceFiles.length === 0 ? (
                                                         <div className="px-3 py-3 text-[11px] text-ink-soft font-medium">
-                                                            No {label.toLowerCase()}s found. Create one in Google {label === 'Spreadsheet' ? 'Sheets' : 'Docs'} first, then refresh.
+                                                            {t(`resource.${kind}.empty`)}
                                                         </div>
                                                     ) : (
                                                         resourceFiles.map(f => (
@@ -2495,14 +2577,14 @@ export default function Agents() {
                         </div>
 
                         <div className="px-8 py-5 border-t border-surface-border flex space-x-3 bg-surface-muted/30">
-                            <button type="button" onClick={closeProviderConfig} className="flex-1 px-5 py-3 text-sm font-bold text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-all">Cancel</button>
+                            <button type="button" onClick={closeProviderConfig} className="flex-1 px-5 py-3 text-sm font-bold text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-all">{tc('actions.cancel')}</button>
                             <button
                                 type="button"
                                 onClick={handleSaveProviderTool}
                                 disabled={providerSaving}
                                 className="flex-1 px-5 py-3 bg-brand-600 hover:bg-brand-500 disabled:bg-surface-sunken disabled:text-ink-soft text-white text-sm font-bold rounded-xl shadow-lg shadow-brand-500/30 disabled:shadow-none transition-all active:scale-95 flex items-center justify-center"
                             >
-                                {providerSaving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : 'Save Tool'}
+                                {providerSaving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> {t('tools.saving')}</> : t('tools.save')}
                             </button>
                         </div>
                     </div>
@@ -2518,8 +2600,8 @@ export default function Agents() {
                                     <Sparkles className="w-5 h-5" />
                                 </div>
                                 <div>
-                                    <h2 className="text-lg font-bold text-ink tracking-tight">{wizardEditingAgent ? `Edit "${wizardEditingAgent.name}" with AI` : 'Build with AI'}</h2>
-                                    <p className="text-xs text-ink-soft font-medium">{wizardEditingAgent ? 'Tell me what to change — I\'ll update the draft.' : 'Answer a few questions — I\'ll draft the agent for you.'}</p>
+                                    <h2 className="text-lg font-bold text-ink tracking-tight">{wizardEditingAgent ? t('wizard.editTitle', { name: wizardEditingAgent.name }) : t('wizard.title')}</h2>
+                                    <p className="text-xs text-ink-soft font-medium">{wizardEditingAgent ? t('wizard.editSubtitle') : t('wizard.subtitle')}</p>
                                 </div>
                             </div>
                             <button
@@ -2552,7 +2634,7 @@ export default function Agents() {
                                 <div className="flex justify-start">
                                     <div className="px-4 py-3 rounded-2xl bg-surface-muted text-ink-soft border border-surface-border flex items-center gap-2">
                                         <Loader2 className="w-4 h-4 animate-spin" />
-                                        <span className="text-sm font-medium">{wizardReadingDoc ? 'Reading your document…' : 'Thinking…'}</span>
+                                        <span className="text-sm font-medium">{wizardReadingDoc ? t('wizard.reading') : t('wizard.thinking')}</span>
                                     </div>
                                 </div>
                             )}
@@ -2574,7 +2656,7 @@ export default function Agents() {
                                                     <input
                                                         value={att.caption}
                                                         onChange={e => setAttachmentCaption(att.id, e.target.value)}
-                                                        placeholder="Caption — when should the agent send this image?"
+                                                        placeholder={t('wizard.captionPlaceholder')}
                                                         className="mt-1 w-full text-[11px] px-2 py-1 bg-surface-muted border border-surface-border rounded-lg text-ink placeholder:text-ink-faint focus:outline-none focus:ring-1 focus:ring-brand-500/30"
                                                     />
                                                 )}
@@ -2597,11 +2679,11 @@ export default function Agents() {
                                     className="mb-3 w-full px-4 py-3 bg-emerald-600 hover:bg-emerald-500 disabled:bg-surface-sunken disabled:text-ink-soft text-white font-bold rounded-xl shadow-lg shadow-emerald-500/30 disabled:shadow-none transition-all active:scale-95 flex items-center justify-center gap-2"
                                 >
                                     <CheckCircle2 className="w-4 h-4" />
-                                    {wizardEditingAgent ? 'Apply changes to this agent' : 'Create Agent from this draft'}
+                                    {wizardEditingAgent ? t('wizard.applyChanges') : t('wizard.createFromDraft')}
                                 </button>
                             )}
                             <div className="flex items-end gap-2">
-                                <label className="px-3 py-3 bg-surface border border-surface-border hover:bg-surface-muted text-ink-soft hover:text-ink rounded-xl transition-colors cursor-pointer flex items-center shrink-0" title="Attach documents or images">
+                                <label className="px-3 py-3 bg-surface border border-surface-border hover:bg-surface-muted text-ink-soft hover:text-ink rounded-xl transition-colors cursor-pointer flex items-center shrink-0" title={t('wizard.attachTitle')}>
                                     <Paperclip className="w-4 h-4" />
                                     <input
                                         type="file"
@@ -2623,7 +2705,7 @@ export default function Agents() {
                                             sendWizardMessage();
                                         }
                                     }}
-                                    placeholder="Describe what you want, or ask a question…"
+                                    placeholder={t('wizard.inputPlaceholder')}
                                     rows={1}
                                     className="flex-1 px-4 py-3 bg-surface border border-surface-border rounded-xl text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 resize-none"
                                     disabled={wizardSending}
@@ -2638,8 +2720,8 @@ export default function Agents() {
                             </div>
                             <p className="text-[10px] text-ink-faint mt-2 text-center font-medium">
                                 {wizardDraft
-                                    ? `Keep chatting to refine, or click ${wizardEditingAgent ? 'Apply changes' : 'Create Agent'} when you’re happy. Never share passwords or API keys here.`
-                                    : `Never share passwords or API keys here${INTEGRATIONS_ENABLED ? ' — you’ll connect those securely after' : ''}. Attached files are added to your agent after you save.`}
+                                    ? t(wizardEditingAgent ? 'wizard.footerDraftEdit' : 'wizard.footerDraftCreate')
+                                    : t(INTEGRATIONS_ENABLED ? 'wizard.footerIntegrations' : 'wizard.footer')}
                             </p>
                         </div>
                     </div>

@@ -1,81 +1,68 @@
 import type { Metadata } from 'next';
+import type { ReactNode } from 'react';
 import LegalPage from '@/components/LegalPage';
+import { getFormatters, getT } from '@/lib/i18n/server';
 
 // ⚠️ Fill these in before relying on this page publicly. Replace the bracketed
 // placeholders with your real legal entity, jurisdiction, and contact address.
 const COMPANY = 'Relay';
 const CONTACT_EMAIL = 'bimamaulana063@gmail.com';
 const JURISDICTION = 'Indonesia';
-const REQUEST_WINDOW = '14 days';
-const LAST_UPDATED = '24 July 2026';
+const REQUEST_WINDOW_DAYS = 14;
+// Local midnight, so the date never shows as the day before west of UTC.
+const LAST_UPDATED = new Date(2026, 6, 24);
 
-export const metadata: Metadata = {
-    title: 'Refund Policy · Relay',
-    description: 'How refunds and cancellations work for Relay subscriptions.',
-};
+export async function generateMetadata(): Promise<Metadata> {
+    const t = await getT('legal');
+    return {
+        title: t('refund.meta.title'),
+        description: t('refund.meta.description'),
+    };
+}
 
-export default function RefundPolicy() {
+const strong = (chunks: ReactNode) => <strong>{chunks}</strong>;
+const termsLink = (chunks: ReactNode) => <a href="/terms">{chunks}</a>;
+const mailLink = (chunks: ReactNode) => <a href={`mailto:${CONTACT_EMAIL}`}>{chunks}</a>;
+
+export default async function RefundPolicy() {
+    const t = await getT('legal');
+    const { formatDate } = await getFormatters();
+
     return (
-        <LegalPage title="Refund Policy" lastUpdated={LAST_UPDATED}>
-            <p>
-                This Refund Policy explains how billing, cancellations, and refunds work for paid
-                subscriptions to Relay, operated by {COMPANY}. It should be read together with our{' '}
-                <a href="/terms">Terms of Service</a>.
-            </p>
+        <LegalPage title={t('refund.title')} lastUpdated={formatDate(LAST_UPDATED)}>
+            <p>{t.rich('refund.intro', { company: COMPANY, terms: termsLink })}</p>
 
-            <h2>Subscriptions &amp; billing</h2>
-            <p>
-                Relay offers a free Starter plan and paid plans (Pro and Business) billed on a recurring
-                basis through our payment provider, iPaymu. By subscribing to a paid plan you authorise
-                recurring charges until you cancel.
-            </p>
+            <h2>{t('refund.billing.heading')}</h2>
+            <p>{t('refund.billing.body')}</p>
 
-            <h2>General policy</h2>
+            <h2>{t('refund.general.heading')}</h2>
             <ul>
-                <li>Paid subscription fees are <strong>generally non-refundable</strong>, including for partial billing periods and unused time.</li>
-                <li>You can cancel at any time. Cancelling stops future charges; your plan stays active until the end of the current billing period, after which it reverts to the free Starter plan.</li>
-                <li>The free Starter plan involves no charge and therefore no refund.</li>
+                <li>{t.rich('refund.general.nonRefundable', { strong })}</li>
+                <li>{t('refund.general.cancel')}</li>
+                <li>{t('refund.general.free')}</li>
             </ul>
 
-            <h2>When we do issue refunds</h2>
-            <p>We will refund a payment in cases such as:</p>
+            <h2>{t('refund.eligible.heading')}</h2>
+            <p>{t('refund.eligible.intro')}</p>
             <ul>
-                <li><strong>Duplicate or accidental charges</strong> — you were billed more than once for the same period.</li>
-                <li><strong>Billing errors</strong> — you were charged an incorrect amount due to our mistake.</li>
-                <li><strong>Service failure attributable to us</strong> — a paid feature was unavailable for a sustained period because of a fault on our side and we could not resolve it.</li>
-                <li>Any case where a refund is <strong>required by applicable law</strong>, including Indonesian consumer-protection rules.</li>
+                <li>{t.rich('refund.eligible.duplicate', { strong })}</li>
+                <li>{t.rich('refund.eligible.billingError', { strong })}</li>
+                <li>{t.rich('refund.eligible.serviceFailure', { strong })}</li>
+                <li>{t.rich('refund.eligible.requiredByLaw', { strong })}</li>
             </ul>
-            <p>
-                Refunds are not provided for issues outside our control, including WhatsApp rate-limiting,
-                suspension or banning of your number (Relay uses an unofficial WhatsApp gateway — see the{' '}
-                <a href="/terms">Terms</a>), incorrect information supplied by your AI agent, or your
-                decision to stop using the Service.
-            </p>
+            <p>{t.rich('refund.eligible.exclusions', { terms: termsLink })}</p>
 
-            <h2>How to request a refund</h2>
-            <p>
-                Email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> within {REQUEST_WINDOW} of the
-                charge, from the email address on your account, including your workspace name and the
-                transaction reference. We review each request and respond with a decision.
-            </p>
+            <h2>{t('refund.request.heading')}</h2>
+            <p>{t.rich('refund.request.body', { email: CONTACT_EMAIL, days: REQUEST_WINDOW_DAYS, mail: mailLink })}</p>
 
-            <h2>Processing</h2>
-            <p>
-                Approved refunds are returned to the original payment method via iPaymu. The time to appear
-                depends on your bank or payment channel, typically several business days.
-            </p>
+            <h2>{t('refund.processing.heading')}</h2>
+            <p>{t('refund.processing.body')}</p>
 
-            <h2>Changes</h2>
-            <p>
-                We may update this policy from time to time; the &ldquo;Last updated&rdquo; date above
-                reflects the current version.
-            </p>
+            <h2>{t('refund.changes.heading')}</h2>
+            <p>{t('refund.changes.body')}</p>
 
-            <h2>Contact</h2>
-            <p>
-                Questions about billing or refunds? Contact{' '}
-                <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>. This Service is operated from {JURISDICTION}.
-            </p>
+            <h2>{t('refund.contact.heading')}</h2>
+            <p>{t.rich('refund.contact.body', { email: CONTACT_EMAIL, jurisdiction: JURISDICTION, mail: mailLink })}</p>
         </LegalPage>
     );
 }

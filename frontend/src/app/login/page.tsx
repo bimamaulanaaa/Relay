@@ -12,7 +12,10 @@ import {
 import { auth } from '@/lib/firebase';
 import ThemeToggle from '@/components/ThemeToggle';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
+import LanguageSwitcher from '@/components/LanguageSwitcher';
 import { safeNext, withNext } from '@/lib/nextPath';
+import { useT } from '@/lib/i18n/client';
+import type { TKey } from '@/lib/i18n/types';
 
 // useSearchParams() forces this page out of static generation into
 // client-side rendering, and Next.js requires a Suspense boundary around it
@@ -28,20 +31,23 @@ export default function LoginPage() {
 function LoginBody() {
     const router = useRouter();
     const searchParams = useSearchParams();
+    const t = useT('auth');
     // Where to land after signing in. Set by e.g. the homepage pricing CTA so a
     // visitor who picked a plan goes straight to checkout instead of the inbox.
     const next = safeNext(searchParams.get('next'));
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
-    const [info, setInfo] = useState('');
+    // Info notices are always our own copy, so keep the key and translate at
+    // render; the ?verified=1 notice then follows a language switch.
+    const [info, setInfo] = useState<TKey<'auth'> | ''>('');
     const [loading, setLoading] = useState(false);
     const [needsVerify, setNeedsVerify] = useState(false);
 
     // "?verified=1" is set by Firebase's email verification link redirect.
     useEffect(() => {
         if (searchParams.get('verified') === '1') {
-            setInfo('Email verified — you can sign in now.');
+            setInfo('login.info.emailVerified');
         }
     }, [searchParams]);
 
@@ -58,7 +64,7 @@ function LoginBody() {
             // so the Firebase user object isn't left dangling in the tab.
             if (!cred.user.emailVerified) {
                 setNeedsVerify(true);
-                setError('Please verify your email before signing in.');
+                setError(t('login.errors.notVerified'));
                 await signOut(auth);
                 return;
             }
@@ -67,10 +73,10 @@ function LoginBody() {
             const code: string = err?.code || '';
             const msg =
                 code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found'
-                    ? 'Incorrect email or password.' :
-                code === 'auth/too-many-requests' ? 'Too many attempts — try again in a few minutes.' :
-                code === 'auth/network-request-failed' ? 'Network error — check your connection.' :
-                'Sign in failed. Please try again.';
+                    ? t('login.errors.wrongCredentials') :
+                code === 'auth/too-many-requests' ? t('login.errors.tooManyRequests') :
+                code === 'auth/network-request-failed' ? t('shared.networkError') :
+                t('login.errors.failed');
             setError(msg);
         } finally {
             setLoading(false);
@@ -83,7 +89,7 @@ function LoginBody() {
         setError('');
         setInfo('');
         if (!email || !password) {
-            setError('Enter your email and password first, then click Resend.');
+            setError(t('login.errors.resendNeedsCredentials'));
             return;
         }
         setLoading(true);
@@ -93,10 +99,10 @@ function LoginBody() {
                 url: `${window.location.origin}/login?verified=1`,
             });
             await signOut(auth);
-            setInfo('Verification email sent — check your inbox.');
+            setInfo('login.info.verificationSent');
             setNeedsVerify(false);
         } catch {
-            setError('Could not resend right now. Try again in a moment.');
+            setError(t('login.errors.resendFailed'));
         } finally {
             setLoading(false);
         }
@@ -106,18 +112,18 @@ function LoginBody() {
         setError('');
         setInfo('');
         if (!email) {
-            setError('Enter your email above first, then click "Forgot password".');
+            setError(t('login.errors.forgotNeedsEmail'));
             return;
         }
         setLoading(true);
         try {
             await sendPasswordResetEmail(auth, email.trim());
-            setInfo('Password reset email sent — check your inbox.');
+            setInfo('login.info.resetSent');
         } catch {
             // Firebase deliberately doesn't tell us if the email exists (to
             // avoid enumeration), so show the same success message either
             // way for security.
-            setInfo('If that email is registered, a reset link is on its way.');
+            setInfo('login.info.resetMaybeSent');
         } finally {
             setLoading(false);
         }
@@ -125,7 +131,8 @@ function LoginBody() {
 
     return (
         <div className="min-h-screen flex items-center justify-center p-4 bg-surface-muted relative">
-            <div className="absolute top-4 right-4">
+            <div className="absolute top-4 right-4 flex items-center gap-2">
+                <LanguageSwitcher />
                 <ThemeToggle />
             </div>
             <div className="max-w-md w-full bg-surface rounded-2xl shadow-soft p-8 border border-surface-border">
@@ -134,13 +141,13 @@ function LoginBody() {
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src="/logo.png" alt="Relay" className="w-full h-full object-cover scale-150" />
                     </div>
-                    <h2 className="text-2xl font-semibold text-ink">Sign In</h2>
-                    <p className="text-ink-soft mt-1 text-sm">Welcome back to Relay</p>
+                    <h2 className="text-2xl font-semibold text-ink">{t('login.title')}</h2>
+                    <p className="text-ink-soft mt-1 text-sm">{t('login.subtitle')}</p>
                 </div>
 
                 {info && (
                     <div className="bg-emerald-50 text-emerald-700 p-3 rounded-lg mb-6 text-sm border border-emerald-100 text-center">
-                        {info}
+                        {t(info)}
                     </div>
                 )}
                 {error && (
@@ -152,7 +159,7 @@ function LoginBody() {
                                 onClick={handleResend}
                                 className="block mx-auto mt-2 text-red-700 font-semibold underline hover:no-underline"
                             >
-                                Resend verification email
+                                {t('login.resendVerification')}
                             </button>
                         )}
                     </div>
@@ -160,7 +167,7 @@ function LoginBody() {
 
                 <form onSubmit={handleSubmit} className="space-y-5">
                     <div>
-                        <label className="block text-sm font-medium text-ink-muted mb-1.5">Email Address</label>
+                        <label className="block text-sm font-medium text-ink-muted mb-1.5">{t('shared.emailLabel')}</label>
                         <input
                             type="email"
                             required
@@ -171,9 +178,9 @@ function LoginBody() {
                     </div>
                     <div>
                         <div className="flex items-center justify-between mb-1.5">
-                            <label className="block text-sm font-medium text-ink-muted">Password</label>
+                            <label className="block text-sm font-medium text-ink-muted">{t('shared.passwordLabel')}</label>
                             <button type="button" onClick={handleForgot} className="text-xs text-brand-600 hover:text-brand-700 hover:underline">
-                                Forgot password?
+                                {t('login.forgotPassword')}
                             </button>
                         </div>
                         <input
@@ -189,20 +196,22 @@ function LoginBody() {
                         disabled={loading}
                         className="w-full py-2.5 px-4 bg-brand-500 hover:bg-brand-600 text-white font-semibold rounded-lg shadow-soft transition-colors disabled:opacity-50"
                     >
-                        {loading ? 'Authenticating…' : 'Sign In'}
+                        {loading ? t('login.submitting') : t('login.submit')}
                     </button>
                 </form>
 
                 <div className="my-6 flex items-center gap-3">
                     <div className="flex-1 h-px bg-surface-border" />
-                    <span className="text-xs text-ink-soft uppercase tracking-wide">or</span>
+                    <span className="text-xs text-ink-soft uppercase tracking-wide">{t('shared.or')}</span>
                     <div className="flex-1 h-px bg-surface-border" />
                 </div>
 
                 <GoogleSignInButton redirectTo={next} onError={setError} />
 
                 <p className="mt-8 text-center text-sm text-ink-soft">
-                    Don&apos;t have an account? <Link href={withNext('/register', searchParams.get('next'))} className="text-brand-600 hover:text-brand-700 font-medium hover:underline">Create one</Link>
+                    {t.rich('login.noAccount', {
+                        link: chunks => <Link href={withNext('/register', searchParams.get('next'))} className="text-brand-600 hover:text-brand-700 font-medium hover:underline">{chunks}</Link>,
+                    })}
                 </p>
             </div>
         </div>

@@ -1,11 +1,14 @@
 import Link from 'next/link';
 import ThemeToggle from '@/components/ThemeToggle';
+import LanguageSwitcher from '@/components/LanguageSwitcher';
+import { getT } from '@/lib/i18n/server';
 
 // Shared chrome for the static legal pages (/privacy, /terms). Keeps the two
 // pages visually identical and matched to the rest of the app's surface/ink/
 // brand tokens. Content is passed as children and styled via the descendant
 // selectors below so each page can author plain <h2>/<p>/<ul> markup.
-export default function LegalPage({
+// `title` and `lastUpdated` arrive already translated/formatted by the page.
+export default async function LegalPage({
     title,
     lastUpdated,
     children,
@@ -14,6 +17,7 @@ export default function LegalPage({
     lastUpdated: string;
     children: React.ReactNode;
 }) {
+    const t = await getT('common');
     return (
         <div className="min-h-screen bg-surface-muted">
             <header className="border-b border-surface-border bg-surface">
@@ -25,14 +29,17 @@ export default function LegalPage({
                         </span>
                         <span className="font-bold text-ink tracking-tight group-hover:text-brand-600 transition-colors">Relay</span>
                     </Link>
-                    <ThemeToggle />
+                    <div className="flex items-center gap-2">
+                        <LanguageSwitcher />
+                        <ThemeToggle />
+                    </div>
                 </div>
             </header>
 
             <main className="max-w-3xl mx-auto px-6 py-10">
                 <div className="bg-surface border border-surface-border rounded-2xl shadow-soft p-8 sm:p-10">
                     <h1 className="text-3xl font-bold text-ink tracking-tight mb-1">{title}</h1>
-                    <p className="text-sm text-ink-faint mb-8">Last updated: {lastUpdated}</p>
+                    <p className="text-sm text-ink-faint mb-8">{t('legalPage.lastUpdated', { date: lastUpdated })}</p>
 
                     <div
                         className="text-ink-muted leading-relaxed
@@ -47,17 +54,17 @@ export default function LegalPage({
                 </div>
 
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-sm text-ink-faint">
-                    <Link href="/privacy" className="hover:text-brand-600 transition-colors">Privacy Policy</Link>
+                    <Link href="/privacy" className="hover:text-brand-600 transition-colors">{t('links.privacy')}</Link>
                     <span aria-hidden>·</span>
-                    <Link href="/terms" className="hover:text-brand-600 transition-colors">Terms of Service</Link>
+                    <Link href="/terms" className="hover:text-brand-600 transition-colors">{t('links.terms')}</Link>
                     <span aria-hidden>·</span>
-                    <Link href="/refund" className="hover:text-brand-600 transition-colors">Refund Policy</Link>
+                    <Link href="/refund" className="hover:text-brand-600 transition-colors">{t('links.refund')}</Link>
                     <span aria-hidden>·</span>
-                    <Link href="/faq" className="hover:text-brand-600 transition-colors">FAQ</Link>
+                    <Link href="/faq" className="hover:text-brand-600 transition-colors">{t('links.faq')}</Link>
                     <span aria-hidden>·</span>
-                    <Link href="/contact" className="hover:text-brand-600 transition-colors">Contact</Link>
+                    <Link href="/contact" className="hover:text-brand-600 transition-colors">{t('links.contact')}</Link>
                     <span aria-hidden>·</span>
-                    <Link href="/" className="hover:text-brand-600 transition-colors">Home</Link>
+                    <Link href="/" className="hover:text-brand-600 transition-colors">{t('links.home')}</Link>
                 </div>
             </main>
         </div>

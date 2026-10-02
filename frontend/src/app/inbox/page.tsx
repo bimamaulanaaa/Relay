@@ -6,21 +6,27 @@ import { auth } from '@/lib/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { toast, confirmDialog } from '@/lib/toast';
 import Sidebar from '@/components/Sidebar';
-import ContactPanel from '@/components/ContactPanel';
+import ContactPanel, { CHANNEL_TYPE_KEY } from '@/components/ContactPanel';
 import { Search, Info, Send, Image as ImageIcon, MessageSquare, Bot, Edit2, Paperclip, X, Play, FileText, Plus, Settings } from 'lucide-react';
 import { cn, getDisplayName } from '@/lib/utils';
 import { FormattedText } from '@/lib/formatMessage';
+import { useT, useI18n } from '@/lib/i18n/client';
+import type { Formatters, Translator } from '@/lib/i18n/types';
 
 // ───── Date Helpers ─────
-function formatDateHeader(dateStr: string): string {
+function formatDateHeader(
+    dateStr: string,
+    t: Translator<'inbox'>,
+    formatDate: Formatters['formatDate'],
+): string {
     const d = new Date(dateStr);
     const today = new Date();
     const yesterday = new Date();
     yesterday.setDate(today.getDate() - 1);
 
-    if (d.toDateString() === today.toDateString()) return 'Today';
-    if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
-    return d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+    if (d.toDateString() === today.toDateString()) return t('chat.today');
+    if (d.toDateString() === yesterday.toDateString()) return t('chat.yesterday');
+    return formatDate(d, { weekday: 'long', month: 'short', day: 'numeric' });
 }
 
 function shouldShowDateHeader(messages: any[], idx: number): boolean {
@@ -31,6 +37,10 @@ function shouldShowDateHeader(messages: any[], idx: number): boolean {
 }
 
 export default function Inbox() {
+    const t = useT('inbox');
+    const tc = useT('common');
+    const tn = useT('nav');
+    const { formatDate, formatNumber } = useI18n();
     const [conversations, setConversations] = useState<any[]>([]);
     const [channels, setChannels] = useState<any[]>([]);
     const [selectedChannel, setSelectedChannel] = useState<string>('');
@@ -243,7 +253,7 @@ export default function Inbox() {
 
     const handleOpenSettings = async () => {
         if (!selectedChannel) {
-            toast.info('Please select a channel to edit its settings.');
+            toast.info(t('toast.selectChannelFirst'));
             return;
         }
         try {
@@ -262,7 +272,7 @@ export default function Inbox() {
             setShowSettingsModal(true);
         } catch (err) {
             console.error(err);
-            toast.error('Failed to load settings.');
+            toast.error(t('toast.settingsLoadFailed'));
         }
     };
 
@@ -280,17 +290,17 @@ export default function Inbox() {
             const list = Array.from(excludedSet);
             await api.put(`/tenants/channels/${selectedChannel}/config`, { excluded_numbers: list });
             setShowSettingsModal(false);
-            toast.success('Settings saved.');
+            toast.success(t('toast.settingsSaved'));
         } catch (err) {
             console.error(err);
-            toast.error('Failed to save settings.');
+            toast.error(t('toast.settingsSaveFailed'));
         }
     };
 
     const handleOpenNewChat = async () => {
         const channel = channels.find(c => c.type.startsWith('WHATSAPP') && (selectedChannel ? c.id === selectedChannel : true));
         if (!channel || !channel.device_id) {
-            toast.info('Please connect or select a WhatsApp channel first.');
+            toast.info(t('toast.needWhatsAppChannel'));
             return;
         }
         setShowNewChatModal(true);
@@ -351,7 +361,7 @@ export default function Inbox() {
 
             setMessages(prev => [...prev, newMsg]);
             setConversations(prev => prev.map(c =>
-                c.id === activeConv.id ? { ...c, last_message: text || (msgType === 'IMAGE' ? '📷 Photo' : '🎥 Video'), last_message_at: newMsg.timestamp } : c
+                c.id === activeConv.id ? { ...c, last_message: text || (msgType === 'IMAGE' ? t('list.photo') : t('list.video')), last_message_at: newMsg.timestamp } : c
             ));
         } catch (err) {
             console.error('Failed to send', err);
@@ -377,12 +387,12 @@ export default function Inbox() {
             <div className="w-80 md:w-96 border-r border-surface-border flex flex-col bg-surface flex-shrink-0">
                 <div className="p-6 border-b border-surface-border bg-surface space-y-4">
                     <div className="flex justify-between items-center">
-                        <h1 className="text-2xl font-bold text-ink tracking-tight">Inbox</h1>
+                        <h1 className="text-2xl font-bold text-ink tracking-tight">{tn('inbox')}</h1>
                         <div className="flex gap-2">
-                            <button onClick={handleOpenNewChat} className="p-2 bg-brand-500/10 text-brand-600 hover:bg-brand-500/20 rounded-xl transition-all" title="Start New Chat">
+                            <button onClick={handleOpenNewChat} className="p-2 bg-brand-500/10 text-brand-600 hover:bg-brand-500/20 rounded-xl transition-all" title={t('newChat.title')}>
                                 <Plus className="w-5 h-5" />
                             </button>
-                            <button onClick={handleOpenSettings} className="p-2 text-ink-soft hover:bg-surface-muted rounded-xl transition-all" title="Channel Settings">
+                            <button onClick={handleOpenSettings} className="p-2 text-ink-soft hover:bg-surface-muted rounded-xl transition-all" title={t('header.channelSettings')}>
                                 <Settings className="w-5 h-5" />
                             </button>
                         </div>
@@ -395,7 +405,7 @@ export default function Inbox() {
                             onChange={(e) => setSelectedChannel(e.target.value)}
                             className="w-full pl-4 pr-10 py-2.5 bg-surface-muted border border-surface-border rounded-xl text-sm text-ink-muted focus:ring-2 focus:ring-brand-500 focus:outline-none appearance-none cursor-pointer group-hover:border-brand-500/50 transition-all font-medium"
                         >
-                            <option value="">All Channels</option>
+                            <option value="">{t('header.allChannels')}</option>
                             {channels.map(chan => (
                                 <option key={chan.id} value={chan.id}>{chan.name}</option>
                             ))}
@@ -410,7 +420,7 @@ export default function Inbox() {
                         <Search className="w-4 h-4 absolute left-4 top-3 text-ink-soft group-focus-within:text-brand-600 transition-colors" />
                         <input
                             type="text"
-                            placeholder="Find a contact..."
+                            placeholder={t('header.searchPlaceholder')}
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             className="w-full pl-11 pr-4 py-2.5 bg-surface-muted border border-surface-border rounded-xl text-sm text-ink focus:ring-2 focus:ring-brand-500 focus:outline-none placeholder:text-ink-faint transition-all"
@@ -420,10 +430,10 @@ export default function Inbox() {
 
                 <div className="flex-1 overflow-y-auto custom-scrollbar">
                     {loading ? (
-                        <div className="p-8 text-center text-ink-faint animate-pulse">Loading workspace...</div>
+                        <div className="p-8 text-center text-ink-faint animate-pulse">{t('list.loading')}</div>
                     ) : conversations.length === 0 ? (
                         <div className="p-8 text-center text-ink-faint text-sm mt-10">
-                            {searchQuery ? 'No contacts found.' : 'Your inbox is empty.'}
+                            {searchQuery ? t('list.noResults') : t('list.empty')}
                         </div>
                     ) : (
                         conversations.map(conv => (
@@ -452,7 +462,7 @@ export default function Inbox() {
                                             </h3>
                                         </div>
                                         <span className="text-[10px] font-bold text-ink-soft uppercase tracking-tighter">
-                                            {conv.last_message_at ? new Date(conv.last_message_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
+                                            {conv.last_message_at ? formatDate(conv.last_message_at, { hour: '2-digit', minute: '2-digit' }) : ''}
                                         </span>
                                     </div>
                                     <div className="flex items-center text-[10px] font-bold text-ink-soft mb-1.5 uppercase tracking-widest opacity-60">
@@ -460,9 +470,9 @@ export default function Inbox() {
                                     </div>
                                     <p className={cn("text-sm truncate leading-snug", conv.unread_count > 0 ? "text-ink font-medium" : "text-ink-soft")}>
                                         {typingConvId === conv.id ? (
-                                            <span className="text-brand-600 animate-pulse">AI is typing...</span>
+                                            <span className="text-brand-600 animate-pulse">{t('list.aiTyping')}</span>
                                         ) : (
-                                            conv.last_message || 'Attachment'
+                                            conv.last_message || t('list.attachment')
                                         )}
                                     </p>
                                 </div>
@@ -499,14 +509,14 @@ export default function Inbox() {
                                     <button 
                                         onClick={() => setShowContactPanel(true)} 
                                         className="p-1.5 text-brand-600 hover:text-brand-700 hover:bg-brand-500/10 rounded-lg transition-all"
-                                        title="Rename contact"
+                                        title={t('chat.renameContact')}
                                     >
                                         <Edit2 className="w-4 h-4" />
                                     </button>
                                 </div>
                                 <div className="text-[10px] font-bold text-ink-soft flex items-center gap-1.5 uppercase tracking-widest mt-0.5">
                                     <span className={cn("w-2 h-2 rounded-full", getChannelStyle(activeConv.channel_type))} />
-                                    {activeConv.channel_name || activeConv.channel_type?.replace('_', ' ')}
+                                    {activeConv.channel_name || (CHANNEL_TYPE_KEY[activeConv.channel_type] ? t(CHANNEL_TYPE_KEY[activeConv.channel_type]) : t('channelType.other'))}
                                 </div>
                             </div>
                         </div>
@@ -534,7 +544,7 @@ export default function Inbox() {
                                     {showHeader && (
                                         <div className="flex items-center justify-center my-6">
                                             <span className="text-ink-soft text-[10px] uppercase tracking-widest font-bold">
-                                                {formatDateHeader(msg.timestamp)}
+                                                {formatDateHeader(msg.timestamp, t, formatDate)}
                                             </span>
                                         </div>
                                     )}
@@ -544,7 +554,7 @@ export default function Inbox() {
                                                 <div className="mb-3 rounded-2xl overflow-hidden border border-surface-border p-1 bg-surface-muted">
                                                     <img 
                                                         src={msg.media_url.startsWith('http') ? msg.media_url : `${process.env.NEXT_PUBLIC_API_URL}${msg.media_url}`} 
-                                                        alt="media" 
+                                                        alt={t('chat.mediaAlt')} 
                                                         className="max-w-full max-h-[500px] object-contain rounded-xl" 
                                                     />
                                                 </div>
@@ -569,7 +579,7 @@ export default function Inbox() {
                                                 </div>
                                             )}
                                             <div className="text-[10px] mt-2 text-ink-soft font-bold uppercase tracking-widest flex items-center gap-1.5 justify-end">
-                                                {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                {formatDate(msg.timestamp, { hour: '2-digit', minute: '2-digit' })}
                                                 {isOut && <span className="text-brand-600 text-xs text-bold">✓✓</span>}
                                             </div>
                                         </div>
@@ -583,7 +593,7 @@ export default function Inbox() {
                             <div className="flex max-w-[75%] mb-1">
                                 <div className="bg-surface border border-surface-border rounded-2xl rounded-bl-sm shadow-sm px-4 py-3 flex items-center gap-2">
                                     <Bot className="w-4 h-4 text-brand-500" />
-                                    <span className="text-sm text-ink-soft italic">{typingAgent} is thinking</span>
+                                    <span className="text-sm text-ink-soft italic">{t('chat.thinking', { name: typingAgent })}</span>
                                     <span className="flex gap-0.5">
                                         <span className="w-1.5 h-1.5 bg-ink-faint rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
                                         <span className="w-1.5 h-1.5 bg-ink-faint rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
@@ -601,7 +611,7 @@ export default function Inbox() {
                             <div className="mb-4 p-3 bg-surface-sunken border border-surface-border rounded-2xl flex items-center gap-4 relative animate-in fade-in slide-in-from-bottom-2 shadow-soft">
                                 <div className="w-16 h-16 rounded-xl overflow-hidden border border-surface-border bg-surface-muted flex-shrink-0">
                                     {pendingMedia.type === 'IMAGE' ? (
-                                        <img src={pendingMedia.url} alt="preview" className="w-full h-full object-cover" />
+                                        <img src={pendingMedia.url} alt={t('composer.previewAlt')} className="w-full h-full object-cover" />
                                     ) : (
                                         <div className="w-full h-full flex items-center justify-center">
                                             <Play className="w-6 h-6 text-brand-600" />
@@ -610,7 +620,7 @@ export default function Inbox() {
                                 </div>
                                 <div className="flex-1 min-w-0">
                                     <p className="text-xs font-bold text-ink truncate uppercase tracking-widest">{pendingMedia.file.name}</p>
-                                    <p className="text-[10px] text-ink-soft font-medium">{(pendingMedia.file.size / 1024 / 1024).toFixed(2)} MB</p>
+                                    <p className="text-[10px] text-ink-soft font-medium">{t('composer.fileSize', { size: formatNumber(pendingMedia.file.size / 1024 / 1024, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) })}</p>
                                 </div>
                                 <button 
                                     onClick={() => setPendingMedia(null)}
@@ -648,7 +658,7 @@ export default function Inbox() {
                                             handleSend(e);
                                         }
                                     }}
-                                    placeholder={isUploading ? "Uploading file..." : "Write your message..."}
+                                    placeholder={isUploading ? t('composer.uploading') : t('composer.placeholder')}
                                     className="flex-1 bg-transparent resize-none max-h-32 min-h-[44px] py-3 text-ink focus:outline-none placeholder:text-ink-faint font-medium text-[15px]"
                                     rows={1}
                                 />
@@ -669,8 +679,8 @@ export default function Inbox() {
                         <div className="w-24 h-24 bg-brand-500/10 rounded-3xl flex items-center justify-center mx-auto mb-6 ring-1 ring-brand-500/20">
                             <MessageSquare className="w-12 h-12 text-brand-600 opacity-50" />
                         </div>
-                        <h2 className="text-2xl font-bold text-ink tracking-tight mb-2">Welcome to your Smart Inbox</h2>
-                        <p className="text-ink-soft max-w-xs mx-auto text-sm font-medium">Select a conversation from the sidebar to start automating with AI.</p>
+                        <h2 className="text-2xl font-bold text-ink tracking-tight mb-2">{t('empty.title')}</h2>
+                        <p className="text-ink-soft max-w-xs mx-auto text-sm font-medium">{t('empty.description')}</p>
                     </div>
                 </div>
             )}
@@ -725,8 +735,8 @@ export default function Inbox() {
                         <div className="bg-surface rounded-xl shadow-soft w-full max-w-lg overflow-hidden flex flex-col max-h-[80vh]">
                             <div className="p-4 border-b border-surface-border flex justify-between items-center bg-surface-muted/50 flex-shrink-0">
                                 <div>
-                                    <h2 className="font-semibold text-ink">Excluded from AI</h2>
-                                    <p className="text-xs text-ink-soft mt-0.5">Check contacts the AI should ignore. {checkedCount > 0 && <span className="font-medium text-brand-600">{checkedCount} selected</span>}</p>
+                                    <h2 className="font-semibold text-ink">{t('excluded.title')}</h2>
+                                    <p className="text-xs text-ink-soft mt-0.5">{t('excluded.description')} {checkedCount > 0 && <span className="font-medium text-brand-600">{t('excluded.selected', { count: checkedCount })}</span>}</p>
                                 </div>
                                 <button onClick={() => setShowSettingsModal(false)} className="text-ink-soft hover:text-ink"><X className="w-5 h-5" /></button>
                             </div>
@@ -738,7 +748,7 @@ export default function Inbox() {
                                         type="text"
                                         value={settingsSearch}
                                         onChange={e => setSettingsSearch(e.target.value)}
-                                        placeholder="Search contacts..."
+                                        placeholder={t('excluded.searchPlaceholder')}
                                         className="w-full pl-9 pr-3 py-2 bg-surface-muted border border-surface-border rounded-lg text-sm focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none placeholder:text-ink-faint"
                                     />
                                 </div>
@@ -755,10 +765,10 @@ export default function Inbox() {
                                     />
                                     <span className="text-xs font-semibold text-ink-soft uppercase tracking-wider">
                                         {allVisibleChecked
-                                            ? `Deselect all (${visiblePhones.length})`
+                                            ? t('excluded.deselectAll', { total: visiblePhones.length })
                                             : someVisibleChecked
-                                                ? `Select all (${visibleCheckedCount}/${visiblePhones.length})`
-                                                : `Select all (${visiblePhones.length})`}
+                                                ? t('excluded.selectAllPartial', { checked: visibleCheckedCount, total: visiblePhones.length })
+                                                : t('excluded.selectAll', { total: visiblePhones.length })}
                                     </span>
                                 </label>
                             )}
@@ -766,10 +776,10 @@ export default function Inbox() {
                             <div className="flex-1 overflow-y-auto custom-scrollbar">
                                 {settingsContacts.length === 0 ? (
                                     <div className="p-8 text-center text-sm text-ink-soft">
-                                        No synced conversations yet for this channel. Connect or re-sync the channel, then come back.
+                                        {t('excluded.noConversations')}
                                     </div>
                                 ) : visibleContacts.length === 0 ? (
-                                    <div className="p-8 text-center text-sm text-ink-soft">No contacts match your search.</div>
+                                    <div className="p-8 text-center text-sm text-ink-soft">{t('excluded.noMatches')}</div>
                                 ) : (
                                     visibleContacts.map(c => {
                                         const phone = c.contact_phone || c.external_id;
@@ -801,8 +811,8 @@ export default function Inbox() {
                             </div>
 
                             <div className="p-4 border-t border-surface-border flex justify-end gap-2 flex-shrink-0 bg-surface-muted/30">
-                                <button onClick={() => setShowSettingsModal(false)} className="px-4 py-2 text-sm font-medium text-ink-muted hover:bg-surface-sunken rounded-lg transition-colors">Cancel</button>
-                                <button onClick={handleSaveSettings} className="px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors">Save</button>
+                                <button onClick={() => setShowSettingsModal(false)} className="px-4 py-2 text-sm font-medium text-ink-muted hover:bg-surface-sunken rounded-lg transition-colors">{tc('actions.cancel')}</button>
+                                <button onClick={handleSaveSettings} className="px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors">{tc('actions.save')}</button>
                             </div>
                         </div>
                     </div>
@@ -814,12 +824,12 @@ export default function Inbox() {
                 <div className="fixed inset-0 bg-ink/50 flex items-center justify-center z-50 p-4 animate-in fade-in">
                     <div className="bg-surface rounded-xl shadow-soft w-full max-w-md overflow-hidden flex flex-col max-h-[80vh]">
                         <div className="p-4 border-b border-surface-border flex justify-between items-center bg-surface-muted/50 flex-shrink-0">
-                            <h2 className="font-bold text-ink">Start New Chat</h2>
+                            <h2 className="font-bold text-ink">{t('newChat.title')}</h2>
                             <button onClick={() => setShowNewChatModal(false)} className="text-ink-soft hover:text-ink-faint"><X className="w-5 h-5" /></button>
                         </div>
                         
                         <div className="p-4 border-b border-surface-border flex-shrink-0">
-                            <label className="block text-xs font-semibold text-ink-soft uppercase tracking-wider mb-2">Manual Number</label>
+                            <label className="block text-xs font-semibold text-ink-soft uppercase tracking-wider mb-2">{t('newChat.manualNumber')}</label>
                             <form onSubmit={async (e) => {
                                 e.preventDefault();
                                 const form = e.target as HTMLFormElement;
@@ -833,24 +843,24 @@ export default function Inbox() {
                                     fetchConversations();
                                     setShowNewChatModal(false);
                                 } catch (err) {
-                                    toast.info('To start a chat, just define the number. (Backend endpoint for starting exact chat might need implementation, but sending message starts it)');
+                                    toast.info(t('toast.startChatCheckNumber', { phone: num }));
                                     // Fallback: Just trigger a send message?
                                     // Let's implement an actual create blank conversation endpoint if needed.
                                 }
                             }} className="flex gap-2">
-                                <input name="phone" placeholder="e.g. 6281234..." className="flex-1 border border-surface-border rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 outline-none" />
-                                <button type="submit" className="px-4 py-2 bg-surface text-ink text-sm font-medium rounded-lg hover:bg-surface-sunken transition-colors">Start</button>
+                                <input name="phone" placeholder={t('newChat.phonePlaceholder')} className="flex-1 border border-surface-border rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 outline-none" />
+                                <button type="submit" className="px-4 py-2 bg-surface text-ink text-sm font-medium rounded-lg hover:bg-surface-sunken transition-colors">{t('newChat.start')}</button>
                             </form>
                         </div>
 
                         <div className="p-0 overflow-y-auto flex-1">
                             {contacts.length === 0 ? (
                                 <div className="p-8 text-center text-ink-soft">
-                                    <p>Loading contacts from WhatsApp...</p>
+                                    <p>{t('newChat.loadingContacts')}</p>
                                 </div>
                             ) : (
                                 <div>
-                                    <h3 className="px-4 py-2 text-xs font-semibold text-ink-soft uppercase tracking-wider bg-surface-muted sticky top-0">Synced Contacts</h3>
+                                    <h3 className="px-4 py-2 text-xs font-semibold text-ink-soft uppercase tracking-wider bg-surface-muted sticky top-0">{t('newChat.syncedContacts')}</h3>
                                     {contacts.map((contact, idx) => {
                                         if (!contact.JID) return null;
                                         return (
@@ -869,7 +879,7 @@ export default function Inbox() {
                                                     fetchConversations();
                                                     setShowNewChatModal(false);
                                                 } catch (err) {
-                                                    toast.error('Failed to start chat with ' + phone);
+                                                    toast.error(t('toast.startChatFailed', { phone }));
                                                 }
                                             }}
                                             className="w-full flex items-center gap-3 p-3 hover:bg-surface-muted border-b border-surface-border text-left transition-colors"
@@ -878,7 +888,7 @@ export default function Inbox() {
                                                 {(contact.FullName || contact.PushName || '?').charAt(0)}
                                             </div>
                                             <div className="truncate">
-                                                <div className="font-medium text-sm text-ink truncate">{contact.FullName || contact.PushName || 'Unknown'}</div>
+                                                <div className="font-medium text-sm text-ink truncate">{contact.FullName || contact.PushName || t('newChat.unknownContact')}</div>
                                                 <div className="text-xs text-ink-soft">{contact.JID.split('@')[0]}</div>
                                             </div>
                                         </button>

@@ -7,7 +7,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { CreditCard, Check, ExternalLink, Loader2 } from 'lucide-react';
 import api from '@/lib/api';
+import { INTEGRATIONS_ENABLED } from '@/lib/features';
 import { toast } from '@/lib/toast';
+import { useI18n, useT } from '@/lib/i18n/client';
+import { translate } from '@/lib/i18n/translate';
+import type { TKey } from '@/lib/i18n/types';
 
 type Plan = {
     id: 'starter' | 'pro' | 'business';
@@ -32,16 +36,33 @@ type Sub = {
     current_period_end?: string;
 };
 
-function formatIDR(n: number): string {
-    if (n === 0) return 'Free';
-    return 'Rp ' + n.toLocaleString('id-ID');
-}
+// The backend only sends English taglines, so known plans get ours and a plan
+// added later falls back to the backend's copy until it has keys.
+const TAGLINE_KEY: Record<string, TKey<'billing'>> = {
+    starter: 'plans.starter.tagline',
+    pro: 'plans.pro.tagline',
+    business: 'plans.business.tagline',
+};
 
-function formatLimit(n: number): string {
-    return n < 0 ? 'Unlimited' : n.toLocaleString('id-ID');
-}
+// The backend's non-active statuses; an unknown one reads as "not active"
+// rather than showing the raw value.
+const STATUS_KEY: Record<string, TKey<'billing'>> = {
+    past_due: 'current.status.pastDue',
+    cancelled: 'current.status.cancelled',
+};
+
+const CHECKOUT_ERROR_KEY: Record<string, TKey<'billing'>> = {
+    billing_unconfigured: 'checkoutErrors.unconfigured',
+    // 502 from our API: iPaymu rejected the request (bad creds,
+    // un-whitelisted server IP, gateway down). Retrying won't help.
+    payment_gateway_unavailable: 'checkoutErrors.gatewayUnavailable',
+    plan_not_purchasable: 'checkoutErrors.notPurchasable',
+};
 
 export default function BillingPanel({ autoCheckout }: { autoCheckout?: string | null }) {
+    const t = useT('billing');
+    const tc = useT('common');
+    const { formatDate, formatNumber, formatCurrency } = useI18n();
     const [plans, setPlans] = useState<Plan[]>([]);
     const [sub, setSub] = useState<Sub | null>(null);
     const [loading, setLoading] = useState(true);
@@ -56,7 +77,8 @@ export default function BillingPanel({ autoCheckout }: { autoCheckout?: string |
             api.get<Sub>('/billing/subscription'),
         ])
             .then(([p, s]) => { setPlans(p.data.plans); setSub(s.data); })
-            .catch(() => toast.error('Could not load billing'))
+            // translate() rather than t so a language switch doesn't refetch.
+            .catch(() => toast.error(translate('billing.toast.loadFailed')))
             .finally(() => setLoading(false));
     }, []);
 
@@ -95,26 +117,22 @@ export default function BillingPanel({ autoCheckout }: { autoCheckout?: string |
             window.location.href = res.data.redirect_url;
         } catch (err: any) {
             const code = err.response?.data?.error;
-            const msg =
-                code === 'billing_unconfigured'
-                    ? 'Payments are not configured on this server yet.'
-                : code === 'payment_gateway_unavailable'
-                    // 502 from our API: iPaymu rejected the request (bad creds,
-                    // un-whitelisted server IP, gateway down). Retrying won't help.
-                    ? 'The payment gateway rejected the request. Please contact support.'
-                : code === 'plan_not_purchasable'
-                    ? 'That plan cannot be purchased.'
-                    : 'Could not start checkout. Try again.';
-            toast.error(msg);
+            toast.error(t(CHECKOUT_ERROR_KEY[code] ?? 'checkoutErrors.generic'));
             setCheckingOut(null);
         }
     };
 
     if (loading) {
-        return <div className="text-ink-soft flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading plans…</div>;
+        return <div className="text-ink-soft flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> {t('page.loading')}</div>;
     }
 
     const currentPlanId = sub?.plan.id || 'starter';
+
+    const formatPrice = (n: number) => (n === 0 ? t('plans.free') : formatCurrency(n));
+    // Unlimited (-1) gets its own sentence: Indonesian puts "tanpa batas" after
+    // the noun, and plural rules would read -1 as singular in English.
+    const formatLimit = (n: number, key: TKey<'billing'>, unlimitedKey: TKey<'billing'>) =>
+        n < 0 ? t(unlimitedKey) : t(key, { count: n, shown: formatNumber(n) });
 
     return (
         <div className="space-y-6">
@@ -122,14 +140,16 @@ export default function BillingPanel({ autoCheckout }: { autoCheckout?: string |
             {sub && (
                 <div className="bg-surface border border-surface-border rounded-2xl shadow-sm p-6 flex items-center justify-between">
                     <div>
-                        <div className="text-xs font-bold text-ink-soft uppercase tracking-widest">Current plan</div>
+                        <div className="text-xs font-bold text-ink-soft uppercase tracking-widest">{t('current.plan')}</div>
                         <div className="text-2xl font-bold text-ink mt-1">{sub.plan.name}</div>
                         {sub.status !== 'active' && (
-                            <div className="text-xs text-amber-600 font-semibold mt-1 capitalize">{sub.status}</div>
+                            <div className="text-xs text-amber-600 font-semibold mt-1">
+                                {t(STATUS_KEY[sub.status] ?? 'current.status.inactive')}
+                            </div>
                         )}
                         {sub.current_period_end && sub.plan.id !== 'starter' && (
                             <div className="text-xs text-ink-soft mt-1">
-                                Renews on {new Date(sub.current_period_end).toLocaleDateString('id-ID', { year: 'numeric', month: 'long', day: 'numeric' })}
+                                {t('current.activeUntil', { date: formatDate(sub.current_period_end) })}
                             </div>
                         )}
                     </div>
@@ -153,39 +173,41 @@ export default function BillingPanel({ autoCheckout }: { autoCheckout?: string |
                         >
                             {p.featured && (
                                 <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 bg-brand-500 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-widest">
-                                    Most popular
+                                    {t('plans.mostPopular')}
                                 </span>
                             )}
                             <div className="mb-4">
                                 <h3 className="text-lg font-bold text-ink">{p.name}</h3>
-                                <p className="text-xs text-ink-soft mt-1 leading-relaxed">{p.tagline}</p>
+                                <p className="text-xs text-ink-soft mt-1 leading-relaxed">{TAGLINE_KEY[p.id] ? t(TAGLINE_KEY[p.id]) : p.tagline}</p>
                             </div>
                             <div className="mb-5">
-                                <div className="text-3xl font-bold text-ink tracking-tight">{formatIDR(p.price_idr)}</div>
-                                {p.price_idr > 0 && <div className="text-xs text-ink-soft">per month</div>}
+                                <div className="text-3xl font-bold text-ink tracking-tight">{formatPrice(p.price_idr)}</div>
+                                {p.price_idr > 0 && <div className="text-xs text-ink-soft">{tc('units.perMonth')}</div>}
                             </div>
                             <ul className="space-y-2 text-xs text-ink flex-1 mb-5">
-                                <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0" /> {formatLimit(p.max_wa_numbers)} WhatsApp number{p.max_wa_numbers === 1 ? '' : 's'}</li>
-                                <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0" /> {formatLimit(p.max_agents)} AI agent{p.max_agents === 1 ? '' : 's'}</li>
-                                <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0" /> {formatLimit(p.max_conversations_monthly)} conversations/mo</li>
-                                <li className="flex items-start gap-2"><Check className={'w-3.5 h-3.5 mt-0.5 shrink-0 ' + (p.http_tools ? 'text-emerald-500' : 'text-ink-faint')} /> Custom tools</li>
-                                <li className="flex items-start gap-2"><Check className={'w-3.5 h-3.5 mt-0.5 shrink-0 ' + (p.google_integrations ? 'text-emerald-500' : 'text-ink-faint')} /> Google Workspace integrations</li>
-                                <li className="flex items-start gap-2"><Check className={'w-3.5 h-3.5 mt-0.5 shrink-0 ' + (p.orchestration ? 'text-emerald-500' : 'text-ink-faint')} /> Orchestration mode</li>
+                                <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0" /> {formatLimit(p.max_wa_numbers, 'features.waNumbers', 'features.waNumbersUnlimited')}</li>
+                                <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0" /> {formatLimit(p.max_agents, 'features.agents', 'features.agentsUnlimited')}</li>
+                                <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0" /> {formatLimit(p.max_conversations_monthly, 'features.conversations', 'features.conversationsUnlimited')}</li>
+                                {/* While integrations are switched off the plan flags are aspirational: show
+                                    them as coming soon rather than a green check on the page people pay from. */}
+                                <li className="flex items-start gap-2"><Check className={'w-3.5 h-3.5 mt-0.5 shrink-0 ' + (INTEGRATIONS_ENABLED && p.http_tools ? 'text-emerald-500' : 'text-ink-faint')} /> {t('features.customTools')}{!INTEGRATIONS_ENABLED && p.http_tools && <span className="text-ink-soft"> · {t('features.comingSoon')}</span>}</li>
+                                <li className="flex items-start gap-2"><Check className={'w-3.5 h-3.5 mt-0.5 shrink-0 ' + (INTEGRATIONS_ENABLED && p.google_integrations ? 'text-emerald-500' : 'text-ink-faint')} /> {t('features.googleIntegrations')}{!INTEGRATIONS_ENABLED && p.google_integrations && <span className="text-ink-soft"> · {t('features.comingSoon')}</span>}</li>
+                                <li className="flex items-start gap-2"><Check className={'w-3.5 h-3.5 mt-0.5 shrink-0 ' + (p.orchestration ? 'text-emerald-500' : 'text-ink-faint')} /> {t('features.routing')}</li>
                             </ul>
                             {isCurrent ? (
                                 <button
                                     disabled
                                     className="w-full py-2.5 px-4 bg-surface-muted border border-surface-border text-ink-soft font-semibold rounded-lg text-sm cursor-not-allowed"
                                 >
-                                    Current plan
+                                    {t('current.plan')}
                                 </button>
                             ) : p.price_idr === 0 ? (
                                 <button
                                     disabled
                                     className="w-full py-2.5 px-4 bg-surface-muted border border-surface-border text-ink-soft font-semibold rounded-lg text-sm cursor-not-allowed"
-                                    title="Downgrade support coming later"
+                                    title={t('actions.downgradeLater')}
                                 >
-                                    Downgrade
+                                    {t('actions.downgrade')}
                                 </button>
                             ) : (
                                 <button
@@ -199,8 +221,8 @@ export default function BillingPanel({ autoCheckout }: { autoCheckout?: string |
                                     }
                                 >
                                     {checkingOut === p.id
-                                        ? <><Loader2 className="w-4 h-4 animate-spin" /> Redirecting…</>
-                                        : <>Upgrade to {p.name} <ExternalLink className="w-3.5 h-3.5" /></>}
+                                        ? <><Loader2 className="w-4 h-4 animate-spin" /> {t('actions.redirecting')}</>
+                                        : <>{t('actions.upgradeTo', { plan: p.name })} <ExternalLink className="w-3.5 h-3.5" /></>}
                                 </button>
                             )}
                         </div>
@@ -209,7 +231,7 @@ export default function BillingPanel({ autoCheckout }: { autoCheckout?: string |
             </div>
 
             <p className="text-xs text-ink-soft text-center pt-2">
-                Payments are processed by iPaymu. You&apos;ll be redirected to complete the transaction.
+                {t('footer.processedBy')}
             </p>
         </div>
     );

@@ -10,8 +10,10 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import api from '@/lib/api';
+import { useT } from '@/lib/i18n/client';
 
 export default function BillingSuccess() {
+    const t = useT('billing');
     const [plan, setPlan] = useState<string | null>(null);
     const [attempts, setAttempts] = useState(0);
 
@@ -41,18 +43,18 @@ export default function BillingSuccess() {
                     {plan ? <CheckCircle2 className="w-7 h-7" /> : <Loader2 className="w-7 h-7 animate-spin" />}
                 </div>
                 <h2 className="text-2xl font-semibold text-ink mb-2">
-                    {plan ? 'Payment successful' : 'Confirming payment…'}
+                    {plan ? t('success.title') : t('success.confirming')}
                 </h2>
                 <p className="text-ink-soft text-sm leading-relaxed mb-6">
                     {plan
-                        ? <>You&apos;re on the <b className="text-ink">{plan}</b> plan. All Pro features are now unlocked.</>
-                        : 'Waiting for iPaymu to confirm your payment. This usually takes a few seconds.'}
+                        ? t.rich('success.unlocked', { plan, b: chunks => <b className="text-ink">{chunks}</b> })
+                        : t('success.waiting')}
                 </p>
                 <Link
                     href="/inbox"
                     className="inline-block py-2.5 px-6 bg-brand-500 hover:bg-brand-600 text-white font-semibold rounded-lg shadow-soft transition-colors"
                 >
-                    Go to Inbox
+                    {t('success.goToInbox')}
                 </Link>
             </div>
         </div>

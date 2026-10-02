@@ -5,8 +5,11 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { sendPasswordResetEmail, signOut } from 'firebase/auth';
 import { User, Building2, ShieldAlert, Trash2, PowerOff, KeyRound, LogOut, Save, Loader2 } from 'lucide-react';
 import Sidebar from '@/components/Sidebar';
+import LanguageSwitcher from '@/components/LanguageSwitcher';
 import api from '@/lib/api';
 import { auth } from '@/lib/firebase';
+import { useT } from '@/lib/i18n/client';
+import { translate } from '@/lib/i18n/translate';
 import { checkoutDestination } from '@/lib/nextPath';
 import { toast, confirmDialog } from '@/lib/toast';
 
@@ -17,23 +20,22 @@ type Me = {
     workspace: { id: string; name: string; slug: string; language?: string; timezone?: string };
 };
 
-// Kept small and human-labelled. Add more when a real customer asks.
-const LANGUAGES = [
-    { value: 'en', label: 'English' },
-    { value: 'id', label: 'Bahasa Indonesia' },
-    { value: 'auto', label: 'Match customer' },
-];
+// The AI reply language stored on the workspace, not the UI language (that is
+// the LanguageSwitcher on the Profile tab). Values go to the backend; labels
+// live under workspace.aiLanguages. Add more when a real customer asks.
+const LANGUAGES = ['en', 'id', 'auto'] as const;
 
 // Small curated list — anything else can be typed later. Jakarta first because
-// staging users are Indonesian.
+// staging users are Indonesian. The IANA name is what the backend stores; the
+// key picks a readable label so users never see "Asia/Kuala_Lumpur".
 const TIMEZONES = [
-    'Asia/Jakarta',
-    'Asia/Makassar',
-    'Asia/Jayapura',
-    'Asia/Singapore',
-    'Asia/Kuala_Lumpur',
-    'UTC',
-];
+    { value: 'Asia/Jakarta', key: 'jakarta' },
+    { value: 'Asia/Makassar', key: 'makassar' },
+    { value: 'Asia/Jayapura', key: 'jayapura' },
+    { value: 'Asia/Singapore', key: 'singapore' },
+    { value: 'Asia/Kuala_Lumpur', key: 'kualaLumpur' },
+    { value: 'UTC', key: 'utc' },
+] as const;
 
 // useSearchParams() opts this page out of static generation, and Next.js wants a
 // Suspense boundary around it during the build's page-info pass.
@@ -46,6 +48,7 @@ export default function SettingsPage() {
 }
 
 function Settings() {
+    const t = useT('settings');
     const router = useRouter();
     const searchParams = useSearchParams();
     const requestedTab = searchParams.get('tab');
@@ -73,7 +76,9 @@ function Settings() {
         if (legacyBilling) return;
         api.get('/auth/me')
             .then(res => setMe(res.data))
-            .catch(() => toast.error('Failed to load settings'))
+            // translate() reads the language at failure time; t in the deps
+            // would refetch /auth/me on every language switch.
+            .catch(() => toast.error(translate('settings.toast.loadFailed')))
             .finally(() => setLoading(false));
     }, [legacyBilling]);
 
@@ -82,16 +87,16 @@ function Settings() {
             <div className="flex min-h-screen bg-surface-muted">
                 <Sidebar />
                 <main className="flex-1 flex items-center justify-center text-ink-soft">
-                    <Loader2 className="w-5 h-5 animate-spin mr-2" /> Loading settings…
+                    <Loader2 className="w-5 h-5 animate-spin mr-2" /> {t('loading')}
                 </main>
             </div>
         );
     }
 
-    const TABS: { id: Tab; label: string; icon: typeof User }[] = [
-        { id: 'profile', label: 'Profile', icon: User },
-        { id: 'workspace', label: 'Workspace', icon: Building2 },
-        { id: 'security', label: 'Data & Security', icon: ShieldAlert },
+    const TABS: { id: Tab; icon: typeof User }[] = [
+        { id: 'profile', icon: User },
+        { id: 'workspace', icon: Building2 },
+        { id: 'security', icon: ShieldAlert },
     ];
 
     return (
@@ -100,24 +105,24 @@ function Settings() {
             <main className="flex-1 p-8 overflow-y-auto">
                 <div className="max-w-3xl mx-auto">
                     <header className="mb-6">
-                        <h1 className="text-3xl font-bold tracking-tight text-ink">Settings</h1>
-                        <p className="text-sm text-ink-soft mt-1 font-medium">Manage your profile, workspace, and data.</p>
+                        <h1 className="text-3xl font-bold tracking-tight text-ink">{t('header.title')}</h1>
+                        <p className="text-sm text-ink-soft mt-1 font-medium">{t('header.subtitle')}</p>
                     </header>
 
                     <div className="flex gap-1 bg-surface border border-surface-border rounded-xl p-1 mb-6 w-fit">
-                        {TABS.map(t => (
+                        {TABS.map(item => (
                             <button
-                                key={t.id}
-                                onClick={() => setTab(t.id)}
+                                key={item.id}
+                                onClick={() => setTab(item.id)}
                                 className={
                                     'px-4 py-2 text-sm font-semibold rounded-lg transition-all inline-flex items-center gap-2 ' +
-                                    (tab === t.id
+                                    (tab === item.id
                                         ? 'bg-brand-500 text-white shadow-sm'
                                         : 'text-ink-soft hover:text-ink hover:bg-surface-muted')
                                 }
                             >
-                                <t.icon className="w-4 h-4" />
-                                {t.label}
+                                <item.icon className="w-4 h-4" />
+                                {t(`tabs.${item.id}`)}
                             </button>
                         ))}
                     </div>
@@ -139,6 +144,7 @@ async function handleSignOut(router: ReturnType<typeof useRouter>) {
 // ─── Profile ────────────────────────────────────────────────────────────────
 
 function ProfileTab({ me, onUpdate, onSignOut }: { me: Me; onUpdate: (m: Me) => void; onSignOut: () => void }) {
+    const t = useT('settings');
     const [name, setName] = useState(me.agent.name);
     const [saving, setSaving] = useState(false);
     const [resetSent, setResetSent] = useState(false);
@@ -150,9 +156,9 @@ function ProfileTab({ me, onUpdate, onSignOut }: { me: Me; onUpdate: (m: Me) => 
         try {
             await api.patch('/auth/me', { name: trimmed });
             onUpdate({ ...me, agent: { ...me.agent, name: trimmed } });
-            toast.success('Profile updated');
+            toast.success(t('profile.toast.saved'));
         } catch {
-            toast.error('Could not update profile');
+            toast.error(t('profile.toast.saveFailed'));
         } finally {
             setSaving(false);
         }
@@ -162,29 +168,29 @@ function ProfileTab({ me, onUpdate, onSignOut }: { me: Me; onUpdate: (m: Me) => 
         try {
             await sendPasswordResetEmail(auth, me.agent.email);
             setResetSent(true);
-            toast.success('Password reset email sent');
+            toast.success(t('profile.toast.resetSent'));
         } catch {
-            toast.error('Could not send reset email');
+            toast.error(t('profile.toast.resetFailed'));
         }
     };
 
     return (
         <div className="space-y-6">
-            <Card title="Profile" subtitle="Your personal account details.">
-                <Field label="Full name">
+            <Card title={t('profile.title')} subtitle={t('profile.subtitle')}>
+                <Field label={t('profile.nameLabel')}>
                     <input
                         value={name}
                         onChange={e => setName(e.target.value)}
                         className="w-full px-3.5 py-2.5 bg-surface border border-surface-border rounded-lg text-ink focus:ring-2 focus:ring-brand-200 focus:border-brand-400 focus:outline-none"
                     />
                 </Field>
-                <Field label="Email">
+                <Field label={t('profile.emailLabel')}>
                     <input
                         value={me.agent.email}
                         disabled
                         className="w-full px-3.5 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink-soft cursor-not-allowed"
                     />
-                    <p className="text-[11px] text-ink-soft mt-1">Managed by your sign-in account. Contact support to change.</p>
+                    <p className="text-[11px] text-ink-soft mt-1">{t('profile.emailHint')}</p>
                 </Field>
                 <div className="flex justify-end pt-2">
                     <button
@@ -193,16 +199,25 @@ function ProfileTab({ me, onUpdate, onSignOut }: { me: Me; onUpdate: (m: Me) => 
                         className="px-4 py-2 bg-brand-500 hover:bg-brand-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg text-sm inline-flex items-center gap-2"
                     >
                         {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                        Save changes
+                        {t('actions.saveChanges')}
                     </button>
                 </div>
             </Card>
 
-            <Card title="Security" subtitle="Password and session.">
+            {/* A per-browser preference (the relay_lang cookie), so it lives with
+                the personal settings and is never sent to the backend. */}
+            <Card title={t('appLanguage.title')} subtitle={t('appLanguage.subtitle')}>
+                <div>
+                    <LanguageSwitcher variant="labelled" hideLabel />
+                    <p className="text-[11px] text-ink-soft mt-1">{t('appLanguage.hint')}</p>
+                </div>
+            </Card>
+
+            <Card title={t('account.title')} subtitle={t('account.subtitle')}>
                 <div className="flex items-center justify-between py-2">
                     <div>
-                        <div className="text-sm font-semibold text-ink">Change password</div>
-                        <div className="text-xs text-ink-soft mt-0.5">We&apos;ll email you a secure reset link.</div>
+                        <div className="text-sm font-semibold text-ink">{t('account.passwordTitle')}</div>
+                        <div className="text-xs text-ink-soft mt-0.5">{t('account.passwordHint')}</div>
                     </div>
                     <button
                         onClick={sendReset}
@@ -210,19 +225,19 @@ function ProfileTab({ me, onUpdate, onSignOut }: { me: Me; onUpdate: (m: Me) => 
                         className="px-4 py-2 bg-surface border border-surface-border hover:bg-surface-muted text-ink font-medium rounded-lg text-sm inline-flex items-center gap-2 disabled:opacity-60"
                     >
                         <KeyRound className="w-4 h-4" />
-                        {resetSent ? 'Email sent' : 'Send reset link'}
+                        {resetSent ? t('account.resetSent') : t('account.sendReset')}
                     </button>
                 </div>
                 <div className="flex items-center justify-between py-2 border-t border-surface-border">
                     <div>
-                        <div className="text-sm font-semibold text-ink">Sign out</div>
-                        <div className="text-xs text-ink-soft mt-0.5">You&apos;ll be redirected to the sign-in page.</div>
+                        <div className="text-sm font-semibold text-ink">{t('account.signOutTitle')}</div>
+                        <div className="text-xs text-ink-soft mt-0.5">{t('account.signOutHint')}</div>
                     </div>
                     <button
                         onClick={onSignOut}
                         className="px-4 py-2 bg-surface border border-surface-border hover:bg-red-50 hover:border-red-200 hover:text-red-600 text-ink-soft font-medium rounded-lg text-sm inline-flex items-center gap-2"
                     >
-                        <LogOut className="w-4 h-4" /> Sign out
+                        <LogOut className="w-4 h-4" /> {t('account.signOut')}
                     </button>
                 </div>
             </Card>
@@ -233,6 +248,7 @@ function ProfileTab({ me, onUpdate, onSignOut }: { me: Me; onUpdate: (m: Me) => 
 // ─── Workspace ──────────────────────────────────────────────────────────────
 
 function WorkspaceTab({ me, onUpdate }: { me: Me; onUpdate: (m: Me) => void }) {
+    const t = useT('settings');
     const [name, setName] = useState(me.workspace.name);
     const [language, setLanguage] = useState(me.workspace.language || 'en');
     const [timezone, setTimezone] = useState(me.workspace.timezone || 'Asia/Jakarta');
@@ -252,44 +268,44 @@ function WorkspaceTab({ me, onUpdate }: { me: Me; onUpdate: (m: Me) => void }) {
                 timezone,
             });
             onUpdate({ ...me, workspace: { ...me.workspace, name: name.trim(), language, timezone } });
-            toast.success('Workspace updated');
+            toast.success(t('workspace.toast.saved'));
         } catch {
-            toast.error('Could not update workspace');
+            toast.error(t('workspace.toast.saveFailed'));
         } finally {
             setSaving(false);
         }
     };
 
     return (
-        <Card title="Workspace" subtitle="Settings shared by everyone in this workspace.">
-            <Field label="Workspace name">
+        <Card title={t('workspace.title')} subtitle={t('workspace.subtitle')}>
+            <Field label={t('workspace.nameLabel')}>
                 <input
                     value={name}
                     onChange={e => setName(e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-surface border border-surface-border rounded-lg text-ink focus:ring-2 focus:ring-brand-200 focus:border-brand-400 focus:outline-none"
                 />
             </Field>
-            <Field label="Default AI language">
+            <Field label={t('workspace.aiLanguageLabel')}>
                 <select
                     value={language}
                     onChange={e => setLanguage(e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-surface border border-surface-border rounded-lg text-ink focus:ring-2 focus:ring-brand-200 focus:border-brand-400 focus:outline-none"
                 >
-                    {LANGUAGES.map(l => (
-                        <option key={l.value} value={l.value}>{l.label}</option>
+                    {LANGUAGES.map(value => (
+                        <option key={value} value={value}>{t(`workspace.aiLanguages.${value}`)}</option>
                     ))}
                 </select>
-                <p className="text-[11px] text-ink-soft mt-1">Language your AI agents default to when replying.</p>
+                <p className="text-[11px] text-ink-soft mt-1">{t('workspace.aiLanguageHint')}</p>
             </Field>
-            <Field label="Timezone">
+            <Field label={t('workspace.timezoneLabel')}>
                 <select
                     value={timezone}
                     onChange={e => setTimezone(e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-surface border border-surface-border rounded-lg text-ink focus:ring-2 focus:ring-brand-200 focus:border-brand-400 focus:outline-none"
                 >
-                    {TIMEZONES.map(tz => <option key={tz} value={tz}>{tz}</option>)}
+                    {TIMEZONES.map(tz => <option key={tz.value} value={tz.value}>{t(`workspace.timezones.${tz.key}`)}</option>)}
                 </select>
-                <p className="text-[11px] text-ink-soft mt-1">Used for working-hours logic and daily summaries.</p>
+                <p className="text-[11px] text-ink-soft mt-1">{t('workspace.timezoneHint')}</p>
             </Field>
             <div className="flex justify-end pt-2">
                 <button
@@ -298,7 +314,7 @@ function WorkspaceTab({ me, onUpdate }: { me: Me; onUpdate: (m: Me) => void }) {
                     className="px-4 py-2 bg-brand-500 hover:bg-brand-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg text-sm inline-flex items-center gap-2"
                 >
                     {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                    Save changes
+                    {t('actions.saveChanges')}
                 </button>
             </div>
         </Card>
@@ -308,23 +324,25 @@ function WorkspaceTab({ me, onUpdate }: { me: Me; onUpdate: (m: Me) => void }) {
 // ─── Data & Security ────────────────────────────────────────────────────────
 
 function SecurityTab({ onDeleteWorkspace }: { onDeleteWorkspace: () => void }) {
+    const t = useT('settings');
+    const tc = useT('common');
     const [wiping, setWiping] = useState(false);
     const [deleting, setDeleting] = useState(false);
 
     const wipe = async () => {
         const ok = await confirmDialog({
-            title: 'Delete all conversations?',
-            message: 'Every conversation and message in this workspace will be permanently deleted. Your AI agents, documents, and WhatsApp linking stay.',
-            confirmLabel: 'Delete all messages',
+            title: t('reset.confirmTitle'),
+            message: t('reset.confirmMessage'),
+            confirmLabel: t('reset.deleteAll'),
             danger: true,
         });
         if (!ok) return;
         setWiping(true);
         try {
             await api.post('/tenants/current/wipe');
-            toast.success('All conversations deleted');
+            toast.success(t('reset.toast.done'));
         } catch {
-            toast.error('Could not wipe conversations');
+            toast.error(t('reset.toast.failed'));
         } finally {
             setWiping(false);
         }
@@ -333,16 +351,16 @@ function SecurityTab({ onDeleteWorkspace }: { onDeleteWorkspace: () => void }) {
     const remove = async () => {
         // Two-step confirm because this is irreversible.
         const ok1 = await confirmDialog({
-            title: 'Delete this workspace?',
-            message: 'This permanently deletes your workspace, agents, conversations, documents, uploaded files, and your sign-in account. This cannot be undone.',
-            confirmLabel: 'Continue',
+            title: t('danger.confirmTitle'),
+            message: t('danger.confirmMessage'),
+            confirmLabel: tc('actions.continue'),
             danger: true,
         });
         if (!ok1) return;
         const ok2 = await confirmDialog({
-            title: 'Are you absolutely sure?',
-            message: 'Type-of-no-return moment. You will be signed out. To use Relay again you would have to register from scratch.',
-            confirmLabel: 'Yes, delete everything',
+            title: t('danger.finalTitle'),
+            message: t('danger.finalMessage'),
+            confirmLabel: t('danger.finalConfirm'),
             danger: true,
         });
         if (!ok2) return;
@@ -350,46 +368,46 @@ function SecurityTab({ onDeleteWorkspace }: { onDeleteWorkspace: () => void }) {
         setDeleting(true);
         try {
             await api.delete('/tenants/current');
-            toast.success('Workspace deleted');
+            toast.success(t('danger.toast.done'));
             onDeleteWorkspace();
         } catch {
-            toast.error('Could not delete workspace');
+            toast.error(t('danger.toast.failed'));
             setDeleting(false);
         }
     };
 
     return (
         <div className="space-y-6">
-            <Card title="What Relay stores" subtitle="Full transparency on your data.">
+            <Card title={t('data.title')} subtitle={t('data.subtitle')}>
                 <div className="grid sm:grid-cols-2 gap-4 text-sm">
                     <div>
-                        <div className="font-semibold text-ink mb-2">✅ We store</div>
+                        <div className="font-semibold text-ink mb-2">{t('data.weStore')}</div>
                         <ul className="space-y-1.5 text-ink-soft">
-                            <li>• WhatsApp messages sent to your business number after pairing</li>
-                            <li>• Contact numbers + names of people who message you</li>
-                            <li>• AI-generated replies and operator replies</li>
-                            <li>• Documents you upload to train your agents</li>
+                            <li>• {t('data.stored.messages')}</li>
+                            <li>• {t('data.stored.contacts')}</li>
+                            <li>• {t('data.stored.replies')}</li>
+                            <li>• {t('data.stored.documents')}</li>
                         </ul>
                     </div>
                     <div>
-                        <div className="font-semibold text-ink mb-2">🚫 We don&apos;t store</div>
+                        <div className="font-semibold text-ink mb-2">{t('data.weDontStore')}</div>
                         <ul className="space-y-1.5 text-ink-soft">
-                            <li>• Your personal WhatsApp chats</li>
-                            <li>• Contact profile photos</li>
-                            <li>• Message history from before pairing</li>
-                            <li>• Your WhatsApp password or credentials</li>
+                            <li>• {t('data.notStored.personalChats')}</li>
+                            <li>• {t('data.notStored.profilePhotos')}</li>
+                            <li>• {t('data.notStored.oldHistory')}</li>
+                            <li>• {t('data.notStored.credentials')}</li>
                         </ul>
                     </div>
                 </div>
                 <p className="text-xs text-ink-soft mt-4 pt-4 border-t border-surface-border">
-                    Your data lives in an isolated database schema — no other Relay workspace can see it.
+                    {t('data.isolation')}
                 </p>
             </Card>
 
-            <Card title="Reset conversations" subtitle="Erase message history but keep your setup.">
+            <Card title={t('reset.title')} subtitle={t('reset.subtitle')}>
                 <div className="flex items-center justify-between">
                     <div className="text-sm text-ink-soft">
-                        Deletes every conversation + message. Your agents, documents, and paired WhatsApp stay.
+                        {t('reset.description')}
                     </div>
                     <button
                         onClick={wipe}
@@ -397,7 +415,7 @@ function SecurityTab({ onDeleteWorkspace }: { onDeleteWorkspace: () => void }) {
                         className="ml-4 shrink-0 px-4 py-2 bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 font-semibold rounded-lg text-sm inline-flex items-center gap-2 disabled:opacity-50"
                     >
                         {wiping ? <Loader2 className="w-4 h-4 animate-spin" /> : <PowerOff className="w-4 h-4" />}
-                        Delete all messages
+                        {t('reset.deleteAll')}
                     </button>
                 </div>
             </Card>
@@ -406,9 +424,9 @@ function SecurityTab({ onDeleteWorkspace }: { onDeleteWorkspace: () => void }) {
                 <div className="flex items-start gap-3 mb-4">
                     <ShieldAlert className="w-5 h-5 text-red-600 mt-0.5 shrink-0" />
                     <div>
-                        <div className="font-bold text-red-900">Danger zone</div>
+                        <div className="font-bold text-red-900">{t('danger.title')}</div>
                         <p className="text-sm text-red-800 mt-0.5">
-                            Permanently delete your workspace, all data, and your Relay account. This cannot be undone.
+                            {t('danger.description')}
                         </p>
                     </div>
                 </div>
@@ -419,7 +437,7 @@ function SecurityTab({ onDeleteWorkspace }: { onDeleteWorkspace: () => void }) {
                         className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-semibold rounded-lg text-sm inline-flex items-center gap-2"
                     >
                         {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                        Delete workspace permanently
+                        {t('danger.deleteWorkspace')}
                     </button>
                 </div>
             </div>

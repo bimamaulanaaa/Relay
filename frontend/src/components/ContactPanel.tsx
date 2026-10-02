@@ -4,6 +4,23 @@ import { X, Phone, MessageSquare, Bot, Clock, Hash, Edit2, Check, X as CloseIcon
 import { useState, useEffect } from 'react';
 import api from '@/lib/api';
 import { cn, getDisplayName, formatPhoneNumber } from '@/lib/utils';
+import { useT, useI18n } from '@/lib/i18n/client';
+import type { TKey } from '@/lib/i18n/types';
+
+// Channel and status enums come from the backend; they stay raw for logic and
+// are only ever shown through these labels. Exported so the inbox header uses
+// the same wording as the panel.
+export const CHANNEL_TYPE_KEY: Record<string, TKey<'inbox'>> = {
+    WHATSAPP_UNOFFICIAL: 'channelType.whatsappWeb',
+    WHATSAPP_OFFICIAL: 'channelType.whatsappBusiness',
+    INSTAGRAM: 'channelType.instagram',
+};
+
+const STATUS_KEY: Record<string, TKey<'inbox'>> = {
+    OPEN: 'status.open',
+    RESOLVED: 'status.resolved',
+    HUMAN_TAKEOVER: 'status.humanTakeover',
+};
 
 interface ContactPanelProps {
     conversation: any;
@@ -12,6 +29,8 @@ interface ContactPanelProps {
 }
 
 export default function ContactPanel({ conversation, onClose, onUpdate }: ContactPanelProps) {
+    const t = useT('inbox');
+    const { formatDate } = useI18n();
     const [isEditing, setIsEditing] = useState(false);
     const [newName, setNewName] = useState(conversation.contact_name || '');
     const [loading, setLoading] = useState(false);
@@ -48,14 +67,12 @@ export default function ContactPanel({ conversation, onClose, onUpdate }: Contac
         }
     };
 
-    const channelLabel = (type: string) => {
-        switch (type) {
-            case 'WHATSAPP_UNOFFICIAL': return 'WhatsApp Web';
-            case 'WHATSAPP_OFFICIAL': return 'WhatsApp Business';
-            case 'INSTAGRAM': return 'Instagram';
-            default: return type;
-        }
-    };
+    const channelLabel = (type: string) =>
+        CHANNEL_TYPE_KEY[type] ? t(CHANNEL_TYPE_KEY[type]) : t('channelType.other');
+
+    const status = conversation.status || 'OPEN';
+    const statusLabel = STATUS_KEY[status] ? t(STATUS_KEY[status]) : t('status.unknown');
+    const phone = conversation.contact_phone || conversation.external_id;
 
     const statusColors: Record<string, string> = {
         OPEN: 'bg-green-50 text-green-700 border-green-200',
@@ -67,7 +84,7 @@ export default function ContactPanel({ conversation, onClose, onUpdate }: Contac
         <div className="w-80 border-l border-surface-border bg-surface flex flex-col h-full animate-slide-in-right flex-shrink-0 shadow-soft">
             {/* Header */}
             <div className="h-20 border-b border-surface-border flex items-center justify-between px-6 bg-surface-muted/50">
-                <h3 className="font-bold text-ink tracking-tight">Profile</h3>
+                <h3 className="font-bold text-ink tracking-tight">{t('contact.title')}</h3>
                 <button
                     onClick={onClose}
                     className="p-2 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-all"
@@ -130,7 +147,7 @@ export default function ContactPanel({ conversation, onClose, onUpdate }: Contac
                     "mt-4 text-[10px] font-bold uppercase tracking-widest px-3 py-1.5 rounded-lg border",
                     statusColors[conversation.status] || statusColors['OPEN']
                 )}>
-                    {conversation.status || 'OPEN'}
+                    {statusLabel}
                 </span>
             </div>
 
@@ -138,23 +155,27 @@ export default function ContactPanel({ conversation, onClose, onUpdate }: Contac
             <div className="flex-1 overflow-y-auto p-8 space-y-8 custom-scrollbar">
                 <DetailRow
                     icon={<Phone className="w-4 h-4" />}
-                    label="Phone Number"
-                    value={formatPhoneNumber(conversation.contact_phone || conversation.external_id || 'Unknown')}
+                    label={t('contact.phone')}
+                    value={phone ? formatPhoneNumber(phone) : t('contact.unknownPhone')}
                 />
                 <DetailRow
                     icon={<MessageSquare className="w-4 h-4" />}
-                    label="Platform Channel"
+                    label={t('contact.platform')}
                     value={channelLabel(conversation.channel_type)}
                 />
                 <DetailRow
                     icon={<Hash className="w-4 h-4" />}
-                    label="Device Instance"
-                    value={conversation.channel_name || 'Primary'}
+                    label={t('contact.channel')}
+                    value={conversation.channel_name || t('contact.primaryChannel')}
                 />
                 <DetailRow
                     icon={<Clock className="w-4 h-4" />}
-                    label="Last Seen"
-                    value={conversation.last_message_at ? new Date(conversation.last_message_at).toLocaleString() : 'Recent'}
+                    label={t('contact.lastSeen')}
+                    // last_message_at stays null on a chat started from "Start new chat"
+                    // until the first message, so say that rather than imply recent activity.
+                    value={conversation.last_message_at
+                        ? formatDate(conversation.last_message_at, { dateStyle: 'medium', timeStyle: 'short' })
+                        : t('contact.noMessagesYet')}
                 />
             </div>
         </div>
