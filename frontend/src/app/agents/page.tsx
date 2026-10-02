@@ -9,6 +9,8 @@ import { Bot, Plus, Trash2, Edit2, CheckCircle2, XCircle, Calendar, FileText, Up
 import { PROVIDERS, PROVIDER_BY_ID, applyCredTemplate, buildToolParameters, scopesForProvider, type ProviderDef, type ProviderAction } from '@/lib/integrationProviders';
 import BrandLogo from '@/components/BrandLogo';
 import ExpandableTextarea from '@/components/ExpandableTextarea';
+import { FormattedText } from '@/lib/formatMessage';
+import { INTEGRATIONS_ENABLED } from '@/lib/features';
 
 interface Agent {
     id: string;
@@ -1049,7 +1051,9 @@ export default function Agents() {
         setSystemPrompt(wizardDraft.system_prompt || editing?.system_prompt || '');
         setKnowledgeBase(wizardDraft.knowledge_base ?? editing?.knowledge_base ?? '');
         setStatus(editing ? editing.status : true);
-        setSuggestedIntegrations(wizardDraft.suggested_integrations || []);
+        // Drafts can still name integrations while they're switched off (older
+        // drafts, or a model ignoring its prompt) — never offer what can't be connected.
+        setSuggestedIntegrations(INTEGRATIONS_ENABLED ? wizardDraft.suggested_integrations || [] : []);
         setSuggestedChannelHint(wizardDraft.suggested_channel_hint || '');
         setPendingAttachments([...carriedAttachments, ...wizardAttachments]);
         setIsWizardOpen(false);
@@ -1248,33 +1252,45 @@ export default function Agents() {
                                     </div>
                                     <div className="flex-1">
                                         <h3 className="text-sm font-bold text-ink">Recommended next steps</h3>
-                                        <p className="text-xs text-ink-soft font-medium mt-0.5">
-                                            {currentAgent
-                                                ? 'Based on your chat, set up these securely — you’ll connect accounts here, never in the chat.'
-                                                : 'Save your agent first, then come back here to connect these securely.'}
-                                        </p>
 
-                                        {/* Connect buttons are hidden while tool integrations are
-                                            still being finished — we still show what the wizard
-                                            suggested so the operator knows what's coming. */}
+                                        {/* Only ever non-empty while INTEGRATIONS_ENABLED (see createAgentFromWizard). */}
                                         {suggestedIntegrations.length > 0 && (
-                                            <div className="mt-4">
-                                                <div className="flex flex-wrap gap-2">
+                                            <>
+                                                <p className="text-xs text-ink-soft font-medium mt-0.5">
+                                                    {currentAgent
+                                                        ? 'Based on your chat, set up these securely — you’ll connect accounts here, never in the chat.'
+                                                        : 'Save your agent first, then come back here to connect these securely.'}
+                                                </p>
+                                                <div className="flex flex-wrap gap-2 mt-4">
                                                     {suggestedIntegrations.map(id => (
-                                                        <span key={id} className="flex items-center gap-2 px-2.5 py-1.5 bg-surface border border-surface-border rounded-xl text-xs font-bold text-ink-soft shadow-soft">
-                                                            {id === 'HTTP_REQUEST'
-                                                                ? <Globe className="w-4 h-4" />
-                                                                : <BrandLogo providerId={id} className="w-4 h-4" />}
-                                                            {INTEGRATION_LABELS[id] || id}
-                                                        </span>
+                                                        <div key={id} className="flex items-center gap-1.5 bg-surface border border-surface-border rounded-xl pl-1.5 pr-1 py-1 shadow-soft">
+                                                            <button
+                                                                type="button"
+                                                                disabled={!currentAgent}
+                                                                onClick={() => openSuggestedIntegration(id)}
+                                                                className="flex items-center gap-2 px-2.5 py-1.5 text-xs font-bold text-ink hover:text-brand-600 disabled:text-ink-faint disabled:cursor-not-allowed transition-colors"
+                                                            >
+                                                                {id === 'HTTP_REQUEST'
+                                                                    ? <Globe className="w-4 h-4" />
+                                                                    : <BrandLogo providerId={id} className="w-4 h-4" />}
+                                                                Connect {INTEGRATION_LABELS[id] || id}
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => dismissSuggestion(id)}
+                                                                title="Dismiss"
+                                                                className="p-1 text-ink-faint hover:text-ink hover:bg-surface-muted rounded-lg transition-colors"
+                                                            >
+                                                                <X className="w-3.5 h-3.5" />
+                                                            </button>
+                                                        </div>
                                                     ))}
                                                 </div>
-                                                <p className="text-xs text-ink-faint font-medium mt-2">Tool integrations are coming soon.</p>
-                                            </div>
+                                            </>
                                         )}
 
                                         {suggestedChannelHint && (
-                                            <div className="mt-4 flex items-center gap-2 text-xs text-ink-soft font-medium">
+                                            <div className={cn('flex items-center gap-2 text-xs text-ink-soft font-medium', suggestedIntegrations.length > 0 ? 'mt-4' : 'mt-1.5')}>
                                                 <Info className="w-4 h-4 text-brand-600 shrink-0" />
                                                 <span>
                                                     You mentioned this agent should answer on <span className="font-bold text-ink">{suggestedChannelHint}</span>. Assign it on the{' '}
@@ -1581,19 +1597,33 @@ export default function Agents() {
                             <div className="bg-surface border border-surface-border rounded-3xl shadow-soft p-8 space-y-6">
                                 <div className="flex items-center justify-between border-b border-surface-border pb-4">
                                     <h2 className="text-xl font-bold text-ink">Tools (Integrations)</h2>
-                                    {/* Adding new tools is paused while the integrations work is finished.
+                                    {/* While integrations are off, adding new tools is paused.
                                         Tools an agent already has stay listed and keep working. */}
-                                    <span className="px-3 py-1.5 bg-surface-muted border border-surface-border text-ink-soft text-xs font-bold rounded-xl">
-                                        Coming soon
-                                    </span>
+                                    {INTEGRATIONS_ENABLED ? (
+                                        <button type="button" onClick={openProviderGallery} className="px-4 py-2 bg-brand-600 hover:bg-brand-500 text-white text-xs font-bold rounded-xl transition-all active:scale-95 flex items-center">
+                                            <Plus className="w-4 h-4 mr-1" /> Add Tool
+                                        </button>
+                                    ) : (
+                                        <span className="px-3 py-1.5 bg-surface-muted border border-surface-border text-ink-soft text-xs font-bold rounded-xl">
+                                            Coming soon
+                                        </span>
+                                    )}
                                 </div>
-                                <p className="text-sm text-ink-soft font-medium">Soon your AI will be able to call external services like Gmail, Sheets, Docs and any HTTP API. We&apos;re putting the finishing touches on it.</p>
+                                <p className="text-sm text-ink-soft font-medium">
+                                    {INTEGRATIONS_ENABLED
+                                        ? 'Give your AI the ability to call external services like Gmail, Sheets, Docs, or any HTTP API.'
+                                        : 'Soon your AI will be able to call external services like Gmail, Sheets, Docs and any HTTP API. We’re putting the finishing touches on it.'}
+                                </p>
 
                                 {integrations.length === 0 ? (
                                     <div className="text-center py-8 text-ink-soft">
                                         <Globe className="w-12 h-12 mx-auto mb-3 opacity-30" />
-                                        <p className="font-medium">Tool integrations are coming soon.</p>
-                                        <p className="text-xs mt-1">Gmail, Sheets, Docs and custom HTTP tools are on the way.</p>
+                                        <p className="font-medium">{INTEGRATIONS_ENABLED ? 'No tools connected yet.' : 'Tool integrations are coming soon.'}</p>
+                                        <p className="text-xs mt-1">
+                                            {INTEGRATIONS_ENABLED
+                                                ? 'Pick from Gmail, Sheets, Docs, or connect any HTTP API.'
+                                                : 'Gmail, Sheets, Docs and custom HTTP tools are on the way.'}
+                                        </p>
                                     </div>
                                 ) : (
                                     <div className="space-y-3">
@@ -2505,13 +2535,16 @@ export default function Agents() {
                                 <div key={i} className={cn('flex', m.role === 'user' ? 'justify-end' : 'justify-start')}>
                                     <div
                                         className={cn(
-                                            'max-w-[80%] px-4 py-3 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap',
+                                            'max-w-[80%] px-4 py-3 rounded-2xl text-sm leading-relaxed',
                                             m.role === 'user'
-                                                ? 'bg-brand-600 text-white rounded-br-md'
+                                                ? 'bg-brand-600 text-white rounded-br-md whitespace-pre-wrap [overflow-wrap:anywhere]'
                                                 : 'bg-surface-muted text-ink border border-surface-border rounded-bl-md'
                                         )}
                                     >
-                                        {m.display ?? m.content}
+                                        {/* The model answers in Markdown; what the operator typed stays literal. */}
+                                        {m.role === 'assistant'
+                                            ? <FormattedText syntax="markdown" text={m.display ?? m.content} />
+                                            : m.display ?? m.content}
                                     </div>
                                 </div>
                             ))}
@@ -2606,7 +2639,7 @@ export default function Agents() {
                             <p className="text-[10px] text-ink-faint mt-2 text-center font-medium">
                                 {wizardDraft
                                     ? `Keep chatting to refine, or click ${wizardEditingAgent ? 'Apply changes' : 'Create Agent'} when you’re happy. Never share passwords or API keys here.`
-                                    : 'Never share passwords or API keys here — you’ll connect those securely after. Attached files are added to your agent after you save.'}
+                                    : `Never share passwords or API keys here${INTEGRATIONS_ENABLED ? ' — you’ll connect those securely after' : ''}. Attached files are added to your agent after you save.`}
                             </p>
                         </div>
                     </div>

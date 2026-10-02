@@ -14,6 +14,8 @@ import {
     AGENT_TEMPLATES, getTemplate, defaultAgentName,
     type AgentTemplate,
 } from '@/lib/agentTemplates';
+import { FormattedText } from '@/lib/formatMessage';
+import { INTEGRATIONS_ENABLED } from '@/lib/features';
 
 type Step = 'welcome' | 'template' | 'questions' | 'connect' | 'test' | 'done';
 
@@ -736,13 +738,16 @@ function WizardBuilder({
                     <div key={i} className={'flex ' + (m.role === 'user' ? 'justify-end' : 'justify-start')}>
                         <div
                             className={
-                                'max-w-[85%] px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap ' +
+                                'max-w-[85%] px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed ' +
                                 (m.role === 'user'
-                                    ? 'bg-brand-500 text-white rounded-br-md'
+                                    ? 'bg-brand-500 text-white rounded-br-md whitespace-pre-wrap [overflow-wrap:anywhere]'
                                     : 'bg-surface text-ink border border-surface-border rounded-bl-md')
                             }
                         >
-                            {m.display ?? m.content}
+                            {/* The model answers in Markdown; what the operator typed stays literal. */}
+                            {m.role === 'assistant'
+                                ? <FormattedText syntax="markdown" text={m.display ?? m.content} />
+                                : m.display ?? m.content}
                         </div>
                     </div>
                 ))}
@@ -835,7 +840,7 @@ function WizardBuilder({
                     <Send className="w-4 h-4" />
                 </button>
             </div>
-            <p className="text-[11px] text-ink-soft mt-2">Keep chatting to refine your agent, and click <span className="font-semibold">Create Agent</span> when you're happy. Never share passwords or API keys here — you'll connect those securely later. Attached files are added to your agent after it's created.</p>
+            <p className="text-[11px] text-ink-soft mt-2">Keep chatting to refine your agent, and click <span className="font-semibold">Create Agent</span> when you're happy. Never share passwords or API keys here{INTEGRATIONS_ENABLED ? " — you'll connect those securely later" : ''}. Attached files are added to your agent after it's created.</p>
 
             <div className="flex justify-between items-center border-t border-surface-border -mx-8 sm:-mx-10 px-8 sm:px-10 pt-6 mt-6">
                 <button onClick={onBack} disabled={busy} className="text-sm font-medium text-ink-soft hover:text-ink inline-flex items-center gap-1 disabled:opacity-50">

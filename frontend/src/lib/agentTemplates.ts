@@ -52,7 +52,7 @@ ${a.common_questions ? `Common questions to handle:\n${a.common_questions}\n` : 
         id: 'sales',
         name: 'Sales Assistant',
         emoji: '🛒',
-        description: 'Greets leads, qualifies them, and books calls or shares your offer.',
+        description: 'Greets leads, qualifies them, and steers them toward a call or your offer.',
         questions: [
             { key: 'business_name', label: "What's your business called?", placeholder: 'e.g. Acme Marketing' },
             { key: 'offer', label: 'What are you selling?', type: 'textarea', placeholder: 'e.g. SEO services for local restaurants, $499/mo' },
@@ -68,7 +68,7 @@ ${a.offer || ''}
 Ideal customer: ${a.ideal_customer || 'anyone interested'}.
 Goal of every conversation: ${a.call_to_action || 'get the lead to talk to a human salesperson'}.
 
-Tone: be ${tone(a)}. Keep replies short (1-3 sentences), in the language the lead writes in. Ask one question at a time. If the lead seems qualified, guide them toward: ${a.call_to_action || 'a next step with a human'}.
+Tone: be ${tone(a)}. Keep replies short (1-3 sentences), in the language the lead writes in. Ask one question at a time. If the lead seems qualified, guide them toward: ${a.call_to_action || 'a next step with a human'}. You can't book or schedule anything yourself — when they're ready, tell them a human will confirm the next step.
 
 If the lead asks for specific pricing, technical details, or anything you don't know for sure, reply with exactly: LOW_CONFIDENCE_FALLBACK`,
     },
@@ -76,7 +76,7 @@ If the lead asks for specific pricing, technical details, or anything you don't 
         id: 'receptionist',
         name: 'Front Desk / Receptionist',
         emoji: '🛎️',
-        description: 'Greets visitors, collects their info, and routes them to the right person.',
+        description: 'Greets visitors, collects their info, and hands them over to your team.',
         questions: [
             { key: 'business_name', label: "What's your business called?", placeholder: 'e.g. Bright Smile Dental' },
             { key: 'services', label: 'What services do you offer?', type: 'textarea', placeholder: 'e.g. Dental cleaning, fillings, whitening' },

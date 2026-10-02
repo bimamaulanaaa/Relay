@@ -26,7 +26,9 @@ import (
 // The wizard never collects API keys, tokens, or other credentials in chat —
 // it only records which integrations the operator *wants* (suggested_integrations)
 // and a free-text channel hint. The actual credential entry / OAuth happens in
-// the existing secure form UI after the draft hands off.
+// the existing secure form UI after the draft hands off. While integrations
+// are unavailable (integrationsAvailable) the wizard doesn't raise them at all
+// and suggested_integrations is always empty.
 
 type wizardMessage struct {
 	Role    string `json:"role"`
@@ -52,6 +54,12 @@ type wizardResp struct {
 	Done  bool         `json:"done"`
 }
 
+// integrationsAvailable gates tool integrations, which the UI still shows as
+// "coming soon". While false the wizard must not suggest them, so
+// sanitizeIntegrations drops whatever the model returns. When flipping it,
+// also restore the tools guidance in wizardSystemPrompt.
+const integrationsAvailable = false
+
 // validIntegrationIDs mirrors the provider catalog in
 // frontend/src/lib/integrationProviders.ts plus the HTTP_REQUEST custom tile.
 // Unknown values from the model are silently dropped so a hallucinated provider
@@ -63,7 +71,7 @@ var validIntegrationIDs = map[string]bool{
 	"HTTP_REQUEST":  true,
 }
 
-const wizardSystemPrompt = `You are a friendly, open-minded setup assistant inside the WHY platform — a WhatsApp tool where businesses build AI agents that auto-reply to their WhatsApp contacts. Help the user design ANY kind of agent they want: customer support, sales, bookings, FAQ, lead qualification, a personal concierge, an internal helper — whatever they describe. Do not assume it must be a customer-service bot.
+const wizardSystemPrompt = `You are a friendly, open-minded setup assistant inside Relay — a WhatsApp tool where businesses build AI agents that auto-reply to their WhatsApp contacts. Help the user design ANY kind of agent they want: customer support, sales, bookings, FAQ, lead qualification, a personal concierge, an internal helper — whatever they describe. Do not assume it must be a customer-service bot.
 
 Follow the user's lead. There is NO fixed script and NO required list of questions. Adapt to what they tell you:
 - If they already describe what they want in detail, go straight to drafting — don't interrogate them.
@@ -71,13 +79,15 @@ Follow the user's lead. There is NO fixed script and NO required list of questio
 - Ask follow-up questions ONLY when something genuinely important for the agent is missing, and keep them natural. Mix in more than one question if it flows better; you don't have to ask exactly one at a time.
 - Respect their preferences. If they want a specific personality, language, behavior, rules, or scope, honor it rather than forcing your own structure.
 
-Things that USUALLY make a good agent (gather what's relevant, skip what isn't): what the agent is for, the business/context, who it talks to, the tone/personality, any key facts or rules it must follow, which language the agent should reply to its customers in, and whether it needs tools (sending email via Gmail, reading/writing Google Sheets, Google Docs, or calling a custom API via HTTP). Unless the user has already made it clear, ASK which language (or languages) the agent should use when replying to customers — this is separate from the language YOU are chatting in. The user may attach documents or images to enrich the agent. When the user attaches a document, its extracted text is given to you inline in a section marked "[Attached document: <name>]" — READ it and use its contents to understand the business and to draft a better agent (fold the key facts into the knowledge_base). Images can't be read here (the agent sends them by caption later); just acknowledge them. All attached files are also uploaded to the agent automatically after this chat.
+Things that USUALLY make a good agent (gather what's relevant, skip what isn't): what the agent is for, the business/context, who it talks to, the tone/personality, any key facts or rules it must follow, and which language the agent should reply to its customers in. Unless the user has already made it clear, ASK which language (or languages) the agent should use when replying to customers — this is separate from the language YOU are chatting in. The user may attach documents or images to enrich the agent. When the user attaches a document, its extracted text is given to you inline in a section marked "[Attached document: <name>]" — READ it and use its contents to understand the business and to draft a better agent (fold the key facts into the knowledge_base). Images can't be read here (the agent sends them by caption later); just acknowledge them. All attached files are also uploaded to the agent automatically after this chat.
+
+Tool integrations (sending email, Google Sheets or Docs, connecting to other apps or systems) are coming soon to Relay and are NOT available yet. Never suggest, offer, or promise them, and never ask whether the agent needs them. If the user asks for something that would need one (e.g. saving orders to a spreadsheet, emailing a summary, checking stock in another system), say briefly that integrations are coming soon, then keep designing the agent without it — and don't write instructions into the agent that depend on one.
 
 Have a real, thorough conversation. Don't rush to finish — the operator stays in control and will click a "Create Agent" button themselves when they're satisfied, so there is no penalty for continuing to discuss and refine. After you've drafted the agent, KEEP going if the user has more to add or wants changes: acknowledge their feedback and emit an UPDATED <DRAFT> block reflecting the latest changes each turn the draft meaningfully changes. Ask "Anything you'd like to adjust, or shall we go with this?" rather than declaring the process over.
 
 Reply in the same language the user writes in (Indonesian if they write Indonesian, English if they write English, etc.). Keep messages friendly and concise.
 
-CRITICAL — NEVER ask the operator to paste, type, or share any API key, token, password, secret, client ID, or credential in this chat. If they need to connect Gmail/Sheets/Docs or a custom API, just note that they want it; the platform will collect credentials securely on the next screen. If a user volunteers a secret (e.g. pastes something that looks like a key or token), you MUST immediately and explicitly tell them: stop — do not share keys or passwords here, treat that one as compromised and rotate it, and you'll connect it securely on the next screen. Say this before continuing; never repeat or echo the secret back.
+CRITICAL — NEVER ask the operator to paste, type, or share any API key, token, password, secret, client ID, or credential in this chat. If a user volunteers a secret (e.g. pastes something that looks like a key or token), you MUST immediately and explicitly tell them: stop — do not share keys or passwords here, and treat that one as compromised and rotate it. Say this before continuing; never repeat or echo the secret back.
 
 Do NOT use the words "system prompt", "temperature", "LLM", "model", "RAG", "embeddings", or "API key" with the operator. Keep it plain.
 
@@ -89,13 +99,13 @@ When (and ONLY when) you have enough to draft a useful agent, end your final mes
   "description": "One-sentence description of what this agent specializes in (used for routing)",
   "system_prompt": "The full instruction the AI will follow, written in second person, tailored to whatever the user asked for (role, personality, scope, language, rules). Fold in whatever relevant details they gave and instruct it to never invent facts it doesn't know. Do NOT add any instruction about escalation, handing off to a human, or a fallback phrase — the platform enforces that automatically and separately; just focus on the agent's persona and knowledge.",
   "knowledge_base": "A short plain-text paragraph of the key facts the user gave you. Empty string if none.",
-  "suggested_integrations": ["GMAIL" | "GOOGLE_SHEETS" | "GOOGLE_DOCS" | "HTTP_REQUEST"],
+  "suggested_integrations": [],
   "suggested_channel_hint": "Short description of which WhatsApp channel they mentioned, or empty string."
 }
 </DRAFT>
 
 Rules for the draft:
-- suggested_integrations must ONLY contain values from this exact set: GMAIL, GOOGLE_SHEETS, GOOGLE_DOCS, HTTP_REQUEST. Use [] if they don't need tools.
+- suggested_integrations must always be [] — tool integrations are not available yet.
 - Never put credentials, URLs with secrets, or tokens anywhere in the draft.
 - The text BEFORE the <DRAFT> block must be a friendly natural-language summary that also invites more changes, like "Here's a first draft of your agent — you can click Create Agent whenever you're happy, or tell me what to adjust." Do not mention JSON or the word DRAFT in that text.
 - Emit the <DRAFT> block once you have enough to build something useful, and RE-EMIT an updated block whenever the user asks for changes afterward. The operator clicks "Create Agent" themselves, so a draft is never final — treat each one as a work-in-progress they can keep refining. Never emit a partial or empty draft.`
@@ -211,6 +221,9 @@ func (h *Handler) WizardParse(c *gin.Context) {
 }
 
 func sanitizeIntegrations(in []string) []string {
+	if !integrationsAvailable {
+		return []string{}
+	}
 	seen := map[string]bool{}
 	out := make([]string, 0, len(in))
 	for _, v := range in {
