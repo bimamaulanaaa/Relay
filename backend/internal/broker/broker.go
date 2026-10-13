@@ -2,8 +2,10 @@ package broker
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -42,7 +44,10 @@ func substituteTemplate(s string, vars map[string]interface{}) (string, map[stri
 	return out, consumed
 }
 
-var SendOutboundWA func(phone string, text string, mediaURL string, deviceID string) error
+// SendOutboundWA sends through the WhatsApp gateway and returns the WhatsApp
+// message id of the sent message ("" when the gateway reports none). Callers
+// pass that id to RecordOutbound so the gateway's echo is not stored twice.
+var SendOutboundWA func(phone string, text string, mediaURL string, deviceID string) (string, error)
 
 type UnifiedMessage struct {
 	ChannelType string `json:"channel_type"`
@@ -195,6 +200,23 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 	}
 	defer tx.Rollback()
 
+	// A from-me message may be the gateway echoing a message Relay sent. When
+	// it matches Relay's row, that row already holds the message, and the code
+	// that sent it bumps the conversation and tells the inbox itself (the AI
+	// and image replies inline, inbox replies through AnnounceOutbound): stop
+	// here so the echo adds no row and no second new_message event.
+	claimed, err := claimRelayEcho(tx, tenantSchema, channel.ID, msg)
+	if errors.Is(err, errAlreadyStored) {
+		return nil
+	}
+	if err != nil {
+		log.Printf("Failed to match outbound echo: %v", err)
+		return err
+	}
+	if claimed {
+		return tx.Commit()
+	}
+
 	// Upsert Conversation
 	var convID string
 	queryConv := `
@@ -227,6 +249,16 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 	`
 	var msgID string
 	err = tx.QueryRow(queryMsg, convID, msg.ExternalID, msg.Direction, msg.ContentType, msg.Content, msg.MediaURL).Scan(&msgID)
+	if errors.Is(err, sql.ErrNoRows) {
+		// ON CONFLICT DO NOTHING returned no row: this WhatsApp id is already
+		// stored. GoWA delivers some webhooks more than once, and the echo of
+		// a send whose id Relay recorded lands here too, where the code that
+		// sent it bumps the conversation and tells the inbox. Not an
+		// error, and returning without commit rolls back the conversation
+		// bump above so the duplicate neither raises unread_count nor
+		// re-notifies the inbox.
+		return nil
+	}
 	if err != nil {
 		log.Printf("Failed to insert msg: %v", err)
 		return err
@@ -236,7 +268,9 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 		return err
 	}
 
-	// Publish to Redis for WebSocket distribution
+	// Publish to Redis for WebSocket distribution. msg_type and media_url ride
+	// along so the inbox renders a photo as a photo before the next refetch,
+	// the same as Relay's own outbound events do.
 	payload, _ := json.Marshal(map[string]interface{}{
 		"type":            "new_message",
 		"tenant_id":       channel.TenantID,
@@ -245,6 +279,8 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 		"sender_name":     msg.SenderName,
 		"content":         msg.Content,
 		"direction":       msg.Direction,
+		"msg_type":        msg.ContentType,
+		"media_url":       msg.MediaURL,
 		"avatar":          msg.ContactAvatar,
 	})
 	database.Redis.Publish(database.Ctx, "ws_broadcast_"+channel.TenantID, string(payload))
@@ -573,18 +609,30 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 	// 5. Send Auto-Reply
 	if channelType == "WHATSAPP_UNOFFICIAL" && SendOutboundWA != nil {
 		log.Printf("[AI:%s] Sending auto-reply to %s via WA (device: %s)", tenantID, customerPhone, actualDeviceID)
-		err = SendOutboundWA(customerPhone, finalReply, "", actualDeviceID)
+		waMessageID, err := SendOutboundWA(customerPhone, finalReply, "", actualDeviceID)
 		if err == nil {
 			// Stamp the AI agent's id on the OUTBOUND row so the dashboard can
 			// tell AI replies apart from operator-typed ones when computing
 			// the median AI response time.
-			database.DB.Exec(`INSERT INTO `+tenantSchema+`.messages (conversation_id, direction, content, agent_id, timestamp) VALUES ($1, 'OUTBOUND', $2, $3, CURRENT_TIMESTAMP)`, convID, finalReply, agentID)
+			msgID, dbErr := RecordOutbound(tenantSchema, OutboundMessage{
+				ConversationID: convID,
+				ExternalID:     waMessageID,
+				MsgType:        "TEXT",
+				Content:        finalReply,
+				AgentID:        agentID,
+			})
+			if dbErr != nil {
+				log.Printf("[AI:%s] Failed to save auto-reply for conv %s: %v", tenantID, convID, dbErr)
+			}
 			database.DB.Exec(`UPDATE `+tenantSchema+`.conversations SET last_message=$1, last_message_at=CURRENT_TIMESTAMP WHERE id=$2`, finalReply, convID)
 
+			// message_id lets the inbox drop this event if the gateway's echo
+			// of the same message reached it first.
 			payload, _ := json.Marshal(map[string]interface{}{
 				"type":            "new_message",
 				"tenant_id":       tenantID,
 				"conversation_id": convID,
+				"message_id":      msgID,
 				"sender_name":     agent.Name,
 				"content":         finalReply,
 				"direction":       "OUTBOUND",
@@ -793,7 +841,7 @@ func escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, re
 	// Send alert to the human operator
 	alertMsg := fmt.Sprintf("🚨 *ESCALATION ALERT*\n\nA customer needs human assistance.\n\n📱 Customer: %s\n📋 Reason: %s\n💬 Conversation ID: %s\n\nPlease check the inbox and respond manually.", customerPhone, reason, convID)
 
-	err := SendOutboundWA(fallbackNumber, alertMsg, "", deviceID)
+	_, err := SendOutboundWA(fallbackNumber, alertMsg, "", deviceID)
 	if err != nil {
 		log.Printf("[Escalation:%s] Failed to notify fallback number %s: %v", tenantID, fallbackNumber, err)
 	} else {
@@ -1310,17 +1358,29 @@ func sendOrchestrationReply(tenantID, tenantSchema, convID, channelID, customerP
 		}
 
 		log.Printf("[Orchestrator:%s] Sending orchestrated reply via WA (device: %s)", tenantID, actualDeviceID)
-		err := SendOutboundWA(customerPhone, reply, "", actualDeviceID)
+		waMessageID, err := SendOutboundWA(customerPhone, reply, "", actualDeviceID)
 		if err == nil {
 			// Stamp the orchestrating specialist's agent_id so dashboard's
 			// median-response-time and per-agent stats can group by agent.
-			database.DB.Exec(`INSERT INTO `+tenantSchema+`.messages (conversation_id, direction, content, agent_id, timestamp) VALUES ($1, 'OUTBOUND', $2, $3, CURRENT_TIMESTAMP)`, convID, reply, agentID)
+			msgID, dbErr := RecordOutbound(tenantSchema, OutboundMessage{
+				ConversationID: convID,
+				ExternalID:     waMessageID,
+				MsgType:        "TEXT",
+				Content:        reply,
+				AgentID:        agentID,
+			})
+			if dbErr != nil {
+				log.Printf("[Orchestrator:%s] Failed to save orchestrated reply for conv %s: %v", tenantID, convID, dbErr)
+			}
 			database.DB.Exec(`UPDATE `+tenantSchema+`.conversations SET last_message=$1, last_message_at=CURRENT_TIMESTAMP WHERE id=$2`, reply, convID)
 
+			// message_id lets the inbox drop this event if the gateway's echo
+			// of the same message reached it first.
 			payload, _ := json.Marshal(map[string]interface{}{
 				"type":            "new_message",
 				"tenant_id":       tenantID,
 				"conversation_id": convID,
+				"message_id":      msgID,
 				"sender_name":     agentName + " (Orchestrated)",
 				"content":         reply,
 				"direction":       "OUTBOUND",

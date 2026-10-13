@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/bimamaulanaaa/WHY/backend/internal/broker"
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
 	"github.com/bimamaulanaaa/WHY/backend/internal/gateway_wa"
 	"path/filepath"
@@ -272,33 +273,52 @@ func (h *Handler) SendMessage(c *gin.Context) {
 		json.Unmarshal(channel.Config, &config)
 	}
 
+	// waMessageID is the id WhatsApp gave the sent message. Storing it as the
+	// row's external_id is what keeps GoWA's webhook echo of this same message
+	// from being saved as a second OUTBOUND row.
+	var waMessageID string
 	if channel.Type == "WHATSAPP_UNOFFICIAL" {
 		deviceID := config["device_id"]
 		if deviceID == "" {
 			deviceID = "tenant-" + tenantID // fallback
 		}
-		if err := gateway_wa.SendMessage(conv.ExternalID, req.Content, req.MediaURL, deviceID); err != nil {
+		waMessageID, err = gateway_wa.SendMessage(conv.ExternalID, req.Content, req.MediaURL, deviceID)
+		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to send to GoWA"})
 			return
 		}
 	}
 
 	// Save Outbound Message
-	msgType := req.MsgType
-	if msgType == "" {
-		msgType = "TEXT"
-	}
-
-	_, err = database.DB.Exec(`
-		INSERT INTO `+schema+`.messages (conversation_id, direction, msg_type, content, media_url, timestamp)
-		VALUES ($1, 'OUTBOUND', $2, $3, $4, CURRENT_TIMESTAMP)
-	`, convID, msgType, req.Content, req.MediaURL)
-
+	msgID, err := broker.RecordOutbound(schema, broker.OutboundMessage{
+		ConversationID: convID,
+		ExternalID:     waMessageID,
+		MsgType:        req.MsgType,
+		Content:        req.Content,
+		MediaURL:       req.MediaURL,
+	})
 	if err != nil {
 		log.Printf("[SendMessage] DB Error: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save message"})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"success": true})
+	// GoWA's echo of this reply is dropped as a duplicate, so the echo does not
+	// move the chat up the list or reach other open inboxes; this does. A
+	// failure here is only logged: the message is sent and stored, and an
+	// error would make the operator send it to the customer again.
+	if err := broker.AnnounceOutbound(tenantID, schema, msgID, broker.OutboundMessage{
+		ConversationID: convID,
+		MsgType:        req.MsgType,
+		Content:        req.Content,
+		MediaURL:       req.MediaURL,
+	}); err != nil {
+		log.Printf("[SendMessage] Failed to update conversation %s after send: %v", convID, err)
+	}
+
+	// message_id lets the client give its optimistic bubble the stored row's
+	// id. The new_message event above, and the echo's event when the echo is
+	// processed before this insert, carry that same id, so the client can
+	// recognise either as this message instead of showing it a second time.
+	c.JSON(http.StatusOK, gin.H{"success": true, "message_id": msgID})
 }

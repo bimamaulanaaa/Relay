@@ -132,17 +132,28 @@ func executeSendImageTool(
 	// The caption is LLM-written too, so it gets the same Markdown cleanup as
 	// a text reply; the converted text is what gets stored and broadcast below.
 	caption := formatForWhatsApp(args.Text)
-	if err := SendOutboundWA(customerPhone, caption, mediaURL, deviceID); err != nil {
+	waMessageID, err := SendOutboundWA(customerPhone, caption, mediaURL, deviceID)
+	if err != nil {
 		log.Printf("[AI:%s] send_image: SendOutboundWA failed: %v", tenantID, err)
 		return fmt.Sprintf(`{"sent": false, "error": %q}`, err.Error())
 	}
 
 	// Persist as an OUTBOUND row so the inbox/UI sees it. Use msg_type=IMAGE
-	// and stash the URL in media_url; content carries the optional caption text.
-	_, _ = database.DB.Exec(
-		`INSERT INTO `+tenantSchema+`.messages (conversation_id, direction, content, msg_type, media_url, timestamp)
-		 VALUES ($1, 'OUTBOUND', $2, 'IMAGE', $3, CURRENT_TIMESTAMP)`,
-		convID, caption, mediaURL)
+	// and stash the URL in media_url; content carries the optional caption
+	// text. The agent id marks it as an AI reply like the text replies, and
+	// the WhatsApp id keeps the gateway's echo of this image from becoming a
+	// second row whose gateway media URL does not load in the browser.
+	msgID, dbErr := RecordOutbound(tenantSchema, OutboundMessage{
+		ConversationID: convID,
+		ExternalID:     waMessageID,
+		MsgType:        "IMAGE",
+		Content:        caption,
+		MediaURL:       mediaURL,
+		AgentID:        agentID,
+	})
+	if dbErr != nil {
+		log.Printf("[AI:%s] send_image: failed to save image row for conv %s: %v", tenantID, convID, dbErr)
+	}
 
 	// Bump conversation last_message so the inbox sort order reflects the send.
 	lastMsg := caption
@@ -153,11 +164,13 @@ func executeSendImageTool(
 		`UPDATE `+tenantSchema+`.conversations SET last_message=$1, last_message_at=CURRENT_TIMESTAMP WHERE id=$2`,
 		lastMsg, convID)
 
-	// Live-update the operator inbox.
+	// Live-update the operator inbox. message_id lets it drop this event if
+	// the gateway's echo of the same image reached it first.
 	payload, _ := json.Marshal(map[string]interface{}{
 		"type":            "new_message",
 		"tenant_id":       tenantID,
 		"conversation_id": convID,
+		"message_id":      msgID,
 		"sender_name":     agentName,
 		"content":         caption,
 		"direction":       "OUTBOUND",

@@ -539,8 +539,14 @@ func (h *Handler) HandleWebhook(c *gin.Context) {
 	}(body)
 }
 
-// SendMessage calls GoWA to send outgoing messages
-func SendMessage(phone string, text string, mediaURL string, deviceID string) error {
+// SendMessage calls GoWA to send outgoing messages and returns the WhatsApp
+// message id GoWA assigned to it. GoWA echoes every sent message back through
+// the webhook under that same id, so callers store it as the row's
+// external_id: the echo then collides with Relay's own row on the
+// (conversation_id, external_id) unique key instead of being stored twice.
+// The id is "" when GoWA's reply carries none (older builds); the send itself
+// still succeeded, and the broker falls back to matching the echo by content.
+func SendMessage(phone string, text string, mediaURL string, deviceID string) (string, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 
@@ -569,7 +575,7 @@ func SendMessage(phone string, text string, mediaURL string, deviceID string) er
 			filePath, err := resolveUploadPath(mediaURL)
 			if err != nil {
 				log.Printf("[WA Send] rejected upload path %s: %v", mediaURL, err)
-				return fmt.Errorf("invalid media path")
+				return "", fmt.Errorf("invalid media path")
 			}
 			file, err := os.Open(filePath)
 			if err != nil {
@@ -608,14 +614,36 @@ func SendMessage(phone string, text string, mediaURL string, deviceID string) er
 	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer resp.Body.Close()
 
+	// GoWA's reply is a small JSON envelope; the cap only guards against a
+	// misbehaving gateway streaming something unbounded at us.
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("GoWA error (%d): %s", resp.StatusCode, string(respBody))
+		return "", fmt.Errorf("GoWA error (%d): %s", resp.StatusCode, string(respBody))
 	}
 
-	return nil
+	messageID := parseSendMessageID(respBody)
+	if messageID == "" {
+		log.Printf("[WA Send] GoWA %s reply carried no message_id; echo will be matched by content", endpoint)
+	}
+	return messageID, nil
+}
+
+// parseSendMessageID pulls the sent message's WhatsApp id out of a GoWA
+// /send/* reply, shaped {"code":"SUCCESS","results":{"message_id":"3EB0..."}}.
+// Anything else (older builds without the field, an unexpected envelope)
+// yields "" rather than an error: the message has already gone out by then.
+func parseSendMessageID(body []byte) string {
+	var data struct {
+		Results struct {
+			MessageID string `json:"message_id"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(body, &data); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(data.Results.MessageID)
 }
