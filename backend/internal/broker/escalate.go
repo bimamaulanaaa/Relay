@@ -43,6 +43,12 @@ func buildEscalateTool() llm.Tool {
 	}
 }
 
+// EscalateTool is the production escalate_to_human definition, exported so
+// cmd/llmcheck sends models exactly the tool customers' replies are offered.
+func EscalateTool() llm.Tool {
+	return buildEscalateTool()
+}
+
 // parseEscalateReason extracts the optional `reason` field from the tool
 // call arguments. Returns a safe default when args are missing or malformed
 // so the operator always gets *some* context in the escalation alert.

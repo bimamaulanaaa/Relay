@@ -510,6 +510,11 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 	var finalReply string
 	for i := 0; i < 5; i++ { // Allow up to 5 loops for tool handling
 		replyMsg, err := llmClient.GenerateReply(agent.SystemPrompt, agent.KnowledgeBase, llmMessages, tools)
+		// Checked before acting on the result, error included, so a dropped
+		// run neither sends, escalates nor runs a tool.
+		if replySuperseded(tenantID, convID) {
+			return
+		}
 		if err != nil {
 			log.Printf("[AI:%s] LLM Error: %v", tenantID, err)
 			escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, "Single Agent mode - LLM API failure")
@@ -735,6 +740,9 @@ func processOrchestration(tenantID, convID, userMessage, channelID, customerPhon
 	}
 
 	routerReply, err := llmClient.GenerateReply(routerPrompt, "", routerMessages, nil, true)
+	if replySuperseded(tenantID, convID) {
+		return
+	}
 	if err != nil {
 		log.Printf("[Orchestrator:%s] Router LLM error: %v", tenantID, err)
 		escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, "Orchestration mode - Router LLM API failure")
@@ -782,6 +790,11 @@ func processOrchestration(tenantID, convID, userMessage, channelID, customerPhon
 		orchDeviceID = "tenant-" + tenantID
 	}
 	finalReply := executeSpecialistAgent(tenantID, tenantSchema, targetAgent, agents, conversationHistory, userMessage, 0, convID, customerPhone, orchDeviceID)
+	// The specialist returns "" when it stopped for this reason too, which
+	// must not read as "could not answer" and escalate.
+	if replySuperseded(tenantID, convID) {
+		return
+	}
 
 	if finalReply == imageSentSentinel {
 		// The specialist already delivered an image (with caption) to the
@@ -1240,6 +1253,11 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 	var finalReply string
 	for i := 0; i < 3; i++ {
 		replyMsg, err := llmClient.GenerateReply(agent.SystemPrompt, kb, messages, tools)
+		// Sub-agents run with convID "" and are never superseded themselves;
+		// the specialist that asked them checks after its own next call.
+		if convID != "" && replySuperseded(tenantID, convID) {
+			return ""
+		}
 		if err != nil {
 			log.Printf("[Orchestrator:%s] LLM error for agent '%s': %v", tenantID, agent.Name, err)
 			return ""

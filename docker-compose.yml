@@ -77,6 +77,13 @@ services:
       PORT: "3000"
       LLAMACLOUD_API_KEY: ${LLAMACLOUD_API_KEY}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+      # Chat-completion fallback chain (backend/internal/llm/chain.go). With
+      # LLM_CHAIN empty, replies use OpenRouter openai/gpt-4o-mini as before.
+      LLM_CHAIN: "${LLM_CHAIN:-}"
+      NVIDIA_API_KEY_A: "${NVIDIA_API_KEY_A:-}"
+      NVIDIA_API_KEY_B: "${NVIDIA_API_KEY_B:-}"
+      LLM_ATTEMPT_TIMEOUT_SECONDS: "${LLM_ATTEMPT_TIMEOUT_SECONDS:-}"
+      LLM_COOLDOWN_SECONDS: "${LLM_COOLDOWN_SECONDS:-}"
       AI_DEBOUNCE_SECONDS: "8"
       GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
       GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:-}"

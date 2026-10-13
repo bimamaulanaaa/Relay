@@ -26,11 +26,16 @@ import (
 	"github.com/bimamaulanaaa/WHY/backend/internal/inbox"
 	"github.com/bimamaulanaaa/WHY/backend/internal/integrations"
 	"github.com/bimamaulanaaa/WHY/backend/internal/knowledge"
+	"github.com/bimamaulanaaa/WHY/backend/internal/llm"
 	"github.com/bimamaulanaaa/WHY/backend/internal/tenant"
 )
 
 func main() {
 	_ = godotenv.Load()
+
+	// Build the LLM provider chain now, so a bad LLM_CHAIN or a missing key
+	// shows in the boot log rather than on the first customer message.
+	llm.DefaultChain()
 
 	// Initialize Database and Redis
 	if err := database.InitDB(); err != nil {

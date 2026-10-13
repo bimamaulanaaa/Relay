@@ -1,29 +1,31 @@
 package llm
 
 import (
-	"bytes"
-	"encoding/json"
-	"fmt"
-	"net/http"
-	"os"
-	"time"
+	"context"
 )
 
+// Client sends chat completions through the configured provider chain (see
+// chain.go). It is cheap to create: every Client shares the process-wide
+// chain, and with it the cooldown state.
 type Client struct {
-	APIKey string
+	chain *Chain
 }
 
 func NewClient() *Client {
-	return &Client{
-		APIKey: os.Getenv("OPENROUTER_API_KEY"),
-	}
+	return &Client{chain: DefaultChain()}
+}
+
+// NewClientWithChain is for callers that need a specific chain, such as
+// cmd/llmcheck checking one entry at a time.
+func NewClientWithChain(ch *Chain) *Client {
+	return &Client{chain: ch}
 }
 
 type Message struct {
-	Role       string `json:"role"`
-	Content    string `json:"content"`
-	ToolCallID string `json:"tool_call_id,omitempty"`
-	Name       string `json:"name,omitempty"`
+	Role       string     `json:"role"`
+	Content    string     `json:"content"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+	Name       string     `json:"name,omitempty"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 }
 
@@ -54,8 +56,10 @@ type ChatPayload struct {
 
 type ChatResponse struct {
 	Choices []struct {
-		Message Message `json:"message"`
+		Message      Message `json:"message"`
+		FinishReason string  `json:"finish_reason"`
 	} `json:"choices"`
+	Usage Usage `json:"usage"`
 }
 
 // escalationRulesHeader is placed at the TOP of the system prompt so the
@@ -101,11 +105,10 @@ You are writing a WhatsApp message, and WhatsApp does not render Markdown. For b
 
 const escalationRulesReminder = `REMINDER: For any account-specific question (order status, refunds, billing) or any question outside your Knowledge Base, call escalate_to_human and produce no text. Do not offer email addresses, phone numbers, or alternative channels — the system handles the handoff silently.`
 
+// GenerateReply assembles the system prompt around the agent's own prompt and
+// knowledge base, then returns the first usable reply from the chain. An error
+// means every chain entry failed; callers escalate to a human on it.
 func (c *Client) GenerateReply(systemPrompt, knowledgeBase string, conversationHistory []Message, tools []Tool, skipFallback ...bool) (Message, error) {
-	if c.APIKey == "" {
-		return Message{}, fmt.Errorf("OPENROUTER_API_KEY is not set")
-	}
-
 	// skipFallback is honored by the orchestration router so the router stays
 	// purely a classifier — the picked specialist gets the rules instead.
 	addFallback := true
@@ -113,10 +116,23 @@ func (c *Client) GenerateReply(systemPrompt, knowledgeBase string, conversationH
 		addFallback = false
 	}
 
+	messages := BuildMessages(systemPrompt, knowledgeBase, conversationHistory, addFallback)
+	res, err := c.chain.Complete(context.Background(), messages, tools)
+	if err != nil {
+		return Message{}, err
+	}
+	return res.Message, nil
+}
+
+// BuildMessages is the exact message list GenerateReply sends: the assembled
+// system prompt followed by the conversation. withRules is false for the
+// router and the agent-builder wizard, true for customer-facing replies.
+// Exported so cmd/llmcheck tests models against the production prompt.
+func BuildMessages(systemPrompt, knowledgeBase string, conversationHistory []Message, withRules bool) []Message {
 	// Order matters: escalation rules FIRST (top of system message) so they
 	// can't be overridden by anything in the agent prompt or KB.
 	var fullSystemPrompt string
-	if addFallback {
+	if withRules {
 		fullSystemPrompt = escalationRulesHeader + "\n\n=== AGENT PERSONA ===\n"
 	}
 	fullSystemPrompt += systemPrompt
@@ -125,58 +141,12 @@ func (c *Client) GenerateReply(systemPrompt, knowledgeBase string, conversationH
 	}
 	// The same flag marks a customer-facing reply (router and wizard skip it),
 	// which is exactly when the output lands in a WhatsApp chat.
-	if addFallback {
+	if withRules {
 		fullSystemPrompt += "\n\n" + whatsappFormatRules
 		fullSystemPrompt += "\n\n" + escalationRulesReminder
 	}
 
-	messages := []Message{
-		{Role: "system", Content: fullSystemPrompt},
-	}
-	messages = append(messages, conversationHistory...)
-
-	payload := ChatPayload{
-		Model:       "openai/gpt-4o-mini",
-		Messages:    messages,
-		Temperature: 0.2,
-		Tools:       tools,
-	}
-
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return Message{}, err
-	}
-
-	req, err := http.NewRequest("POST", "https://openrouter.ai/api/v1/chat/completions", bytes.NewBuffer(body))
-	if err != nil {
-		return Message{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	req.Header.Set("HTTP-Referer", "http://localhost:3000") // Required by OpenRouter
-	req.Header.Set("X-Title", "WHY")                   // Required by OpenRouter
-
-	client := &http.Client{Timeout: 60 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return Message{}, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		var errRes map[string]interface{}
-		json.NewDecoder(resp.Body).Decode(&errRes)
-		return Message{}, fmt.Errorf("OpenAI API error: %v", errRes)
-	}
-
-	var chatRes ChatResponse
-	if err := json.NewDecoder(resp.Body).Decode(&chatRes); err != nil {
-		return Message{}, err
-	}
-
-	if len(chatRes.Choices) == 0 {
-		return Message{}, fmt.Errorf("no response from OpenAI")
-	}
-
-	return chatRes.Choices[0].Message, nil
+	messages := make([]Message, 0, len(conversationHistory)+1)
+	messages = append(messages, Message{Role: "system", Content: fullSystemPrompt})
+	return append(messages, conversationHistory...)
 }
