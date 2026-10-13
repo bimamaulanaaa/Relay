@@ -1,11 +1,16 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
-import LegalPage from '@/components/LegalPage';
+import LegalPage, { LegalList, LegalSection, TextLink } from '@/components/LegalPage';
 import { getFormatters, getT } from '@/lib/i18n/server';
 
-// ⚠️ Fill these in before relying on this page publicly. Replace the bracketed
-// placeholders with your real legal entity, jurisdiction, and contact address.
+// TODO(owner): the legal entity, jurisdiction and a monitored domain contact
+// address are pending the owner's decision (DESIGN.md §8.6). Fill them in
+// before relying on this page publicly.
 const COMPANY = 'Relay';
+// While the operator's name is still just the product name, the intro names
+// Relay once (introWithoutOperator) instead of reading "Relay (“Relay,” …)".
+// Putting the real operator in COMPANY switches back to the full intro.
+const PRODUCT = 'Relay';
 const CONTACT_EMAIL = 'bimamaulana063@gmail.com';
 const JURISDICTION = 'Indonesia';
 // Local midnight, so the date never shows as the day before west of UTC.
@@ -24,52 +29,63 @@ export default async function TermsOfService() {
     const { formatDate } = await getFormatters();
 
     return (
-        <LegalPage title={t('terms.title')} lastUpdated={formatDate(LAST_UPDATED)}>
-            <p>{t('terms.intro', { company: COMPANY })}</p>
+        <LegalPage title={t('terms.title')} lastUpdated={formatDate(LAST_UPDATED)} current="terms">
+            <p>{t(COMPANY === PRODUCT ? 'terms.introWithoutOperator' : 'terms.intro', { company: COMPANY })}</p>
 
-            <h2>{t('terms.service.heading')}</h2>
-            <p>{t('terms.service.body')}</p>
+            <LegalSection title={t('terms.service.heading')}>
+                <p>{t('terms.service.body')}</p>
+            </LegalSection>
 
-            <h2>{t('terms.accounts.heading')}</h2>
-            <p>{t('terms.accounts.body')}</p>
+            <LegalSection title={t('terms.accounts.heading')}>
+                <p>{t('terms.accounts.body')}</p>
+            </LegalSection>
 
-            <h2>{t('terms.whatsapp.heading')}</h2>
-            <p>{t.rich('terms.whatsapp.body', { strong: (chunks: ReactNode) => <strong>{chunks}</strong> })}</p>
+            <LegalSection title={t('terms.whatsapp.heading')}>
+                <p>{t.rich('terms.whatsapp.body', { strong: (chunks: ReactNode) => <strong>{chunks}</strong> })}</p>
+            </LegalSection>
 
-            <h2>{t('terms.ai.heading')}</h2>
-            <p>{t('terms.ai.body')}</p>
+            <LegalSection title={t('terms.ai.heading')}>
+                <p>{t('terms.ai.body')}</p>
+            </LegalSection>
 
-            <h2>{t('terms.acceptableUse.heading')}</h2>
-            <ul>
-                <li>{t('terms.acceptableUse.spam')}</li>
-                <li>{t('terms.acceptableUse.harassment')}</li>
-                <li>{t('terms.acceptableUse.disruption')}</li>
-                <li>{t('terms.acceptableUse.compliance')}</li>
-            </ul>
+            <LegalSection title={t('terms.acceptableUse.heading')}>
+                <LegalList>
+                    <li>{t('terms.acceptableUse.spam')}</li>
+                    <li>{t('terms.acceptableUse.harassment')}</li>
+                    <li>{t('terms.acceptableUse.disruption')}</li>
+                    <li>{t('terms.acceptableUse.compliance')}</li>
+                </LegalList>
+            </LegalSection>
 
-            <h2>{t('terms.payment.heading')}</h2>
-            <p>{t('terms.payment.body')}</p>
+            <LegalSection title={t('terms.payment.heading')}>
+                <p>{t('terms.payment.body')}</p>
+            </LegalSection>
 
-            <h2>{t('terms.termination.heading')}</h2>
-            <p>{t.rich('terms.termination.body', { privacy: chunks => <a href="/privacy">{chunks}</a> })}</p>
+            <LegalSection title={t('terms.termination.heading')}>
+                <p>{t.rich('terms.termination.body', { privacy: chunks => <TextLink href="/privacy">{chunks}</TextLink> })}</p>
+            </LegalSection>
 
-            <h2>{t('terms.disclaimers.heading')}</h2>
-            <p>{t('terms.disclaimers.body')}</p>
+            <LegalSection title={t('terms.disclaimers.heading')}>
+                <p>{t('terms.disclaimers.body')}</p>
+            </LegalSection>
 
-            <h2>{t('terms.liability.heading')}</h2>
-            <p>{t('terms.liability.body')}</p>
+            <LegalSection title={t('terms.liability.heading')}>
+                <p>{t('terms.liability.body')}</p>
+            </LegalSection>
 
-            <h2>{t('terms.changes.heading')}</h2>
-            <p>{t('terms.changes.body')}</p>
+            <LegalSection title={t('terms.changes.heading')}>
+                <p>{t('terms.changes.body')}</p>
+            </LegalSection>
 
-            <h2>{t('terms.law.heading')}</h2>
-            <p>
-                {t.rich('terms.law.body', {
-                    jurisdiction: JURISDICTION,
-                    email: CONTACT_EMAIL,
-                    mail: chunks => <a href={`mailto:${CONTACT_EMAIL}`}>{chunks}</a>,
-                })}
-            </p>
+            <LegalSection title={t('terms.law.heading')}>
+                <p>
+                    {t.rich('terms.law.body', {
+                        jurisdiction: JURISDICTION,
+                        email: CONTACT_EMAIL,
+                        mail: chunks => <TextLink href={`mailto:${CONTACT_EMAIL}`}>{chunks}</TextLink>,
+                    })}
+                </p>
+            </LegalSection>
         </LegalPage>
     );
 }

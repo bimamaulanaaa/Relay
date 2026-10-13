@@ -1,18 +1,46 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Sidebar from '@/components/Sidebar';
 import api from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { toast, confirmDialog } from '@/lib/toast';
-import { Bot, Plus, Trash2, Edit2, CheckCircle2, XCircle, Calendar, FileText, Upload, X, Loader2, Info, Globe, ChevronRight, ExternalLink, BookOpen, ImageIcon, Sparkles, Send, Paperclip } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, ExternalLink, FileText, Globe, Paperclip, Pen, Plus, RotateCw, Search, Trash2, Upload, X } from 'lucide-react';
 import { PROVIDERS, PROVIDER_BY_ID, applyCredTemplate, buildToolParameters, scopesForProvider, type ProviderDef, type ProviderAction } from '@/lib/integrationProviders';
 import BrandLogo from '@/components/BrandLogo';
 import ExpandableTextarea from '@/components/ExpandableTextarea';
 import { FormattedText } from '@/lib/formatMessage';
 import { INTEGRATIONS_ENABLED } from '@/lib/features';
 import { useT, useI18n } from '@/lib/i18n/client';
-import type { TKey } from '@/lib/i18n/types';
+import type { TKey, Translator } from '@/lib/i18n/types';
+import {
+    Badge,
+    Button,
+    Card,
+    CardBody,
+    CardHeader,
+    ChatBubble,
+    ChatComposer,
+    ChatTyping,
+    Checkbox,
+    ComposerAttachment,
+    EmptyState,
+    Field,
+    FileButton,
+    IconButton,
+    Input,
+    ListRow,
+    Modal,
+    Notice,
+    PageHeader,
+    SegmentedControl,
+    Select,
+    Skeleton,
+    Spinner,
+    Textarea,
+    buttonClasses,
+    linkClasses,
+} from '@/components/ui';
 
 interface Agent {
     id: string;
@@ -102,12 +130,130 @@ const GOOGLE_ERROR_KEYS: Record<string, TKey<'agents'>> = {
     no_refresh_token_grant_again: 'google.grantAgain',
 };
 
+// The file pickers' accept lists. The copy next to each one names the same types.
+const DOC_ACCEPT_PENDING = '.pdf,.doc,.docx,.ppt,.pptx,.txt,.md,.csv';
+const DOC_ACCEPT_UPLOAD = '.pdf,.docx,.txt,.pptx';
+const IMAGE_ACCEPT = '.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp';
+const WIZARD_ACCEPT = 'image/*,.pdf,.doc,.docx,.txt,.md,.csv,.xlsx,.ppt,.pptx';
+
+// A local preview of a picked file. The object URL is created after mount and
+// revoked on unmount, so re-renders don't leak one per keystroke.
+function useObjectUrl(file: File | null | undefined) {
+    const [url, setUrl] = useState<string | undefined>(undefined);
+    useEffect(() => {
+        if (!file) { setUrl(undefined); return; }
+        const next = URL.createObjectURL(file);
+        setUrl(next);
+        return () => URL.revokeObjectURL(next);
+    }, [file]);
+    return url;
+}
+
+function FileThumb({ file }: { file: File }) {
+    const url = useObjectUrl(file);
+    return (
+        <span className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-control border bg-surface-sunken">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {url && <img src={url} alt="" className="size-full object-cover" />}
+        </span>
+    );
+}
+
+// A file picker with the chosen file next to it: name on one line, size under
+// it. On a phone the details wrap under the button instead of being cut down
+// to a few letters.
+function PickedFile({ thumb, picker, file, meta, empty }: {
+    thumb?: ReactNode;
+    picker: ReactNode;
+    file: File | null;
+    meta?: string;
+    empty: string;
+}) {
+    return (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+            {thumb}
+            {picker}
+            <div className="min-w-0 flex-1 basis-40">
+                {file ? (
+                    <>
+                        <p className="truncate text-sm text-ink">{file.name}</p>
+                        <p className="text-xs tabular-nums text-ink-soft">{meta}</p>
+                    </>
+                ) : (
+                    <p className="text-sm text-ink-soft">{empty}</p>
+                )}
+            </div>
+        </div>
+    );
+}
+
+// Icon + text inside a SegmentedControl option.
+function OptionLabel({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+    return (
+        <span className="inline-flex items-center gap-1.5 [&_svg]:size-4 [&_svg]:shrink-0">
+            {icon}
+            {children}
+        </span>
+    );
+}
+
+// One file waiting in the AI builder's composer. Images get a caption field,
+// because the agent uses the caption to decide when to send the image.
+function WizardAttachmentChip({
+    att,
+    meta,
+    t,
+    onCaption,
+    onRemove,
+}: {
+    att: { id: string; file: File; kind: 'document' | 'image'; caption: string };
+    meta: string;
+    t: Translator<'agents'>;
+    onCaption: (caption: string) => void;
+    onRemove: () => void;
+}) {
+    const preview = useObjectUrl(att.kind === 'image' ? att.file : null);
+    return (
+        <ComposerAttachment
+            kind={att.kind === 'image' ? 'image' : 'file'}
+            previewSrc={preview}
+            name={att.file.name}
+            meta={meta}
+            removeLabel={t('wizard.removeAttachment', { name: att.file.name })}
+            onRemove={onRemove}
+        >
+            {/* A compact visible label: the chip is too small for a Field, and an
+                unlabelled box holding the file name reads as the name, not a caption. */}
+            {att.kind === 'image' && (
+                <label className="mt-1.5 block">
+                    <span className="block text-xs text-ink-soft">{t('images.captionLabel')}</span>
+                    <Input
+                        size="sm"
+                        className="mt-1"
+                        value={att.caption}
+                        onChange={e => onCaption(e.target.value)}
+                        aria-label={t('wizard.captionFor', { name: att.file.name })}
+                        placeholder={t('wizard.captionPlaceholder')}
+                    />
+                </label>
+            )}
+        </ComposerAttachment>
+    );
+}
+
 export default function Agents() {
     const t = useT('agents');
     const tc = useT('common');
+    const tn = useT('nav');
     const { formatNumber } = useI18n();
-    const formatKb = (bytes: number) =>
-        t('upload.fileSize', { size: formatNumber(bytes / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) });
+    const formatPercent = (value: number) => formatNumber(value / 100, { style: 'percent', maximumFractionDigits: 0 });
+    // "820,5 KB" below 1 MB, "1,8 MB" from there on.
+    const formatKb = (bytes: number) => {
+        const oneDecimal = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
+        return bytes < 1024 * 1024
+            ? t('upload.fileSize', { size: formatNumber(bytes / 1024, oneDecimal) })
+            : t('upload.fileSizeMb', { size: formatNumber(bytes / (1024 * 1024), oneDecimal) });
+    };
     const providerDescription = (p: ProviderDef) => {
         const key = PROVIDER_COPY[p.id]?.description;
         return key ? t(key) : p.description;
@@ -128,6 +274,7 @@ export default function Agents() {
     const [systemPrompt, setSystemPrompt] = useState('');
     const [knowledgeBase, setKnowledgeBase] = useState('');
     const [status, setStatus] = useState(true);
+    const [saving, setSaving] = useState(false);
 
     // Integrations
     const [integrations, setIntegrations] = useState<Integration[]>([]);
@@ -255,6 +402,27 @@ export default function Agents() {
     // operator can keep editing their caption until save.
     const [carriedAttachments, setCarriedAttachments] = useState<WizardAttachment[]>([]);
     const [pendingAttachments, setPendingAttachments] = useState<WizardAttachment[]>([]);
+
+    // Keep the newest message (or the typing line) in view as the builder chat grows.
+    // The end marker's scroll margin keeps the body's bottom padding visible. The
+    // dialog body also shrinks after a reply when the footer grows (draft notice,
+    // composer), so it is re-aligned whenever the scrolling body changes size;
+    // otherwise the last bubble ends up cut off under the footer.
+    const wizardEndRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        const end = wizardEndRef.current;
+        if (!isWizardOpen || !end) return;
+        const toEnd = () => end.scrollIntoView({ block: 'end' });
+        const frame = requestAnimationFrame(toEnd);
+        let scroller = end.parentElement;
+        while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+        const observer = scroller ? new ResizeObserver(toEnd) : null;
+        if (scroller) observer?.observe(scroller);
+        return () => {
+            cancelAnimationFrame(frame);
+            observer?.disconnect();
+        };
+    }, [isWizardOpen, wizardMessages, wizardSending, wizardDraft]);
 
     const addWizardFiles = (files: FileList | null) => {
         if (!files) return;
@@ -389,7 +557,7 @@ export default function Agents() {
     };
 
     const disconnectGoogle = async () => {
-        if (!(await confirmDialog({ message: t('google.disconnectConfirm'), confirmLabel: tc('actions.disconnect'), danger: true }))) return;
+        if (!(await confirmDialog({ title: t('google.disconnectTitle'), message: t('google.disconnectConfirm'), confirmLabel: tc('actions.disconnect'), danger: true }))) return;
         try {
             await api.delete('/api/integrations/oauth/google/disconnect');
             setGoogleConn({ connected: false });
@@ -529,12 +697,17 @@ export default function Agents() {
         }
     };
 
-    const handleDeleteDocument = async (docId: string) => {
-        if (!(await confirmDialog({ message: t('documents.deleteConfirm'), danger: true }))) return;
+    const handleDeleteDocument = async (doc: Document) => {
+        if (!(await confirmDialog({
+            title: t('documents.deleteTitle'),
+            message: t('documents.deleteMessage', { name: doc.title }),
+            confirmLabel: tc('actions.delete'),
+            danger: true,
+        }))) return;
         if (!currentAgent) return;
 
         try {
-            await api.delete(`/agents/${currentAgent.id}/documents/${docId}`);
+            await api.delete(`/agents/${currentAgent.id}/documents/${doc.id}`);
             fetchDocuments(currentAgent.id);
         } catch (err) {
             toast.error(t('documents.deleteFailed'));
@@ -586,11 +759,16 @@ export default function Agents() {
         }
     };
 
-    const handleDeleteImage = async (imageId: string) => {
-        if (!(await confirmDialog({ message: t('images.deleteConfirm'), danger: true }))) return;
+    const handleDeleteImage = async (img: AgentImage) => {
+        if (!(await confirmDialog({
+            title: t('images.deleteTitle'),
+            message: t('images.deleteMessage', { name: img.caption }),
+            confirmLabel: tc('actions.delete'),
+            danger: true,
+        }))) return;
         if (!currentAgent) return;
         try {
-            await api.delete(`/agents/${currentAgent.id}/images/${imageId}`);
+            await api.delete(`/agents/${currentAgent.id}/images/${img.id}`);
             fetchImages(currentAgent.id);
         } catch (err) {
             toast.error(t('images.deleteFailed'));
@@ -599,14 +777,10 @@ export default function Agents() {
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
-        const confirmed = await confirmDialog({
-            title: currentAgent ? t('save.confirmEditTitle') : t('save.confirmCreateTitle'),
-            message: currentAgent
-                ? t('save.confirmEditMessage')
-                : t('save.confirmCreateMessage'),
-            confirmLabel: currentAgent ? t('save.confirmEditLabel') : t('header.createAgent'),
-        });
-        if (!confirmed) return;
+        if (saving) return;
+        // A save isn't destructive, so it isn't confirmed (DESIGN.md: no
+        // "Save your changes?" dialogs); the toast reports what happened.
+        setSaving(true);
         try {
             const payload = {
                 name,
@@ -636,6 +810,8 @@ export default function Agents() {
         } catch (err) {
             toast.error(t('save.failed'));
             console.error(err);
+        } finally {
+            setSaving(false);
         }
     };
 
@@ -995,21 +1171,31 @@ export default function Agents() {
         }
     };
 
-    const handleDeleteIntegration = async (integId: string) => {
-        if (!(await confirmDialog({ message: t('tools.deleteConfirm'), danger: true }))) return;
+    const handleDeleteIntegration = async (integ: Integration) => {
+        if (!(await confirmDialog({
+            title: t('tools.deleteTitle'),
+            message: t('tools.deleteMessage', { name: integ.name }),
+            confirmLabel: tc('actions.delete'),
+            danger: true,
+        }))) return;
         if (!currentAgent) return;
         try {
-            await api.delete(`/agents/${currentAgent.id}/integrations/${integId}`);
+            await api.delete(`/agents/${currentAgent.id}/integrations/${integ.id}`);
             fetchIntegrations(currentAgent.id);
         } catch (err) {
             toast.error(t('tools.deleteFailed'));
         }
     };
 
-    const handleDelete = async (id: string) => {
-        if (!(await confirmDialog({ message: t('list.deleteConfirm'), danger: true }))) return;
+    const handleDelete = async (agent: Agent) => {
+        if (!(await confirmDialog({
+            title: t('list.deleteTitle'),
+            message: t('list.deleteMessage', { name: agent.name }),
+            confirmLabel: t('list.deleteConfirm'),
+            danger: true,
+        }))) return;
         try {
-            await api.delete(`/agents/${id}`);
+            await api.delete(`/agents/${agent.id}`);
             fetchAgents();
         } catch (err) {
             toast.error(t('list.deleteFailed'));
@@ -1215,1518 +1401,1220 @@ export default function Agents() {
         }
     };
 
+    // ── Render ──────────────────────────────────────────────────────────────
+
+    const pendingDocs = pendingAttachments.filter(a => a.kind === 'document');
+    const pendingImages = pendingAttachments.filter(a => a.kind === 'image');
+    const hasNewWizardAttachments = wizardAttachments.some(a => !announcedAttachmentIds.includes(a.id));
+    const googleMissing =
+        activeAction && googleConn?.connected
+            ? (activeAction.scopes || []).filter(s => !(googleConn.scopes || []).includes(s))
+            : [];
+    const hasDriveScope = (googleConn?.scopes || []).includes('https://www.googleapis.com/auth/drive.metadata.readonly');
+
+    const sectionTitle = 'text-base font-semibold text-ink';
+    const codeClass = 'rounded-badge bg-surface-sunken px-1 font-mono text-xs text-ink';
+    // Card headers with a button: on phones the button goes under the title and
+    // description instead of squeezing them into a narrow column.
+    const stackOnPhone = 'flex-col sm:flex-row';
+
+    const docStatus = (doc: Document) =>
+        doc.status === 'PROCESSING' ? (
+            <Badge icon={<Spinner />}>{t('documents.processing', { progress: formatPercent(doc.progress || 0) })}</Badge>
+        ) : doc.status === 'FAILED' ? (
+            <Badge tone="danger">{t('documents.failed')}</Badge>
+        ) : (
+            <Badge tone="success">{t('documents.ready')}</Badge>
+        );
+
+    // Key/value rows of the custom API form (query parameters, headers, body fields).
+    type KV = { key: string; value: string };
+    const keyValueRows = (rows: KV[], setRows: (rows: KV[]) => void, keyLabel: string, addLabel: string) => (
+        <div className="space-y-2">
+            <div aria-hidden className="grid grid-cols-[1fr_1fr_2.75rem] gap-2 text-xs text-ink-soft sm:grid-cols-[1fr_1fr_2rem]">
+                <span>{keyLabel}</span>
+                <span>{t('httpTool.value')}</span>
+            </div>
+            {rows.map((row, i) => (
+                <div key={i} className="grid grid-cols-[1fr_1fr_2.75rem] items-center gap-2 sm:grid-cols-[1fr_1fr_2rem]">
+                    <Input size="sm" aria-label={keyLabel} value={row.key} onChange={e => { const n = [...rows]; n[i].key = e.target.value; setRows(n); }} />
+                    <Input size="sm" aria-label={t('httpTool.value')} value={row.value} onChange={e => { const n = [...rows]; n[i].value = e.target.value; setRows(n); }} />
+                    <IconButton size="sm" aria-label={t('httpTool.removeRow')} icon={<X />} onClick={() => setRows(rows.filter((_, j) => j !== i))} />
+                </div>
+            ))}
+            <Button variant="ghost" size="sm" leadingIcon={<Plus />} onClick={() => setRows([...rows, { key: '', value: '' }])}>
+                {addLabel}
+            </Button>
+        </div>
+    );
+
     return (
-        <div className="flex h-screen bg-surface-muted text-ink">
+        <div className="flex h-screen bg-surface-muted">
             <Sidebar />
-            <div className="flex-1 overflow-auto p-8 custom-scrollbar">
-                
+            <main className="min-w-0 flex-1 overflow-y-auto">
                 {!isEditing ? (
-                    <>
-                        <div className="flex justify-between items-center mb-8">
-                            <div>
-                                <h1 className="text-3xl font-bold text-ink mb-2 tracking-tight">{t('header.title')}</h1>
-                                <p className="text-ink-soft font-medium">{t('header.subtitle')}</p>
-                            </div>
-                            <div className="flex items-center gap-3">
-                                <button
-                                    onClick={openWizard}
-                                    className="px-5 py-3 bg-surface border border-brand-500/30 text-brand-700 hover:bg-brand-500/5 font-bold rounded-xl transition-all shadow-soft flex items-center active:scale-95"
-                                >
-                                    <Sparkles className="w-5 h-5 mr-2" />
-                                    {t('header.buildWithAi')}
-                                </button>
-                                <button
-                                    onClick={openCreateForm}
-                                    className="px-5 py-3 bg-brand-600 hover:bg-brand-500 text-white font-bold rounded-xl transition-all shadow-lg shadow-brand-500/30 flex items-center active:scale-95"
-                                >
-                                    <Plus className="w-5 h-5 mr-2" />
-                                    {t('header.createAgent')}
-                                </button>
-                            </div>
-                        </div>
+                    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+                        <PageHeader
+                            title={tn('agents')}
+                            description={t('header.subtitle')}
+                            actions={
+                                !loading && agents.length === 0 ? (
+                                    // The empty state below carries the main action (build with AI).
+                                    <Button leadingIcon={<Plus />} onClick={openCreateForm}>
+                                        {t('header.createAgent')}
+                                    </Button>
+                                ) : (
+                                    <>
+                                        <Button onClick={openWizard}>{t('header.buildWithAi')}</Button>
+                                        <Button variant="primary" leadingIcon={<Plus />} onClick={openCreateForm}>
+                                            {t('header.createAgent')}
+                                        </Button>
+                                    </>
+                                )
+                            }
+                        />
 
                         {loading ? (
-                            <div className="text-center py-10 text-ink-soft font-bold tracking-widest uppercase">{t('list.loading')}</div>
-                        ) : agents.length === 0 ? (
-                            <div className="text-center py-16 bg-surface rounded-3xl border border-surface-border shadow-soft">
-                                <Bot className="w-16 h-16 text-ink-faint mx-auto mb-6" />
-                                <h3 className="text-xl font-bold text-ink mb-2">{t('empty.title')}</h3>
-                                <p className="text-ink-soft mb-6 font-medium">{t('empty.body')}</p>
-                                <div className="flex items-center justify-center gap-3">
-                                    <button onClick={openWizard} className="px-5 py-2.5 bg-brand-600 hover:bg-brand-500 text-white font-bold rounded-xl transition-all shadow-lg shadow-brand-500/30 flex items-center active:scale-95">
-                                        <Sparkles className="w-4 h-4 mr-2" /> {t('header.buildWithAi')}
-                                    </button>
-                                    <button onClick={openCreateForm} className="text-brand-600 font-bold hover:text-brand-700 transition-colors uppercase tracking-widest text-sm">
-                                        {t('empty.createManually')} &rarr;
-                                    </button>
-                                </div>
-                            </div>
-                        ) : (
-                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                                {agents.map(agent => (
-                                    <div key={agent.id} className="bg-surface border border-surface-border rounded-3xl shadow-soft p-6 hover:border-brand-500/50 hover:shadow-brand-500/10 transition-all group">
-                                        <div className="flex justify-between items-start mb-6">
-                                            <div className="w-14 h-14 bg-brand-500/10 text-brand-600 rounded-2xl flex items-center justify-center ring-1 ring-brand-500/20 shadow-lg shadow-brand-500/10">
-                                                <Bot className="w-7 h-7" />
+                            <ul aria-busy="true" aria-label={t('list.loading')} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                                {[0, 1, 2].map(i => (
+                                    <li key={i}>
+                                        <Card>
+                                            <div className="space-y-3 p-5">
+                                                <Skeleton className="w-32" />
+                                                <Skeleton className="w-16" />
+                                                <Skeleton className="w-full" />
+                                                <Skeleton className="w-3/4" />
                                             </div>
-                                            <div className="flex space-x-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                                                <button onClick={() => openEditWithAI(agent)} title={t('list.editWithAi')} className="p-2 text-ink-soft hover:text-brand-600 hover:bg-brand-500/10 rounded-xl transition-all bg-surface-muted border border-surface-border">
-                                                    <Sparkles className="w-4 h-4" />
-                                                </button>
-                                                <button onClick={() => openEditForm(agent)} title={t('list.editManually')} className="p-2 text-ink-soft hover:text-brand-600 hover:bg-brand-500/10 rounded-xl transition-all bg-surface-muted border border-surface-border">
-                                                    <Edit2 className="w-4 h-4" />
-                                                </button>
-                                                <button onClick={() => handleDelete(agent.id)} title={tc('actions.delete')} className="p-2 text-ink-soft hover:text-red-600 hover:bg-red-50 rounded-xl transition-all bg-surface-muted border border-surface-border">
-                                                    <Trash2 className="w-4 h-4" />
-                                                </button>
-                                            </div>
-                                        </div>
-                                        <div className="flex items-center space-x-3 mb-2">
-                                            <h3 className="text-xl font-bold text-ink tracking-tight">{agent.name}</h3>
-                                            {agent.status ? (
-                                                <span className="flex items-center text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 uppercase tracking-widest">
-                                                    <CheckCircle2 className="w-3 h-3 mr-1" /> {tc('status.active')}
-                                                </span>
-                                            ) : (
-                                                <span className="flex items-center text-[10px] font-bold text-ink-soft bg-surface-muted px-2.5 py-1 rounded-lg border border-surface-border uppercase tracking-widest">
-                                                    <XCircle className="w-3 h-3 mr-1" /> {t('list.inactive')}
-                                                </span>
-                                            )}
-                                        </div>
-                                        <p className="text-sm text-ink-soft line-clamp-2 font-medium leading-relaxed">
-                                            {agent.system_prompt}
-                                        </p>
-                                    </div>
-
+                                        </Card>
+                                    </li>
                                 ))}
-                            </div>
+                            </ul>
+                        ) : agents.length === 0 ? (
+                            <EmptyState
+                                framed
+                                action={
+                                    <Button variant="primary" onClick={openWizard}>
+                                        {t('empty.cta')}
+                                    </Button>
+                                }
+                                example={
+                                    <div className="space-y-4" aria-hidden>
+                                        <ChatBubble direction="in" sender={{ kind: 'contact', label: t('empty.exampleCustomer') }}>
+                                            {t('empty.exampleQuestion')}
+                                        </ChatBubble>
+                                        <ChatBubble direction="out" sender={{ kind: 'ai', agent: t('empty.exampleAgent') }}>
+                                            {t('empty.exampleReply')}
+                                        </ChatBubble>
+                                    </div>
+                                }
+                            >
+                                {t('empty.body')}
+                            </EmptyState>
+                        ) : (
+                            <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                                {agents.map(agent => {
+                                    const nameId = `agent-name-${agent.id}`;
+                                    return (
+                                        <li key={agent.id}>
+                                            <Card className="flex h-full flex-col">
+                                                <div className="flex flex-1 flex-col p-5">
+                                                    <div className="flex items-start gap-3">
+                                                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                                                            <h2 id={nameId} className="min-w-0 break-words text-lg font-semibold text-ink">
+                                                                {agent.name}
+                                                            </h2>
+                                                            <Badge tone={agent.status ? 'success' : 'neutral'}>
+                                                                {agent.status ? tc('status.active') : t('list.inactive')}
+                                                            </Badge>
+                                                        </div>
+                                                        <IconButton
+                                                            size="sm"
+                                                            className="-mr-2 -mt-1"
+                                                            aria-label={t('list.deleteAgent', { name: agent.name })}
+                                                            icon={<Trash2 />}
+                                                            onClick={() => handleDelete(agent)}
+                                                        />
+                                                    </div>
+                                                    <p className="mt-2 line-clamp-2 text-sm text-ink-soft">
+                                                        {agent.description || t('list.noDescription')}
+                                                    </p>
+                                                </div>
+                                                <div className="flex flex-wrap items-center gap-2 border-t px-5 py-3">
+                                                    <Button size="sm" leadingIcon={<Pen />} aria-describedby={nameId} onClick={() => openEditForm(agent)}>
+                                                        {tc('actions.edit')}
+                                                    </Button>
+                                                    <Button size="sm" variant="ghost" aria-describedby={nameId} onClick={() => openEditWithAI(agent)}>
+                                                        {t('list.editWithAi')}
+                                                    </Button>
+                                                </div>
+                                            </Card>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
                         )}
-                    </>
+                    </div>
                 ) : (
-                    // FORM VIEW
-                    <div className="max-w-3xl mx-auto">
-                        <div className="flex items-center justify-between mb-8">
-                            <h1 className="text-3xl font-bold text-ink flex items-center tracking-tight">
-                                <button onClick={() => setIsEditing(false)} className="mr-4 text-ink-soft hover:text-ink transition tracking-normal font-bold text-base flex items-center">
-                                    <span className="mr-2">&larr;</span> {tc('actions.back')}
-                                </button>
-                                {currentAgent ? t('form.editTitle') : t('form.createTitle')}
-                            </h1>
-                        </div>
+                    <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
+                        <PageHeader
+                            back={
+                                <Button variant="ghost" size="sm" leadingIcon={<ArrowLeft />} onClick={() => setIsEditing(false)}>
+                                    {tc('actions.back')}
+                                </Button>
+                            }
+                            title={currentAgent ? t('form.editTitle') : t('form.createTitle')}
+                            description={
+                                currentAgent ? t('form.editDescription', { name: currentAgent.name }) : t('form.createDescription')
+                            }
+                        />
 
                         {(suggestedIntegrations.length > 0 || suggestedChannelHint) && (
-                            <div className="mb-6 bg-brand-500/5 border border-brand-500/20 rounded-3xl p-6">
-                                <div className="flex items-start gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-brand-500/10 text-brand-600 flex items-center justify-center ring-1 ring-brand-500/20 shrink-0">
-                                        <Sparkles className="w-5 h-5" />
-                                    </div>
-                                    <div className="flex-1">
-                                        <h3 className="text-sm font-bold text-ink">{t('suggestions.title')}</h3>
-
-                                        {/* Only ever non-empty while INTEGRATIONS_ENABLED (see createAgentFromWizard). */}
-                                        {suggestedIntegrations.length > 0 && (
-                                            <>
-                                                <p className="text-xs text-ink-soft font-medium mt-0.5">
-                                                    {currentAgent
-                                                        ? t('suggestions.connectSecurely')
-                                                        : t('suggestions.saveFirst')}
-                                                </p>
-                                                <div className="flex flex-wrap gap-2 mt-4">
-                                                    {suggestedIntegrations.map(id => (
-                                                        <div key={id} className="flex items-center gap-1.5 bg-surface border border-surface-border rounded-xl pl-1.5 pr-1 py-1 shadow-soft">
-                                                            <button
-                                                                type="button"
-                                                                disabled={!currentAgent}
-                                                                onClick={() => openSuggestedIntegration(id)}
-                                                                className="flex items-center gap-2 px-2.5 py-1.5 text-xs font-bold text-ink hover:text-brand-600 disabled:text-ink-faint disabled:cursor-not-allowed transition-colors"
-                                                            >
-                                                                {id === 'HTTP_REQUEST'
-                                                                    ? <Globe className="w-4 h-4" />
-                                                                    : <BrandLogo providerId={id} className="w-4 h-4" />}
-                                                                {t('suggestions.connect', {
-                                                                    name: id === 'HTTP_REQUEST' ? t('suggestions.customApi') : INTEGRATION_LABELS[id] || id,
-                                                                })}
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => dismissSuggestion(id)}
-                                                                title={tc('actions.dismiss')}
-                                                                className="p-1 text-ink-faint hover:text-ink hover:bg-surface-muted rounded-lg transition-colors"
-                                                            >
-                                                                <X className="w-3.5 h-3.5" />
-                                                            </button>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            </>
-                                        )}
-
-                                        {suggestedChannelHint && (
-                                            <div className={cn('flex items-center gap-2 text-xs text-ink-soft font-medium', suggestedIntegrations.length > 0 ? 'mt-4' : 'mt-1.5')}>
-                                                <Info className="w-4 h-4 text-brand-600 shrink-0" />
-                                                <span>
-                                                    {t.rich('suggestions.channelHint', {
-                                                        channel: suggestedChannelHint,
-                                                        b: chunks => <span className="font-bold text-ink">{chunks}</span>,
-                                                        link: chunks => <a href="/channels" className="text-brand-600 font-bold hover:text-brand-700 underline underline-offset-2">{chunks}</a>,
-                                                    })}
-                                                </span>
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-                            </div>
+                            <Notice tone="info" title={t('suggestions.title')} className="mb-6">
+                                {/* Only ever non-empty while INTEGRATIONS_ENABLED (see createAgentFromWizard). */}
+                                {suggestedIntegrations.length > 0 && (
+                                    <>
+                                        <p>{currentAgent ? t('suggestions.connectSecurely') : t('suggestions.saveFirst')}</p>
+                                        <ul className="flex flex-wrap gap-2 pt-2">
+                                            {suggestedIntegrations.map(id => {
+                                                const label = id === 'HTTP_REQUEST' ? t('suggestions.customApi') : INTEGRATION_LABELS[id] || id;
+                                                return (
+                                                    <li key={id} className="flex items-center gap-1">
+                                                        <Button
+                                                            size="sm"
+                                                            disabled={!currentAgent}
+                                                            leadingIcon={id === 'HTTP_REQUEST' ? <Globe /> : <BrandLogo providerId={id} className="size-4" />}
+                                                            onClick={() => openSuggestedIntegration(id)}
+                                                        >
+                                                            {t('suggestions.connect', { name: label })}
+                                                        </Button>
+                                                        <IconButton
+                                                            size="sm"
+                                                            aria-label={t('suggestions.dismiss', { name: label })}
+                                                            icon={<X />}
+                                                            onClick={() => dismissSuggestion(id)}
+                                                        />
+                                                    </li>
+                                                );
+                                            })}
+                                        </ul>
+                                    </>
+                                )}
+                                {suggestedChannelHint && (
+                                    <p className={cn(suggestedIntegrations.length > 0 && 'pt-2')}>
+                                        {t.rich('suggestions.channelHint', {
+                                            channel: suggestedChannelHint,
+                                            b: chunks => <span className="font-semibold">{chunks}</span>,
+                                            link: chunks => <a href="/channels" className={linkClasses}>{chunks}</a>,
+                                        })}
+                                    </p>
+                                )}
+                            </Notice>
                         )}
 
                         <form onSubmit={handleSave} className="space-y-6">
-                            {/* Basic Info */}
-                            <div className="bg-surface border border-surface-border rounded-3xl shadow-soft p-8 space-y-6">
-                                <h2 className="text-xl font-bold text-ink border-b border-surface-border pb-4">{t('form.generalSettings')}</h2>
-                                
-                                <div className="grid grid-cols-2 gap-6">
-                                    <div className="col-span-2 sm:col-span-1">
-                                        <label className="block text-xs font-bold text-ink-soft mb-2 uppercase tracking-widest">{t('form.nameLabel')} <span className="text-brand-500">*</span></label>
-                                        <input
-                                            required
-                                            type="text"
-                                            value={name}
-                                            onChange={e => setName(e.target.value)}
-                                            placeholder={t('form.namePlaceholder')}
-                                            className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium placeholder:text-ink-faint transition-all"
+                            <Card>
+                                <CardHeader title={t('form.generalSettings')} />
+                                <CardBody className="space-y-4">
+                                    <Field label={t('form.nameLabel')} required>
+                                        <Input value={name} onChange={e => setName(e.target.value)} placeholder={t('form.namePlaceholder')} />
+                                    </Field>
+                                    <Field label={t('form.descriptionLabel')} labelSuffix={t('form.optional')} hint={t('form.descriptionHelp')}>
+                                        <Input
+                                            value={description}
+                                            onChange={e => setDescription(e.target.value)}
+                                            placeholder={t('form.descriptionPlaceholder')}
                                         />
-                                    </div>
-                                    <div className="col-span-2 sm:col-span-1 flex items-end pb-2">
-                                        <label className="flex items-center cursor-pointer group">
-                                            <input
-                                                type="checkbox"
-                                                checked={status}
-                                                onChange={e => setStatus(e.target.checked)}
-                                                className="w-5 h-5 text-brand-600 bg-surface-muted border-surface-border rounded focus:ring-brand-500 focus:ring-offset-white"
-                                            />
-                                            <span className="ml-3 text-sm font-bold text-ink-muted group-hover:text-ink transition-colors">{t('form.activeLabel')}</span>
-                                        </label>
-                                    </div>
-                                </div>
-
-                                <div>
-                                    <label className="block text-xs font-bold text-ink-soft mb-1 uppercase tracking-widest">{t('form.descriptionLabel')} <span className="text-brand-500/50">{t('form.descriptionHint')}</span></label>
-                                    <p className="text-xs text-brand-600/60 mb-3 font-medium">{t('form.descriptionHelp')}</p>
-                                    <input
-                                        type="text"
-                                        value={description}
-                                        onChange={e => setDescription(e.target.value)}
-                                        placeholder={t('form.descriptionPlaceholder')}
-                                        className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium placeholder:text-ink-faint transition-all"
+                                    </Field>
+                                    <Field label={t('form.instructionsLabel')} hint={t('form.instructionsHelp')}>
+                                        <ExpandableTextarea
+                                            title={t('form.instructionsLabel')}
+                                            value={systemPrompt}
+                                            onChange={e => setSystemPrompt(e.target.value)}
+                                            rows={6}
+                                            placeholder={t('form.instructionsPlaceholder')}
+                                        />
+                                    </Field>
+                                    <Checkbox
+                                        checked={status}
+                                        onChange={e => setStatus(e.target.checked)}
+                                        label={t('form.activeLabel')}
+                                        description={t('form.activeHint')}
                                     />
-                                </div>
+                                </CardBody>
+                            </Card>
 
-                                <div>
-                                    <label className="block text-xs font-bold text-ink-soft mb-1 uppercase tracking-widest">{t('form.instructionsLabel')}</label>
-                                    <p className="text-xs text-brand-600/60 mb-3 font-medium">{t('form.instructionsHelp')}</p>
-                                    <ExpandableTextarea
-                                        title={t('form.instructionsLabel')}
-                                        value={systemPrompt}
-                                        onChange={e => setSystemPrompt(e.target.value)}
-                                        rows={4}
-                                        placeholder={t('form.instructionsPlaceholder')}
-                                        className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none resize-none text-ink font-medium placeholder:text-ink-faint transition-all custom-scrollbar"
-                                    />
-                                </div>
-                            </div>
+                            <Card>
+                                <CardHeader title={t('knowledge.title')} description={t('knowledge.description')} />
+                                <CardBody>
+                                    <Field label={t('knowledge.factsLabel')} hint={t('knowledge.factsHelp')}>
+                                        <ExpandableTextarea
+                                            title={t('knowledge.factsLabel')}
+                                            value={knowledgeBase}
+                                            onChange={e => setKnowledgeBase(e.target.value)}
+                                            rows={5}
+                                            placeholder={t('knowledge.factsPlaceholder')}
+                                        />
+                                    </Field>
+                                </CardBody>
+                            </Card>
 
-                            {/* Knowledge Base */}
-                            <div className="bg-surface border border-surface-border rounded-3xl shadow-soft p-8 space-y-8">
-                                <div className="border-b border-surface-border pb-4 flex justify-between items-center">
-                                    <h2 className="text-xl font-bold text-ink">{t('knowledge.title')}</h2>
-                                    <p className="text-[10px] text-brand-600 font-bold bg-brand-500/10 border border-brand-500/20 px-3 py-1.5 rounded-lg uppercase tracking-widest shadow-inner shadow-brand-500/30">{t('knowledge.badge')}</p>
-                                </div>
-
-                                <div>
-                                    <label className="block text-xs font-bold text-ink-soft mb-1 uppercase tracking-widest">{t('knowledge.factsLabel')}</label>
-                                    <p className="text-xs text-brand-600/60 mb-3 font-medium">{t('knowledge.factsHelp')}</p>
-                                    <ExpandableTextarea
-                                        title={t('knowledge.title')}
-                                        value={knowledgeBase}
-                                        onChange={e => setKnowledgeBase(e.target.value)}
-                                        rows={5}
-                                        placeholder={t('knowledge.factsPlaceholder')}
-                                        className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none resize-none text-ink font-medium placeholder:text-ink-faint transition-all custom-scrollbar"
-                                    />
-                                </div>
-
-                                <div className="space-y-5 pt-4">
-                                    <div className="flex justify-between items-center">
-                                        <div>
-                                            <h3 className="text-sm font-bold text-ink uppercase tracking-wider">{t('documents.title')}</h3>
-                                            <p className="text-xs text-ink-soft font-medium mt-1">{t('documents.help')}</p>
-                                        </div>
-                                        {currentAgent ? (
-                                            <button
-                                                type="button"
-                                                onClick={() => setIsUploadModalOpen(true)}
-                                                className="px-4 py-2 bg-brand-500/10 text-brand-600 hover:bg-brand-500/20 hover:text-ink border border-brand-500/20 text-xs font-bold rounded-xl transition-all flex items-center shadow-lg shadow-brand-500/5 active:scale-95"
-                                            >
-                                                <Upload className="w-4 h-4 mr-2" />
+                            <Card className="overflow-hidden">
+                                <CardHeader
+                                    className={stackOnPhone}
+                                    title={t('documents.title')}
+                                    description={t('documents.help')}
+                                    actions={
+                                        currentAgent ? (
+                                            <Button size="sm" leadingIcon={<Upload />} onClick={() => setIsUploadModalOpen(true)}>
                                                 {t('documents.add')}
-                                            </button>
+                                            </Button>
                                         ) : (
-                                            <label className="px-4 py-2 bg-brand-500/10 text-brand-600 hover:bg-brand-500/20 hover:text-ink border border-brand-500/20 text-xs font-bold rounded-xl transition-all flex items-center shadow-lg shadow-brand-500/5 active:scale-95 cursor-pointer">
-                                                <Upload className="w-4 h-4 mr-2" />
+                                            <FileButton size="sm" multiple accept={DOC_ACCEPT_PENDING} leadingIcon={<Upload />} onFiles={addPendingFiles}>
                                                 {t('documents.add')}
-                                                <input
-                                                    type="file"
-                                                    multiple
-                                                    accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.md,.csv"
-                                                    className="hidden"
-                                                    onChange={e => { addPendingFiles(e.target.files); e.target.value = ''; }}
-                                                />
-                                            </label>
-                                        )}
-                                    </div>
-
-                                    {!currentAgent ? (
-                                        pendingAttachments.filter(a => a.kind === 'document').length === 0 ? (
-                                            <div className="p-10 border-2 border-dashed border-surface-border rounded-2xl text-center bg-surface-muted/50 hover:border-brand-500/30 transition-colors">
-                                                <FileText className="w-10 h-10 text-ink-faint mx-auto mb-3" />
-                                                <p className="text-sm text-ink-soft font-bold tracking-wide">{t('documents.emptyPending')}</p>
-                                                <p className="text-xs text-ink-faint mt-1 font-medium">{t('documents.emptyPendingHelp')}</p>
-                                            </div>
-                                        ) : (
-                                            <div className="space-y-3">
-                                                {pendingAttachments.filter(a => a.kind === 'document').map(att => (
-                                                    <div key={att.id} className="p-4 border border-surface-border rounded-2xl flex items-center justify-between bg-surface-muted group">
-                                                        <div className="flex items-center space-x-4 overflow-hidden">
-                                                            <div className="w-11 h-11 bg-brand-500/10 text-brand-600 rounded-xl flex items-center justify-center flex-shrink-0 ring-1 ring-brand-500/20">
-                                                                <FileText className="w-5 h-5" />
-                                                            </div>
-                                                            <div className="overflow-hidden">
-                                                                <h4 className="text-sm font-bold text-ink truncate">{att.file.name}</h4>
-                                                                <span className="text-[10px] text-amber-600 font-bold uppercase tracking-widest">{t('documents.uploadsOnSave')}</span>
-                                                            </div>
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => removePendingAttachment(att.id)}
-                                                            className="p-3 text-ink-soft hover:text-red-600 hover:bg-red-50 rounded-xl opacity-0 group-hover:opacity-100 transition-all"
-                                                        >
-                                                            <Trash2 className="w-5 h-5" />
-                                                        </button>
-                                                    </div>
-                                                ))}
-                                            </div>
+                                            </FileButton>
                                         )
-                                    ) : documents.length === 0 ? (
-                                        <div className="p-10 border-2 border-dashed border-surface-border rounded-2xl text-center bg-surface-muted/50 hover:border-brand-500/30 transition-colors">
-                                            <FileText className="w-10 h-10 text-ink-faint mx-auto mb-3" />
-                                            <p className="text-sm text-ink-soft font-bold tracking-wide">{t('documents.empty')}</p>
-                                        </div>
+                                    }
+                                />
+                                {!currentAgent ? (
+                                    pendingDocs.length === 0 ? (
+                                        <EmptyState>{t('documents.emptyPending')}</EmptyState>
                                     ) : (
-                                        <div className="space-y-4">
-                                            {documents.map(doc => (
-                                                <div key={doc.id} className="p-5 border border-surface-border rounded-2xl flex items-center justify-between hover:border-brand-500/50 hover:shadow-lg hover:shadow-brand-500/10 transition-all bg-surface-muted group">
-                                                    <div className="flex items-center space-x-4 overflow-hidden">
-                                                        <div className="w-12 h-12 bg-brand-500/10 text-brand-600 rounded-xl flex items-center justify-center flex-shrink-0 ring-1 ring-brand-500/20 shadow-inner">
-                                                            <FileText className="w-6 h-6" />
-                                                        </div>
-                                                        <div className="overflow-hidden">
-                                                            <h4 className="text-base font-bold text-ink truncate mb-1">{doc.title}</h4>
-                                                            <div className="flex items-center space-x-3">
-                                                                <span className="text-[10px] text-ink-soft font-bold uppercase tracking-widest">{doc.purpose || t('documents.generalPurpose')}</span>
-                                                                <span className="text-[10px] text-ink-faint">•</span>
-                                                                {doc.status === 'PROCESSING' ? (
-                                                                    <span className="flex items-center text-[10px] font-bold text-amber-600 tracking-widest uppercase">
-                                                                        <Loader2 className="w-3 h-3 mr-1.5 animate-spin" />
-                                                                        {t('documents.analyzing', { progress: doc.progress || 0 })}
-                                                                    </span>
-                                                                ) : doc.status === 'FAILED' ? (
-                                                                    <span className="flex items-center text-[10px] font-bold text-red-600 tracking-widest uppercase">
-                                                                        <XCircle className="w-3 h-3 mr-1.5" />
-                                                                        {t('documents.failed')}
-                                                                    </span>
-                                                                ) : (
-                                                                    <span className="flex items-center text-[10px] font-bold text-emerald-700 tracking-widest uppercase">
-                                                                        <CheckCircle2 className="w-3 h-3 mr-1.5" />
-                                                                        {t('documents.ready')}
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleDeleteDocument(doc.id)}
-                                                        className="p-3 text-ink-soft hover:text-red-600 hover:bg-red-50 rounded-xl opacity-0 group-hover:opacity-100 transition-all"
-                                                    >
-                                                        <Trash2 className="w-5 h-5" />
-                                                    </button>
-                                                </div>
+                                        <ul className="mt-4 divide-y border-t">
+                                            {pendingDocs.map(att => (
+                                                <li key={att.id}>
+                                                    <ListRow
+                                                        leading={<FileText aria-hidden className="size-4 shrink-0 text-ink-soft" />}
+                                                        title={att.file.name}
+                                                        description={t('documents.uploadsOnSave')}
+                                                        trailing={
+                                                            <IconButton
+                                                                size="sm"
+                                                                aria-label={t('documents.remove', { name: att.file.name })}
+                                                                icon={<X />}
+                                                                onClick={() => removePendingAttachment(att.id)}
+                                                            />
+                                                        }
+                                                    />
+                                                </li>
                                             ))}
-                                        </div>
-                                    )}
-                                </div>
-
-                                {/* Images — agent can send these in WhatsApp replies when caption matches */}
-                                <div className="space-y-5 pt-4">
-                                    <div className="flex justify-between items-center">
-                                        <div>
-                                            <h3 className="text-sm font-bold text-ink uppercase tracking-wider">{t('images.title')}</h3>
-                                            <p className="text-xs text-ink-soft font-medium mt-1">{t('images.help')}</p>
-                                        </div>
-                                        {currentAgent ? (
-                                            <button
-                                                type="button"
-                                                onClick={() => setIsImageModalOpen(true)}
-                                                className="px-4 py-2 bg-brand-500/10 text-brand-600 hover:bg-brand-500/20 hover:text-ink border border-brand-500/20 text-xs font-bold rounded-xl transition-all flex items-center shadow-lg shadow-brand-500/5 active:scale-95"
-                                            >
-                                                <Upload className="w-4 h-4 mr-2" />
-                                                {t('images.add')}
-                                            </button>
-                                        ) : (
-                                            <label className="px-4 py-2 bg-brand-500/10 text-brand-600 hover:bg-brand-500/20 hover:text-ink border border-brand-500/20 text-xs font-bold rounded-xl transition-all flex items-center shadow-lg shadow-brand-500/5 active:scale-95 cursor-pointer">
-                                                <Upload className="w-4 h-4 mr-2" />
-                                                {t('images.add')}
-                                                <input
-                                                    type="file"
-                                                    multiple
-                                                    accept="image/*"
-                                                    className="hidden"
-                                                    onChange={e => { addPendingFiles(e.target.files); e.target.value = ''; }}
+                                        </ul>
+                                    )
+                                ) : documents.length === 0 ? (
+                                    <EmptyState>{t('documents.empty')}</EmptyState>
+                                ) : (
+                                    <ul className="mt-4 divide-y border-t">
+                                        {documents.map(doc => (
+                                            <li key={doc.id}>
+                                                <ListRow
+                                                    leading={<FileText aria-hidden className="size-4 shrink-0 text-ink-soft" />}
+                                                    title={doc.title}
+                                                    description={docStatus(doc)}
+                                                    trailing={
+                                                        <IconButton
+                                                            size="sm"
+                                                            aria-label={t('documents.delete', { name: doc.title })}
+                                                            icon={<Trash2 />}
+                                                            onClick={() => handleDeleteDocument(doc)}
+                                                        />
+                                                    }
                                                 />
-                                            </label>
-                                        )}
-                                    </div>
+                                                {/* ListRow's description is one truncated line, so the fix for a
+                                                    failed file (and the purpose) gets its own wrapping line,
+                                                    inset to the text column (16px icon + 12px gap + 16px padding). */}
+                                                <p
+                                                    className={`-mt-2 break-words pb-3 pl-11 pr-4 text-sm ${
+                                                        doc.status === 'FAILED' ? 'text-ink' : 'text-ink-soft'
+                                                    }`}
+                                                >
+                                                    {doc.status === 'FAILED'
+                                                        ? t('documents.failedHint')
+                                                        : doc.purpose || t('documents.generalPurpose')}
+                                                </p>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </Card>
 
-                                    {!currentAgent ? (
-                                        pendingAttachments.filter(a => a.kind === 'image').length === 0 ? (
-                                            <div className="p-10 border-2 border-dashed border-surface-border rounded-2xl text-center bg-surface-muted/50 hover:border-brand-500/30 transition-colors">
-                                                <ImageIcon className="w-10 h-10 text-ink-faint mx-auto mb-3" />
-                                                <p className="text-sm text-ink-soft font-bold tracking-wide">{t('images.emptyPending')}</p>
-                                                <p className="text-xs text-ink-faint mt-1 font-medium">{t('images.emptyPendingHelp')}</p>
-                                            </div>
+                            <Card className="overflow-hidden">
+                                <CardHeader
+                                    className={stackOnPhone}
+                                    title={t('images.title')}
+                                    description={t('images.help')}
+                                    actions={
+                                        currentAgent ? (
+                                            <Button size="sm" leadingIcon={<Upload />} onClick={() => setIsImageModalOpen(true)}>
+                                                {t('images.add')}
+                                            </Button>
                                         ) : (
-                                            <div className="space-y-3">
-                                                {pendingAttachments.filter(a => a.kind === 'image').map(att => (
-                                                    <div key={att.id} className="p-4 border border-surface-border rounded-2xl flex items-center gap-4 bg-surface-muted group">
-                                                        <div className="w-14 h-14 rounded-xl overflow-hidden bg-ink/5 flex-shrink-0">
-                                                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                                                            <img src={URL.createObjectURL(att.file)} alt={att.file.name} className="w-full h-full object-cover" />
+                                            <FileButton size="sm" multiple accept={IMAGE_ACCEPT} leadingIcon={<Upload />} onFiles={addPendingFiles}>
+                                                {t('images.add')}
+                                            </FileButton>
+                                        )
+                                    }
+                                />
+                                {!currentAgent ? (
+                                    pendingImages.length === 0 ? (
+                                        <EmptyState>{t('images.emptyPending')}</EmptyState>
+                                    ) : (
+                                        <ul className="mt-4 divide-y border-t">
+                                            {pendingImages.map(att => (
+                                                <li key={att.id} className="flex items-start gap-3 px-4 py-3">
+                                                    <FileThumb file={att.file} />
+                                                    <div className="min-w-0 flex-1 space-y-3">
+                                                        <div className="min-w-0">
+                                                            <p className="truncate text-sm font-medium text-ink">{att.file.name}</p>
+                                                            <p className="truncate text-sm text-ink-soft">{t('documents.uploadsOnSave')}</p>
                                                         </div>
-                                                        <div className="flex-1 overflow-hidden">
-                                                            <input
-                                                                type="text"
+                                                        <Field label={t('images.captionLabel')}>
+                                                            <Input
+                                                                size="sm"
                                                                 value={att.caption}
                                                                 onChange={e => setPendingCaption(att.id, e.target.value)}
-                                                                placeholder={t('images.captionPlaceholder')}
-                                                                className="w-full px-3 py-2 bg-surface border border-surface-border rounded-lg text-sm focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none"
+                                                                // Several rows share the visible label, so the name adds the file.
+                                                                aria-label={t('images.captionFor', { name: att.file.name })}
+                                                                placeholder={t('images.modal.captionPlaceholder')}
                                                             />
-                                                            <span className="text-[10px] text-amber-600 font-bold uppercase tracking-widest">{t('documents.uploadsOnSave')}</span>
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => removePendingAttachment(att.id)}
-                                                            className="p-2 text-ink-soft hover:text-red-600 hover:bg-red-50 rounded-xl opacity-0 group-hover:opacity-100 transition-all flex-shrink-0"
-                                                        >
-                                                            <Trash2 className="w-4 h-4" />
-                                                        </button>
+                                                        </Field>
                                                     </div>
-                                                ))}
-                                            </div>
-                                        )
-                                    ) : images.length === 0 ? (
-                                        <div className="p-10 border-2 border-dashed border-surface-border rounded-2xl text-center bg-surface-muted/50 hover:border-brand-500/30 transition-colors">
-                                            <ImageIcon className="w-10 h-10 text-ink-faint mx-auto mb-3" />
-                                            <p className="text-sm text-ink-soft font-bold tracking-wide">{t('images.empty')}</p>
-                                        </div>
-                                    ) : (
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                                    <IconButton
+                                                        size="sm"
+                                                        aria-label={t('documents.remove', { name: att.file.name })}
+                                                        icon={<X />}
+                                                        onClick={() => removePendingAttachment(att.id)}
+                                                    />
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )
+                                ) : images.length === 0 ? (
+                                    <EmptyState>{t('images.empty')}</EmptyState>
+                                ) : (
+                                    <CardBody>
+                                        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                                             {images.map(img => (
-                                                <div key={img.id} className="border border-surface-border rounded-2xl overflow-hidden bg-surface-muted hover:border-brand-500/50 hover:shadow-lg hover:shadow-brand-500/10 transition-all group flex flex-col">
-                                                    <div className="aspect-video bg-ink/5 overflow-hidden">
-                                                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                                                        <img
-                                                            src={imageUrl(img.file_path)}
-                                                            alt={img.caption}
-                                                            className="w-full h-full object-cover"
-                                                            loading="lazy"
+                                                <li key={img.id} className="flex flex-col overflow-hidden rounded-card border bg-surface">
+                                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                    <img
+                                                        src={imageUrl(img.file_path)}
+                                                        alt={img.caption}
+                                                        loading="lazy"
+                                                        className="aspect-square w-full border-b object-cover"
+                                                    />
+                                                    <div className="flex flex-1 items-start justify-between gap-1 p-2">
+                                                        <p className="line-clamp-2 min-w-0 text-xs text-ink-soft">{img.caption}</p>
+                                                        <IconButton
+                                                            size="sm"
+                                                            className="-mr-1 -mt-1"
+                                                            aria-label={t('images.delete', { name: img.caption })}
+                                                            icon={<Trash2 />}
+                                                            onClick={() => handleDeleteImage(img)}
                                                         />
                                                     </div>
-                                                    <div className="p-4 flex items-start justify-between gap-3">
-                                                        <p className="text-sm text-ink font-medium leading-snug flex-1">{img.caption}</p>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleDeleteImage(img.id)}
-                                                            className="p-2 text-ink-soft hover:text-red-600 hover:bg-red-50 rounded-xl opacity-0 group-hover:opacity-100 transition-all flex-shrink-0"
-                                                            title={t('images.delete')}
-                                                        >
-                                                            <Trash2 className="w-4 h-4" />
-                                                        </button>
-                                                    </div>
-                                                </div>
+                                                </li>
                                             ))}
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-
-                            {/* Integrations — HTTP Request Tools */}
-                            <div className="bg-surface border border-surface-border rounded-3xl shadow-soft p-8 space-y-6">
-                                <div className="flex items-center justify-between border-b border-surface-border pb-4">
-                                    <h2 className="text-xl font-bold text-ink">{t('tools.title')}</h2>
-                                    {/* While integrations are off, adding new tools is paused.
-                                        Tools an agent already has stay listed and keep working. */}
-                                    {INTEGRATIONS_ENABLED ? (
-                                        <button type="button" onClick={openProviderGallery} className="px-4 py-2 bg-brand-600 hover:bg-brand-500 text-white text-xs font-bold rounded-xl transition-all active:scale-95 flex items-center">
-                                            <Plus className="w-4 h-4 mr-1" /> {t('tools.add')}
-                                        </button>
-                                    ) : (
-                                        <span className="px-3 py-1.5 bg-surface-muted border border-surface-border text-ink-soft text-xs font-bold rounded-xl">
-                                            {tc('status.comingSoon')}
-                                        </span>
-                                    )}
-                                </div>
-                                <p className="text-sm text-ink-soft font-medium">
-                                    {INTEGRATIONS_ENABLED ? t('tools.help') : t('tools.helpComingSoon')}
-                                </p>
-
-                                {integrations.length === 0 ? (
-                                    <div className="text-center py-8 text-ink-soft">
-                                        <Globe className="w-12 h-12 mx-auto mb-3 opacity-30" />
-                                        <p className="font-medium">{INTEGRATIONS_ENABLED ? t('tools.empty') : t('tools.emptyComingSoon')}</p>
-                                        <p className="text-xs mt-1">
-                                            {INTEGRATIONS_ENABLED ? t('tools.emptyHelp') : t('tools.emptyHelpComingSoon')}
-                                        </p>
-                                    </div>
-                                ) : (
-                                    <div className="space-y-3">
-                                        {integrations.map(integ => {
-                                            const provider = PROVIDER_BY_ID[integ.type];
-                                            const isHttp = integ.type === 'HTTP_REQUEST' || !provider;
-                                            const subtitle = provider
-                                                ? `${provider.name} · ${integ.config?.method || 'GET'}`
-                                                : `${integ.config?.method || 'GET'} ${integ.config?.url || ''}`;
-                                            return (
-                                                <div key={integ.id} className="p-4 border border-surface-border rounded-2xl bg-surface-muted flex items-center justify-between hover:border-surface-border transition-colors">
-                                                    <div className="flex items-center min-w-0">
-                                                        <div className="w-10 h-10 rounded-xl bg-white ring-1 ring-surface-border flex items-center justify-center mr-4 flex-shrink-0">
-                                                            {isHttp ? <Globe className="w-5 h-5 text-brand-600" /> : <BrandLogo providerId={integ.type} className="w-5 h-5" />}
-                                                        </div>
-                                                        <div className="min-w-0">
-                                                            <h4 className="font-bold text-ink text-sm truncate">{integ.name}</h4>
-                                                            <p className="text-[10px] text-ink-soft font-medium truncate">
-                                                                <span className="font-mono text-brand-600">{integ.tool_name}</span>
-                                                                <span className="mx-1">·</span>
-                                                                {subtitle}
-                                                            </p>
-                                                        </div>
-                                                    </div>
-                                                    <div className="flex items-center gap-1 flex-shrink-0">
-                                                        {provider?.docsUrl && (
-                                                            <a
-                                                                href={provider.docsUrl}
-                                                                target="_blank"
-                                                                rel="noreferrer noopener"
-                                                                title={t('tools.docsTitle', { name: provider.name })}
-                                                                className="p-2 text-ink-soft hover:text-brand-600 hover:bg-brand-500/10 rounded-lg transition-colors"
-                                                            >
-                                                                <BookOpen className="w-4 h-4" />
-                                                            </a>
-                                                        )}
-                                                        <button type="button" onClick={() => handleDeleteIntegration(integ.id)} className="p-2 text-ink-soft hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors">
-                                                            <Trash2 className="w-4 h-4" />
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
+                                        </ul>
+                                    </CardBody>
                                 )}
-                            </div>
+                            </Card>
 
-                            {/* Submit */}
-                            <div className="flex justify-end pt-6 pb-12">
-                                <button
-                                    type="button"
-                                    onClick={() => setIsEditing(false)}
-                                    className="px-8 py-3.5 mr-4 text-ink-soft font-bold hover:text-ink hover:bg-surface-muted rounded-xl transition-all"
-                                >
-                                    {tc('actions.cancel')}
-                                </button>
-                                <button
-                                    type="submit"
-                                    className="px-8 py-3.5 bg-brand-600 hover:bg-brand-500 text-white font-bold rounded-xl shadow-lg shadow-brand-500/30 transition-all active:scale-95"
-                                >
-                                    {t('form.save')}
-                                </button>
+                            {/* Integrations are switched off for now: new ones can't be added, so
+                                they get one muted line. Integrations an agent already has stay
+                                listed and keep working. */}
+                            {INTEGRATIONS_ENABLED || integrations.length > 0 ? (
+                                <Card className="overflow-hidden">
+                                    <CardHeader
+                                        className={stackOnPhone}
+                                        title={t('tools.title')}
+                                        description={INTEGRATIONS_ENABLED ? t('tools.help') : t('tools.helpPaused')}
+                                        actions={
+                                            INTEGRATIONS_ENABLED ? (
+                                                <Button size="sm" leadingIcon={<Plus />} onClick={openProviderGallery}>
+                                                    {t('tools.add')}
+                                                </Button>
+                                            ) : undefined
+                                        }
+                                    />
+                                    {integrations.length === 0 ? (
+                                        <EmptyState>{t('tools.empty')}</EmptyState>
+                                    ) : (
+                                        <ul className="mt-4 divide-y border-t">
+                                            {integrations.map(integ => {
+                                                const provider = PROVIDER_BY_ID[integ.type];
+                                                const isHttp = integ.type === 'HTTP_REQUEST' || !provider;
+                                                // A service says what it does; a custom API is identified by the
+                                                // address the owner entered for it.
+                                                const subtitle = provider
+                                                    ? providerDescription(provider)
+                                                    : `${integ.config?.method || 'GET'} ${integ.config?.url || ''}`;
+                                                return (
+                                                    <li key={integ.id}>
+                                                        <ListRow
+                                                            leading={
+                                                                isHttp
+                                                                    ? <Globe aria-hidden className="size-4 shrink-0 text-ink-soft" />
+                                                                    : <BrandLogo providerId={integ.type} className="size-4 shrink-0" />
+                                                            }
+                                                            title={integ.name}
+                                                            description={subtitle}
+                                                            trailing={
+                                                                <>
+                                                                    {provider?.docsUrl && (
+                                                                        <a
+                                                                            href={provider.docsUrl}
+                                                                            target="_blank"
+                                                                            rel="noreferrer noopener"
+                                                                            aria-label={t('tools.docs', { name: provider.name })}
+                                                                            title={t('tools.docs', { name: provider.name })}
+                                                                            className={buttonClasses({ variant: 'ghost', size: 'sm', iconOnly: true })}
+                                                                        >
+                                                                            <ExternalLink aria-hidden />
+                                                                        </a>
+                                                                    )}
+                                                                    <IconButton
+                                                                        size="sm"
+                                                                        aria-label={t('tools.delete', { name: integ.name })}
+                                                                        icon={<Trash2 />}
+                                                                        onClick={() => handleDeleteIntegration(integ)}
+                                                                    />
+                                                                </>
+                                                            }
+                                                        />
+                                                    </li>
+                                                );
+                                            })}
+                                        </ul>
+                                    )}
+                                </Card>
+                            ) : (
+                                <p className="text-sm text-ink-soft">{t('tools.comingSoon')}</p>
+                            )}
+
+                            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                                <Button onClick={() => setIsEditing(false)}>{tc('actions.cancel')}</Button>
+                                <Button variant="primary" type="submit" loading={saving}>
+                                    {saving ? t('form.saving') : t('form.save')}
+                                </Button>
                             </div>
                         </form>
                     </div>
                 )}
-            </div>
+            </main>
 
-            {/* UPLOAD MODAL */}
-            {isUploadModalOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/60 backdrop-blur-md animate-in fade-in duration-200">
-                    <div className="bg-surface border border-surface-border rounded-3xl shadow-soft w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
-                        <div className="px-8 py-6 border-b border-surface-border flex justify-between items-center bg-surface-muted/50">
-                            <h3 className="text-xl font-bold text-ink tracking-tight">{t('upload.title')}</h3>
-                            <button onClick={() => setIsUploadModalOpen(false)} className="p-2 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-colors">
-                                <X className="w-5 h-5" />
-                            </button>
-                        </div>
-                        <form onSubmit={uploadMode === 'url' ? handleAddWebsite : handleUpload} className="p-8 space-y-6">
-                            <div className="flex gap-2 p-1 bg-surface-muted rounded-xl">
-                                <button type="button" onClick={() => setUploadMode('file')} className={`flex-1 py-2 rounded-lg text-sm font-bold transition-all ${uploadMode === 'file' ? 'bg-surface text-ink shadow-soft' : 'text-ink-soft hover:text-ink'}`}>
-                                    <Upload className="w-4 h-4 inline mr-1.5 -mt-0.5" />{t('upload.modeFile')}
-                                </button>
-                                <button type="button" onClick={() => setUploadMode('url')} className={`flex-1 py-2 rounded-lg text-sm font-bold transition-all ${uploadMode === 'url' ? 'bg-surface text-ink shadow-soft' : 'text-ink-soft hover:text-ink'}`}>
-                                    <Globe className="w-4 h-4 inline mr-1.5 -mt-0.5" />{t('upload.modeWebsite')}
-                                </button>
-                            </div>
-                            <div>
-                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">
-                                    {uploadMode === 'url' ? t('upload.titleOptional') : t('upload.titleLabel')} {uploadMode === 'file' && <span className="text-brand-500">*</span>}
-                                </label>
-                                <input
-                                    required={uploadMode === 'file'}
-                                    type="text"
-                                    value={uploadTitle}
-                                    onChange={e => setUploadTitle(e.target.value)}
-                                    placeholder={t('upload.titlePlaceholder')}
-                                    className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium placeholder:text-ink-faint transition-all"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">{t('upload.purposeLabel')}</label>
-                                <input
-                                    type="text"
-                                    value={uploadPurpose}
-                                    onChange={e => setUploadPurpose(e.target.value)}
-                                    placeholder={t('upload.purposePlaceholder')}
-                                    className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium placeholder:text-ink-faint transition-all"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">{t('upload.descriptionLabel')}</label>
-                                <textarea
-                                    value={uploadDescription}
-                                    onChange={e => setUploadDescription(e.target.value)}
-                                    rows={3}
-                                    placeholder={t('upload.descriptionPlaceholder')}
-                                    className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium placeholder:text-ink-faint transition-all resize-none custom-scrollbar"
-                                />
-                            </div>
-                            
-                            {uploadMode === 'url' ? (
-                                <div className="pt-2">
-                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-3">{t('upload.urlLabel')} <span className="text-brand-500">*</span></label>
-                                    <input
-                                        type="url"
-                                        value={uploadUrl}
-                                        onChange={e => setUploadUrl(e.target.value)}
-                                        placeholder={t('upload.urlPlaceholder')}
-                                        className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium placeholder:text-ink-faint transition-all"
-                                    />
-                                    <p className="text-[11px] text-ink-soft mt-2">{t('upload.urlHelp')}</p>
-                                </div>
-                            ) : (
-                            <div className="pt-2">
-                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-3">{t('upload.fileLabel')} <span className="text-brand-500">*</span></label>
-                                <div className="border-2 border-dashed border-surface-border rounded-2xl p-10 text-center hover:border-brand-500/50 hover:bg-brand-500/5 transition-all cursor-pointer group relative bg-surface-muted">
-                                    <input
-                                        type="file"
-                                        required
-                                        onChange={e => setUploadFile(e.target.files?.[0] || null)}
-                                        className="absolute inset-0 opacity-0 cursor-pointer z-10"
-                                        accept=".pdf,.docx,.txt,.pptx"
-                                    />
-                                    {uploadFile ? (
-                                        <div className="flex flex-col items-center">
-                                            <div className="w-12 h-12 bg-emerald-50 text-emerald-700 rounded-xl flex items-center justify-center mb-3 ring-1 ring-emerald-500/20">
-                                                <CheckCircle2 className="w-6 h-6" />
-                                            </div>
-                                            <p className="text-base font-bold text-ink truncate max-w-[200px] tracking-wide mb-1">{uploadFile.name}</p>
-                                            <p className="text-[10px] text-brand-600 font-bold tracking-widest uppercase">{formatKb(uploadFile.size)}</p>
-                                        </div>
-                                    ) : (
-                                        <div className="flex flex-col items-center">
-                                            <div className="w-12 h-12 bg-surface-muted text-ink-soft rounded-xl flex items-center justify-center mb-3 group-hover:text-brand-600 group-hover:bg-brand-500/10 transition-colors">
-                                                <Upload className="w-6 h-6" />
-                                            </div>
-                                            <p className="text-sm font-bold text-ink tracking-wide">{t('upload.dropHint')}</p>
-                                            <p className="text-[10px] text-ink-soft font-bold uppercase tracking-widest mt-2">{t('upload.maxSize')}</p>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                            )}
+            {/* Dialogs live outside the agent <form>: React events bubble through
+                portals, so a submit inside a dialog must not reach handleSave. */}
 
-                            <div className="pt-6 flex space-x-4">
-                                <button
-                                    type="button"
-                                    onClick={() => setIsUploadModalOpen(false)}
-                                    className="flex-1 px-5 py-3.5 text-sm font-bold text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-all"
-                                >
-                                    {tc('actions.cancel')}
-                                </button>
-                                <button
-                                    disabled={isUploading || (uploadMode === 'file' ? !uploadFile : !uploadUrl.trim())}
-                                    type="submit"
-                                    className="flex-1 px-5 py-3.5 bg-brand-600 hover:bg-brand-500 disabled:bg-surface-sunken disabled:text-ink-soft text-white text-sm font-bold rounded-xl shadow-lg shadow-brand-500/30 disabled:shadow-none transition-all flex items-center justify-center active:scale-95"
-                                >
-                                    {isUploading ? (
-                                        <>
-                                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                            {t('upload.uploading')}
-                                        </>
-                                    ) : t('upload.start')}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-            )}
+            {/* ADD DOCUMENT */}
+            <Modal
+                open={isUploadModalOpen}
+                onClose={() => setIsUploadModalOpen(false)}
+                dismissible={!isUploading}
+                title={t('upload.title')}
+                description={t('upload.description')}
+                footer={
+                    <>
+                        <Button onClick={() => setIsUploadModalOpen(false)} disabled={isUploading}>
+                            {tc('actions.cancel')}
+                        </Button>
+                        <Button
+                            variant="primary"
+                            type="submit"
+                            form="agent-upload-form"
+                            loading={isUploading}
+                            disabled={!isUploading && (uploadMode === 'file' ? !uploadFile : !uploadUrl.trim())}
+                        >
+                            {isUploading
+                                ? uploadMode === 'url' ? t('upload.adding') : t('upload.uploading')
+                                : uploadMode === 'url' ? t('upload.submitWebsite') : t('upload.submitFile')}
+                        </Button>
+                    </>
+                }
+            >
+                <form id="agent-upload-form" onSubmit={uploadMode === 'url' ? handleAddWebsite : handleUpload} className="space-y-4">
+                    <SegmentedControl
+                        aria-label={t('upload.modeLabel')}
+                        value={uploadMode}
+                        onValueChange={setUploadMode}
+                        options={[
+                            { value: 'file', label: <OptionLabel icon={<FileText />}>{t('upload.modeFile')}</OptionLabel> },
+                            { value: 'url', label: <OptionLabel icon={<Globe />}>{t('upload.modeWebsite')}</OptionLabel> },
+                        ]}
+                    />
+                    {uploadMode === 'url' ? (
+                        <Field label={t('upload.urlLabel')} hint={t('upload.urlHelp')} required>
+                            <Input
+                                type="url"
+                                inputMode="url"
+                                value={uploadUrl}
+                                onChange={e => setUploadUrl(e.target.value)}
+                                placeholder={t('upload.urlPlaceholder')}
+                            />
+                        </Field>
+                    ) : (
+                        <Field label={t('upload.fileLabel')} hint={t('upload.fileHint')} group>
+                            <PickedFile
+                                picker={
+                                    <FileButton accept={DOC_ACCEPT_UPLOAD} leadingIcon={<Upload />} onFiles={files => setUploadFile(files[0] || null)}>
+                                        {uploadFile ? t('upload.changeFile') : t('upload.chooseFile')}
+                                    </FileButton>
+                                }
+                                file={uploadFile}
+                                meta={uploadFile ? formatKb(uploadFile.size) : undefined}
+                                empty={t('upload.noFile')}
+                            />
+                        </Field>
+                    )}
+                    <Field
+                        label={t('upload.titleLabel')}
+                        labelSuffix={uploadMode === 'url' ? t('form.optional') : undefined}
+                        required={uploadMode === 'file'}
+                    >
+                        <Input value={uploadTitle} onChange={e => setUploadTitle(e.target.value)} placeholder={t('upload.titlePlaceholder')} />
+                    </Field>
+                    <Field label={t('upload.purposeLabel')} labelSuffix={t('form.optional')} hint={t('upload.purposeHint')}>
+                        <Input value={uploadPurpose} onChange={e => setUploadPurpose(e.target.value)} placeholder={t('upload.purposePlaceholder')} />
+                    </Field>
+                    <Field label={t('upload.descriptionLabel')} labelSuffix={t('form.optional')}>
+                        <Textarea
+                            rows={3}
+                            value={uploadDescription}
+                            onChange={e => setUploadDescription(e.target.value)}
+                            placeholder={t('upload.descriptionPlaceholder')}
+                        />
+                    </Field>
+                </form>
+            </Modal>
 
-            {/* IMAGE UPLOAD MODAL */}
-            {isImageModalOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/60 backdrop-blur-md animate-in fade-in duration-200">
-                    <div className="bg-surface border border-surface-border rounded-3xl shadow-soft w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
-                        <div className="px-8 py-6 border-b border-surface-border flex justify-between items-center bg-surface-muted/50">
-                            <h3 className="text-xl font-bold text-ink tracking-tight">{t('images.add')}</h3>
-                            <button onClick={() => setIsImageModalOpen(false)} className="p-2 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-colors">
-                                <X className="w-5 h-5" />
-                            </button>
-                        </div>
-                        <form onSubmit={handleImageUpload} className="p-8 space-y-6">
-                            <div>
-                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">{t('images.modal.captionLabel')} <span className="text-brand-500">*</span></label>
-                                <textarea
-                                    required
-                                    value={imageCaption}
-                                    onChange={e => setImageCaption(e.target.value)}
-                                    rows={3}
-                                    maxLength={500}
-                                    placeholder={t('images.modal.captionPlaceholder')}
-                                    className="w-full px-5 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium placeholder:text-ink-faint transition-all resize-none custom-scrollbar"
-                                />
-                                <p className="text-[10px] text-ink-soft font-medium mt-2">{t('images.modal.captionHelp')}</p>
-                            </div>
+            {/* ADD IMAGE */}
+            <Modal
+                open={isImageModalOpen}
+                onClose={() => setIsImageModalOpen(false)}
+                dismissible={!isImageUploading}
+                title={t('images.add')}
+                description={t('images.modal.description')}
+                footer={
+                    <>
+                        <Button onClick={() => setIsImageModalOpen(false)} disabled={isImageUploading}>
+                            {tc('actions.cancel')}
+                        </Button>
+                        <Button
+                            variant="primary"
+                            type="submit"
+                            form="agent-image-form"
+                            loading={isImageUploading}
+                            disabled={!isImageUploading && (!imageFile || !imageCaption.trim())}
+                        >
+                            {isImageUploading ? t('images.modal.saving') : t('images.modal.save')}
+                        </Button>
+                    </>
+                }
+            >
+                <form id="agent-image-form" onSubmit={handleImageUpload} className="space-y-4">
+                    <Field label={t('images.modal.fileLabel')} hint={t('images.modal.fileHint')} group>
+                        <PickedFile
+                            thumb={imageFile ? <FileThumb file={imageFile} /> : undefined}
+                            picker={
+                                <FileButton accept={IMAGE_ACCEPT} leadingIcon={<Upload />} onFiles={files => setImageFile(files[0] || null)}>
+                                    {imageFile ? t('images.modal.changeFile') : t('images.modal.chooseFile')}
+                                </FileButton>
+                            }
+                            file={imageFile}
+                            meta={imageFile ? formatKb(imageFile.size) : undefined}
+                            empty={t('images.modal.noFile')}
+                        />
+                    </Field>
+                    <Field label={t('images.modal.captionLabel')} hint={t('images.modal.captionHelp')} required>
+                        <Textarea
+                            rows={3}
+                            maxLength={500}
+                            value={imageCaption}
+                            onChange={e => setImageCaption(e.target.value)}
+                            placeholder={t('images.modal.captionPlaceholder')}
+                        />
+                    </Field>
+                </form>
+            </Modal>
 
-                            <div className="pt-2">
-                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-3">{t('images.modal.fileLabel')} <span className="text-brand-500">*</span></label>
-                                <div className="border-2 border-dashed border-surface-border rounded-2xl p-10 text-center hover:border-brand-500/50 hover:bg-brand-500/5 transition-all cursor-pointer group relative bg-surface-muted">
-                                    <input
-                                        type="file"
-                                        required
-                                        onChange={e => setImageFile(e.target.files?.[0] || null)}
-                                        className="absolute inset-0 opacity-0 cursor-pointer z-10"
-                                        accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
-                                    />
-                                    {imageFile ? (
-                                        <div className="flex flex-col items-center">
-                                            <div className="w-12 h-12 bg-emerald-50 text-emerald-700 rounded-xl flex items-center justify-center mb-3 ring-1 ring-emerald-500/20">
-                                                <CheckCircle2 className="w-6 h-6" />
-                                            </div>
-                                            <p className="text-base font-bold text-ink truncate max-w-[200px] tracking-wide mb-1">{imageFile.name}</p>
-                                            <p className="text-[10px] text-brand-600 font-bold tracking-widest uppercase">{formatKb(imageFile.size)}</p>
-                                        </div>
-                                    ) : (
-                                        <div className="flex flex-col items-center">
-                                            <div className="w-12 h-12 bg-surface-muted text-ink-soft rounded-xl flex items-center justify-center mb-3 group-hover:text-brand-600 group-hover:bg-brand-500/10 transition-colors">
-                                                <ImageIcon className="w-6 h-6" />
-                                            </div>
-                                            <p className="text-sm font-bold text-ink tracking-wide">{t('images.modal.fileTypes')}</p>
-                                            <p className="text-[10px] text-ink-soft font-bold uppercase tracking-widest mt-2">{t('images.modal.maxSize')}</p>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
+            {/* CUSTOM API (only reachable while INTEGRATIONS_ENABLED) */}
+            <Modal
+                open={isToolModalOpen}
+                onClose={() => setIsToolModalOpen(false)}
+                size="lg"
+                title={t('httpTool.title')}
+                description={t('httpTool.description')}
+                footer={
+                    <>
+                        <Button onClick={() => { setIsToolModalOpen(false); resetToolForm(); }}>{tc('actions.cancel')}</Button>
+                        <Button variant="primary" onClick={handleCreateTool} disabled={!toolName || !toolUrl || !toolDescription}>
+                            {t('tools.save')}
+                        </Button>
+                    </>
+                }
+            >
+                <div className="space-y-6">
+                    <section className="space-y-4">
+                        <h3 className={sectionTitle}>{t('httpTool.identity')}</h3>
+                        <Field label={t('httpTool.nameLabel')} hint={t('httpTool.nameHint')} required>
+                            <Input
+                                value={toolName}
+                                onChange={e => setToolName(e.target.value.replace(/[^a-z0-9_]/gi, '_').toLowerCase())}
+                                placeholder={t('httpTool.namePlaceholder')}
+                            />
+                        </Field>
+                        <Field label={t('httpTool.displayNameLabel')} labelSuffix={t('form.optional')}>
+                            <Input value={toolDisplayName} onChange={e => setToolDisplayName(e.target.value)} placeholder={t('httpTool.displayNamePlaceholder')} />
+                        </Field>
+                        <Field label={t('httpTool.descriptionLabel')} hint={t('httpTool.descriptionHint')} required>
+                            <Textarea rows={2} value={toolDescription} onChange={e => setToolDescription(e.target.value)} placeholder={t('httpTool.descriptionPlaceholder')} />
+                        </Field>
+                    </section>
 
-                            <div className="pt-6 flex space-x-4">
-                                <button
-                                    type="button"
-                                    onClick={() => setIsImageModalOpen(false)}
-                                    className="flex-1 px-5 py-3.5 text-sm font-bold text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-all"
-                                >
-                                    {tc('actions.cancel')}
-                                </button>
-                                <button
-                                    disabled={isImageUploading || !imageFile || !imageCaption.trim()}
-                                    type="submit"
-                                    className="flex-1 px-5 py-3.5 bg-brand-600 hover:bg-brand-500 disabled:bg-surface-sunken disabled:text-ink-soft text-white text-sm font-bold rounded-xl shadow-lg shadow-brand-500/30 disabled:shadow-none transition-all flex items-center justify-center active:scale-95"
-                                >
-                                    {isImageUploading ? (
-                                        <>
-                                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                            {t('upload.uploading')}
-                                        </>
-                                    ) : t('images.modal.save')}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-            )}
+                    <section className="border-t pt-6">
+                        <Field label={t('httpTool.curlLabel')} labelSuffix={t('form.optional')} hint={t('httpTool.curlHint')}>
+                            <Textarea rows={2} value={curlString} onChange={handleCurlPaste} placeholder={t('httpTool.curlPlaceholder')} />
+                        </Field>
+                    </section>
 
-            {/* TOOL MODAL */}
-            {isToolModalOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/60 backdrop-blur-md animate-in fade-in duration-200">
-                    <div className="bg-surface border border-surface-border rounded-3xl shadow-soft w-full max-w-2xl overflow-hidden animate-in zoom-in-95 duration-200 max-h-[92vh] overflow-y-auto custom-scrollbar">
-                        <div className="px-8 py-6 border-b border-surface-border flex justify-between items-center bg-surface-muted/50 sticky top-0 z-10">
-                            <h3 className="text-xl font-bold text-ink tracking-tight">{t('httpTool.title')}</h3>
-                            <button onClick={() => setIsToolModalOpen(false)} className="p-2 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-colors">
-                                <X className="w-5 h-5" />
-                            </button>
-                        </div>
-                        <div className="p-8 space-y-6">
-                            {/* === IDENTITY === */}
-                            <section className="space-y-4">
-                                <h4 className="text-[11px] font-bold text-brand-600 uppercase tracking-widest">{t('httpTool.identity')}</h4>
-                                <div>
-                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">{t('httpTool.nameLabel')} <span className="text-brand-500">*</span></label>
-                                    <input value={toolName} onChange={e => setToolName(e.target.value.replace(/[^a-z0-9_]/gi, '_').toLowerCase())} placeholder={t('httpTool.namePlaceholder')} className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">{t('httpTool.displayNameLabel')}</label>
-                                    <input value={toolDisplayName} onChange={e => setToolDisplayName(e.target.value)} placeholder={t('httpTool.displayNamePlaceholder')} className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium text-sm placeholder:text-ink-faint" />
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">{t('httpTool.descriptionLabel')} <span className="text-brand-500">*</span></label>
-                                    <textarea value={toolDescription} onChange={e => setToolDescription(e.target.value)} rows={2} placeholder={t('httpTool.descriptionPlaceholder')} className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-medium text-sm placeholder:text-ink-faint resize-none" />
-                                </div>
-                            </section>
-
-                            {/* === cURL IMPORT === */}
-                            <section className="pt-2 border-t border-surface-border">
-                                <label className="block text-[11px] font-bold text-brand-600 uppercase tracking-widest mb-2 pt-4 flex justify-between">
-                                    <span>{t('httpTool.curlLabel')}</span>
-                                    <span className="text-ink-soft font-normal normal-case">{t('httpTool.optional')}</span>
-                                </label>
-                                <textarea
-                                    value={curlString}
-                                    onChange={handleCurlPaste}
-                                    rows={2}
-                                    placeholder={t('httpTool.curlPlaceholder')}
-                                    className="w-full px-4 py-3 bg-surface-muted border border-surface-border border-dashed rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink-muted font-mono text-xs placeholder:text-ink-faint resize-none custom-scrollbar"
-                                />
-                            </section>
-
-                            {/* === METHOD + URL === */}
-                            <section className="pt-2 border-t border-surface-border space-y-4">
-                                <h4 className="text-[11px] font-bold text-brand-600 uppercase tracking-widest pt-4">{t('httpTool.request')}</h4>
-                                <div className="grid grid-cols-4 gap-3">
-                                    <div>
-                                        <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">{t('httpTool.method')}</label>
-                                        <select value={toolMethod} onChange={e => setToolMethod(e.target.value)} className="w-full px-3 py-3 bg-surface-muted border border-surface-border rounded-xl text-ink font-bold text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none cursor-pointer">
-                                            <option value="GET">GET</option>
-                                            <option value="POST">POST</option>
-                                            <option value="PUT">PUT</option>
-                                            <option value="PATCH">PATCH</option>
-                                            <option value="DELETE">DELETE</option>
-                                        </select>
-                                    </div>
-                                    <div className="col-span-3">
-                                        <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">URL <span className="text-brand-500">*</span></label>
-                                        <input value={toolUrl} onChange={e => setToolUrl(e.target.value)} placeholder="https://api.example.com/endpoint" className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
-                                    </div>
-                                </div>
-                                <p className="text-[11px] text-ink-soft font-medium">{t.rich('httpTool.urlHelp', {
-                                    token: '{{param}}',
-                                    code: chunks => <code className="font-mono bg-surface-muted px-1.5 py-0.5 rounded text-brand-600">{chunks}</code>,
-                                })}</p>
-                            </section>
-
-                            {/* === AUTHENTICATION === */}
-                            <section className="pt-2 border-t border-surface-border space-y-4">
-                                <h4 className="text-[11px] font-bold text-brand-600 uppercase tracking-widest pt-4">{t('httpTool.auth')}</h4>
-                                <select value={toolAuthType} onChange={e => setToolAuthType(e.target.value)} className="w-full px-3 py-3 bg-surface-muted border border-surface-border rounded-xl text-ink font-medium text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none cursor-pointer">
-                                    <option value="none">{t('httpTool.authNone')}</option>
-                                    <option value="basic">{t('httpTool.authBasic')}</option>
-                                    <option value="bearer">{t('httpTool.authBearer')}</option>
-                                    <option value="api_key">{t('httpTool.authHeader')}</option>
-                                    <option value="query">{t('httpTool.authQuery')}</option>
-                                </select>
-                                {toolAuthType === 'basic' && (
-                                    <div className="grid grid-cols-2 gap-3">
-                                        <input value={toolAuthUsername} onChange={e => setToolAuthUsername(e.target.value)} placeholder={t('httpTool.username')} className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
-                                        <input type="password" value={toolAuthPassword} onChange={e => setToolAuthPassword(e.target.value)} placeholder={t('httpTool.password')} className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
-                                    </div>
-                                )}
-                                {toolAuthType === 'bearer' && (
-                                    <input type="password" value={toolAuthToken} onChange={e => setToolAuthToken(e.target.value)} placeholder={t('httpTool.bearerToken')} className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
-                                )}
-                                {toolAuthType === 'api_key' && (
-                                    <div className="grid grid-cols-2 gap-3">
-                                        <input value={toolAuthHeaderName} onChange={e => setToolAuthHeaderName(e.target.value)} placeholder={t('httpTool.headerNamePlaceholder')} className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
-                                        <input type="password" value={toolAuthToken} onChange={e => setToolAuthToken(e.target.value)} placeholder={t('httpTool.headerValuePlaceholder')} className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
-                                    </div>
-                                )}
-                                {toolAuthType === 'query' && (
-                                    <div className="grid grid-cols-2 gap-3">
-                                        <input value={toolAuthQueryName} onChange={e => setToolAuthQueryName(e.target.value)} placeholder={t('httpTool.paramNamePlaceholder')} className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
-                                        <input type="password" value={toolAuthToken} onChange={e => setToolAuthToken(e.target.value)} placeholder={t('httpTool.paramValuePlaceholder')} className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint" />
-                                    </div>
-                                )}
-                            </section>
-
-                            {/* === SEND QUERY PARAMETERS === */}
-                            <section className="pt-2 border-t border-surface-border">
-                                <label className="flex items-center justify-between pt-4 cursor-pointer">
-                                    <span className="text-[11px] font-bold text-brand-600 uppercase tracking-widest">{t('httpTool.sendQuery')}</span>
-                                    <input type="checkbox" checked={toolSendQueryParams} onChange={e => setToolSendQueryParams(e.target.checked)} className="w-5 h-5 text-brand-600 bg-surface-muted border-surface-border rounded focus:ring-brand-500" />
-                                </label>
-                                {toolSendQueryParams && (
-                                    <div className="space-y-2 mt-3">
-                                        <p className="text-[11px] text-ink-soft font-medium">{t.rich('httpTool.queryHelp', {
-                                            token: '{{param}}',
-                                            code: chunks => <code className="font-mono bg-surface-muted px-1 rounded">{chunks}</code>,
-                                        })}</p>
-                                        {toolQueryParams.map((q, i) => (
-                                            <div key={i} className="flex gap-2">
-                                                <input value={q.key} onChange={e => { const n = [...toolQueryParams]; n[i].key = e.target.value; setToolQueryParams(n); }} placeholder={t('httpTool.name')} className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
-                                                <input value={q.value} onChange={e => { const n = [...toolQueryParams]; n[i].value = e.target.value; setToolQueryParams(n); }} placeholder={t('httpTool.value')} className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
-                                                <button type="button" onClick={() => setToolQueryParams(toolQueryParams.filter((_, j) => j !== i))} className="flex items-center justify-center px-2 text-ink-soft hover:text-red-600 transition-colors">
-                                                    <X className="w-4 h-4" />
-                                                </button>
-                                            </div>
-                                        ))}
-                                        <button type="button" onClick={() => setToolQueryParams([...toolQueryParams, {key: '', value: ''}])} className="text-brand-600 text-xs font-bold hover:text-brand-700 transition-colors">
-                                            + {t('httpTool.addQuery')}
-                                        </button>
-                                    </div>
-                                )}
-                            </section>
-
-                            {/* === SEND HEADERS === */}
-                            <section className="pt-2 border-t border-surface-border">
-                                <label className="flex items-center justify-between pt-4 cursor-pointer">
-                                    <span className="text-[11px] font-bold text-brand-600 uppercase tracking-widest">{t('httpTool.sendHeaders')}</span>
-                                    <input type="checkbox" checked={toolSendHeaders} onChange={e => setToolSendHeaders(e.target.checked)} className="w-5 h-5 text-brand-600 bg-surface-muted border-surface-border rounded focus:ring-brand-500" />
-                                </label>
-                                {toolSendHeaders && (
-                                    <div className="space-y-2 mt-3">
-                                        {toolHeaders.map((h, i) => (
-                                            <div key={i} className="flex gap-2">
-                                                <input value={h.key} onChange={e => { const n = [...toolHeaders]; n[i].key = e.target.value; setToolHeaders(n); }} placeholder={t('httpTool.headerName')} className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
-                                                <input value={h.value} onChange={e => { const n = [...toolHeaders]; n[i].value = e.target.value; setToolHeaders(n); }} placeholder={t('httpTool.value')} className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
-                                                <button type="button" onClick={() => setToolHeaders(toolHeaders.filter((_, j) => j !== i))} className="flex items-center justify-center px-2 text-ink-soft hover:text-red-600 transition-colors">
-                                                    <X className="w-4 h-4" />
-                                                </button>
-                                            </div>
-                                        ))}
-                                        <button type="button" onClick={() => setToolHeaders([...toolHeaders, {key: '', value: ''}])} className="text-brand-600 text-xs font-bold hover:text-brand-700 transition-colors">
-                                            + {t('httpTool.addHeader')}
-                                        </button>
-                                    </div>
-                                )}
-                            </section>
-
-                            {/* === SEND BODY === (only for POST/PUT/PATCH) */}
-                            {['POST', 'PUT', 'PATCH'].includes(toolMethod) && (
-                                <section className="pt-2 border-t border-surface-border">
-                                    <label className="flex items-center justify-between pt-4 cursor-pointer">
-                                        <span className="text-[11px] font-bold text-brand-600 uppercase tracking-widest">{t('httpTool.sendBody')}</span>
-                                        <input type="checkbox" checked={toolSendBody} onChange={e => setToolSendBody(e.target.checked)} className="w-5 h-5 text-brand-600 bg-surface-muted border-surface-border rounded focus:ring-brand-500" />
-                                    </label>
-                                    {toolSendBody && (
-                                        <div className="space-y-3 mt-3">
-                                            <div>
-                                                <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">{t('httpTool.bodyType')}</label>
-                                                <select value={toolBodyType} onChange={e => setToolBodyType(e.target.value as any)} className="w-full px-3 py-3 bg-surface-muted border border-surface-border rounded-xl text-ink font-medium text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none cursor-pointer">
-                                                    <option value="json">JSON</option>
-                                                    <option value="form">Form-Urlencoded</option>
-                                                    <option value="raw">{t('httpTool.bodyRaw')}</option>
-                                                </select>
-                                            </div>
-
-                                            {(toolBodyType === 'json' || toolBodyType === 'form') && (
-                                                <div className="space-y-2">
-                                                    <p className="text-[11px] text-ink-soft font-medium">
-                                                        {t('httpTool.bodyFieldsHelp')}
-                                                    </p>
-                                                    {toolBodyFields.map((f, i) => (
-                                                        <div key={i} className="flex gap-2">
-                                                            <input value={f.key} onChange={e => { const n = [...toolBodyFields]; n[i].key = e.target.value; setToolBodyFields(n); }} placeholder={t('httpTool.name')} className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
-                                                            <input value={f.value} onChange={e => { const n = [...toolBodyFields]; n[i].value = e.target.value; setToolBodyFields(n); }} placeholder={t('httpTool.value')} className="flex-1 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
-                                                            <button type="button" onClick={() => setToolBodyFields(toolBodyFields.filter((_, j) => j !== i))} className="flex items-center justify-center px-2 text-ink-soft hover:text-red-600 transition-colors">
-                                                                <X className="w-4 h-4" />
-                                                            </button>
-                                                        </div>
-                                                    ))}
-                                                    <button type="button" onClick={() => setToolBodyFields([...toolBodyFields, {key: '', value: ''}])} className="text-brand-600 text-xs font-bold hover:text-brand-700 transition-colors">
-                                                        + {t('httpTool.addField')}
-                                                    </button>
-                                                </div>
-                                            )}
-
-                                            {toolBodyType === 'raw' && (
-                                                <div className="space-y-2">
-                                                    <select value={toolBodyRawContentType} onChange={e => setToolBodyRawContentType(e.target.value)} className="w-full px-3 py-3 bg-surface-muted border border-surface-border rounded-xl text-ink font-medium text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none cursor-pointer">
-                                                        <option value="text/plain">text/plain</option>
-                                                        <option value="application/json">application/json</option>
-                                                        <option value="application/xml">application/xml</option>
-                                                        <option value="text/html">text/html</option>
-                                                        <option value="text/csv">text/csv</option>
-                                                    </select>
-                                                    <textarea value={toolBodyRaw} onChange={e => setToolBodyRaw(e.target.value)} rows={5} placeholder={t('httpTool.rawPlaceholder', { token: '{{param}}' })} className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-xs placeholder:text-ink-faint resize-none custom-scrollbar" />
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
-                                </section>
-                            )}
-
-                            {/* === AI PARAMETERS === */}
-                            <section className="pt-2 border-t border-surface-border">
-                                <h4 className="text-[11px] font-bold text-brand-600 uppercase tracking-widest pt-4 mb-2">{t('httpTool.aiParams')}</h4>
-                                <p className="text-[11px] text-ink-soft font-medium mb-3">
-                                    {t.rich('httpTool.aiParamsHelp', {
-                                        token: '{{name}}',
-                                        code: chunks => <code className="font-mono bg-surface-muted px-1 rounded text-brand-600">{chunks}</code>,
-                                    })}
-                                </p>
-                                <div className="space-y-2">
-                                    {toolParams.map((p, i) => (
-                                        <div key={i} className="grid grid-cols-12 gap-2">
-                                            <input value={p.name} onChange={e => { const n = [...toolParams]; n[i].name = e.target.value; setToolParams(n); }} placeholder={t('httpTool.paramName')} className="col-span-3 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink font-mono text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
-                                            <select value={p.type} onChange={e => { const n = [...toolParams]; n[i].type = e.target.value; setToolParams(n); }} className="col-span-3 px-2 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink text-xs focus:ring-1 focus:ring-brand-500 focus:outline-none cursor-pointer">
-                                                <option value="string">string</option>
-                                                <option value="number">number</option>
-                                                <option value="boolean">boolean</option>
-                                            </select>
-                                            <input value={p.description} onChange={e => { const n = [...toolParams]; n[i].description = e.target.value; setToolParams(n); }} placeholder={t('httpTool.paramDescription')} className="col-span-5 px-3 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink text-xs placeholder:text-ink-faint focus:ring-1 focus:ring-brand-500 focus:outline-none" />
-                                            <button type="button" onClick={() => setToolParams(toolParams.filter((_, j) => j !== i))} className="col-span-1 flex items-center justify-center text-ink-soft hover:text-red-600 transition-colors">
-                                                <X className="w-4 h-4" />
-                                            </button>
-                                        </div>
+                    <section className="space-y-4 border-t pt-6">
+                        <h3 className={sectionTitle}>{t('httpTool.request')}</h3>
+                        <div className="grid gap-4 sm:grid-cols-4">
+                            <Field label={t('httpTool.method')}>
+                                <Select value={toolMethod} onChange={e => setToolMethod(e.target.value)}>
+                                    {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map(m => (
+                                        <option key={m} value={m}>{m}</option>
                                     ))}
-                                    <button type="button" onClick={() => setToolParams([...toolParams, {name: '', type: 'string', description: ''}])} className="text-brand-600 text-xs font-bold hover:text-brand-700 transition-colors">
-                                        + {t('httpTool.addParam')}
-                                    </button>
-                                </div>
-                            </section>
-
-                            {/* === FOOTER === */}
-                            <div className="pt-4 flex space-x-4 border-t border-surface-border">
-                                <button type="button" onClick={() => { setIsToolModalOpen(false); resetToolForm(); }} className="flex-1 px-5 py-3.5 text-sm font-bold text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-all">{tc('actions.cancel')}</button>
-                                <button type="button" onClick={handleCreateTool} disabled={!toolName || !toolUrl || !toolDescription} className="flex-1 px-5 py-3.5 bg-brand-600 hover:bg-brand-500 disabled:bg-surface-sunken disabled:text-ink-soft text-white text-sm font-bold rounded-xl shadow-lg shadow-brand-500/30 disabled:shadow-none transition-all active:scale-95">
-                                    {t('tools.save')}
-                                </button>
-                            </div>
+                                </Select>
+                            </Field>
+                            <Field
+                                className="sm:col-span-3"
+                                label={t('httpTool.url')}
+                                required
+                                hint={t.rich('httpTool.urlHelp', { token: '{{param}}', code: chunks => <code className={codeClass}>{chunks}</code> })}
+                            >
+                                <Input value={toolUrl} onChange={e => setToolUrl(e.target.value)} placeholder={t('httpTool.urlPlaceholder')} />
+                            </Field>
                         </div>
-                    </div>
+                        <Field label={t('httpTool.auth')}>
+                            <Select value={toolAuthType} onChange={e => setToolAuthType(e.target.value)}>
+                                <option value="none">{t('httpTool.authNone')}</option>
+                                <option value="basic">{t('httpTool.authBasic')}</option>
+                                <option value="bearer">{t('httpTool.authBearer')}</option>
+                                <option value="api_key">{t('httpTool.authHeader')}</option>
+                                <option value="query">{t('httpTool.authQuery')}</option>
+                            </Select>
+                        </Field>
+                        {toolAuthType === 'basic' && (
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                <Field label={t('httpTool.username')}>
+                                    <Input autoComplete="off" value={toolAuthUsername} onChange={e => setToolAuthUsername(e.target.value)} />
+                                </Field>
+                                <Field label={t('httpTool.password')}>
+                                    <Input type="password" autoComplete="new-password" value={toolAuthPassword} onChange={e => setToolAuthPassword(e.target.value)} />
+                                </Field>
+                            </div>
+                        )}
+                        {toolAuthType === 'bearer' && (
+                            <Field label={t('httpTool.bearerToken')}>
+                                <Input type="password" autoComplete="off" value={toolAuthToken} onChange={e => setToolAuthToken(e.target.value)} />
+                            </Field>
+                        )}
+                        {toolAuthType === 'api_key' && (
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                <Field label={t('httpTool.headerNameLabel')}>
+                                    <Input value={toolAuthHeaderName} onChange={e => setToolAuthHeaderName(e.target.value)} placeholder={t('httpTool.headerNamePlaceholder')} />
+                                </Field>
+                                <Field label={t('httpTool.headerValueLabel')}>
+                                    <Input type="password" autoComplete="off" value={toolAuthToken} onChange={e => setToolAuthToken(e.target.value)} />
+                                </Field>
+                            </div>
+                        )}
+                        {toolAuthType === 'query' && (
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                <Field label={t('httpTool.paramNameLabel')}>
+                                    <Input value={toolAuthQueryName} onChange={e => setToolAuthQueryName(e.target.value)} placeholder={t('httpTool.paramNamePlaceholder')} />
+                                </Field>
+                                <Field label={t('httpTool.paramValueLabel')}>
+                                    <Input type="password" autoComplete="off" value={toolAuthToken} onChange={e => setToolAuthToken(e.target.value)} />
+                                </Field>
+                            </div>
+                        )}
+                    </section>
+
+                    <section className="space-y-3 border-t pt-6">
+                        <Checkbox checked={toolSendQueryParams} onChange={e => setToolSendQueryParams(e.target.checked)} label={t('httpTool.sendQuery')} />
+                        {toolSendQueryParams && (
+                            <div className="space-y-3 sm:pl-7">
+                                <p className="text-sm text-ink-soft">
+                                    {t.rich('httpTool.queryHelp', { token: '{{param}}', code: chunks => <code className={codeClass}>{chunks}</code> })}
+                                </p>
+                                {keyValueRows(toolQueryParams, setToolQueryParams, t('httpTool.name'), t('httpTool.addQuery'))}
+                            </div>
+                        )}
+                        <Checkbox checked={toolSendHeaders} onChange={e => setToolSendHeaders(e.target.checked)} label={t('httpTool.sendHeaders')} />
+                        {toolSendHeaders && (
+                            <div className="sm:pl-7">{keyValueRows(toolHeaders, setToolHeaders, t('httpTool.headerName'), t('httpTool.addHeader'))}</div>
+                        )}
+                        {['POST', 'PUT', 'PATCH'].includes(toolMethod) && (
+                            <>
+                                <Checkbox checked={toolSendBody} onChange={e => setToolSendBody(e.target.checked)} label={t('httpTool.sendBody')} />
+                                {toolSendBody && (
+                                    <div className="space-y-3 sm:pl-7">
+                                        <Field label={t('httpTool.bodyType')}>
+                                            <Select value={toolBodyType} onChange={e => setToolBodyType(e.target.value as 'json' | 'form' | 'raw')}>
+                                                <option value="json">{t('httpTool.bodyJson')}</option>
+                                                <option value="form">{t('httpTool.bodyForm')}</option>
+                                                <option value="raw">{t('httpTool.bodyRaw')}</option>
+                                            </Select>
+                                        </Field>
+                                        {(toolBodyType === 'json' || toolBodyType === 'form') && (
+                                            <>
+                                                <p className="text-sm text-ink-soft">{t('httpTool.bodyFieldsHelp')}</p>
+                                                {keyValueRows(toolBodyFields, setToolBodyFields, t('httpTool.name'), t('httpTool.addField'))}
+                                            </>
+                                        )}
+                                        {toolBodyType === 'raw' && (
+                                            <>
+                                                <Field label={t('httpTool.rawContentType')}>
+                                                    <Select value={toolBodyRawContentType} onChange={e => setToolBodyRawContentType(e.target.value)}>
+                                                        {['text/plain', 'application/json', 'application/xml', 'text/html', 'text/csv'].map(ct => (
+                                                            <option key={ct} value={ct}>{ct}</option>
+                                                        ))}
+                                                    </Select>
+                                                </Field>
+                                                <Field label={t('httpTool.rawLabel')}>
+                                                    <Textarea
+                                                        rows={5}
+                                                        value={toolBodyRaw}
+                                                        onChange={e => setToolBodyRaw(e.target.value)}
+                                                        placeholder={t('httpTool.rawPlaceholder', { token: '{{param}}' })}
+                                                    />
+                                                </Field>
+                                            </>
+                                        )}
+                                    </div>
+                                )}
+                            </>
+                        )}
+                    </section>
+
+                    <section className="space-y-3 border-t pt-6">
+                        <h3 className={sectionTitle}>{t('httpTool.aiParams')}</h3>
+                        <p className="text-sm text-ink-soft">
+                            {t.rich('httpTool.aiParamsHelp', { token: '{{name}}', code: chunks => <code className={codeClass}>{chunks}</code> })}
+                        </p>
+                        <ul className="space-y-3">
+                            {toolParams.map((p, i) => (
+                                <li key={i} className="grid grid-cols-[1fr_auto] gap-2 sm:grid-cols-[1fr_8rem_1.5fr_2rem] sm:items-center">
+                                    <Input
+                                        size="sm"
+                                        aria-label={t('httpTool.paramName')}
+                                        placeholder={t('httpTool.paramName')}
+                                        value={p.name}
+                                        onChange={e => { const n = [...toolParams]; n[i].name = e.target.value; setToolParams(n); }}
+                                    />
+                                    <Select
+                                        size="sm"
+                                        aria-label={t('httpTool.paramType')}
+                                        value={p.type}
+                                        onChange={e => { const n = [...toolParams]; n[i].type = e.target.value; setToolParams(n); }}
+                                    >
+                                        <option value="string">{t('httpTool.typeText')}</option>
+                                        <option value="number">{t('httpTool.typeNumber')}</option>
+                                        <option value="boolean">{t('httpTool.typeYesNo')}</option>
+                                    </Select>
+                                    <Input
+                                        size="sm"
+                                        className="col-span-2 sm:col-span-1"
+                                        aria-label={t('httpTool.paramDescription')}
+                                        placeholder={t('httpTool.paramDescription')}
+                                        value={p.description}
+                                        onChange={e => { const n = [...toolParams]; n[i].description = e.target.value; setToolParams(n); }}
+                                    />
+                                    <IconButton
+                                        size="sm"
+                                        className="col-span-2 justify-self-end sm:col-span-1"
+                                        aria-label={t('httpTool.removeRow')}
+                                        icon={<X />}
+                                        onClick={() => setToolParams(toolParams.filter((_, j) => j !== i))}
+                                    />
+                                </li>
+                            ))}
+                        </ul>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            leadingIcon={<Plus />}
+                            onClick={() => setToolParams([...toolParams, { name: '', type: 'string', description: '' }])}
+                        >
+                            {t('httpTool.addParam')}
+                        </Button>
+                    </section>
                 </div>
-            )}
+            </Modal>
 
-            {/* PROVIDER GALLERY MODAL */}
-            {isProviderGalleryOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/60 backdrop-blur-md animate-in fade-in duration-200">
-                    <div className="bg-surface border border-surface-border rounded-3xl shadow-soft w-full max-w-3xl overflow-hidden animate-in zoom-in-95 duration-200 max-h-[90vh] flex flex-col">
-                        <div className="px-8 py-6 border-b border-surface-border flex justify-between items-center bg-surface-muted/50">
-                            <div>
-                                <h3 className="text-xl font-bold text-ink tracking-tight">{t('gallery.title')}</h3>
-                                <p className="text-xs text-ink-soft font-medium mt-1">{t('gallery.subtitle')}</p>
+            {/* PICK A SERVICE (only reachable while INTEGRATIONS_ENABLED) */}
+            <Modal
+                open={isProviderGalleryOpen}
+                onClose={() => setIsProviderGalleryOpen(false)}
+                size="lg"
+                title={t('gallery.title')}
+                description={t('gallery.subtitle')}
+            >
+                <ul className="grid gap-3 sm:grid-cols-2">
+                    {PROVIDERS.map(p => (
+                        <li key={p.id}>
+                            <Card className="flex h-full flex-col">
+                                <div className="flex-1 p-4">
+                                    <div className="flex items-center gap-2">
+                                        <BrandLogo providerId={p.id} className="size-4 shrink-0" />
+                                        <h3 className="text-sm font-semibold text-ink">{p.name}</h3>
+                                    </div>
+                                    <p className="mt-1 line-clamp-2 text-sm text-ink-soft">{providerDescription(p)}</p>
+                                </div>
+                                <div className="flex items-center gap-2 border-t px-4 py-3">
+                                    <Button size="sm" onClick={() => handlePickProvider(p)}>{t('gallery.configure')}</Button>
+                                    {p.docsUrl && (
+                                        <a
+                                            href={p.docsUrl}
+                                            target="_blank"
+                                            rel="noreferrer noopener"
+                                            aria-label={t('tools.docs', { name: p.name })}
+                                            title={t('tools.docs', { name: p.name })}
+                                            className={buttonClasses({ variant: 'ghost', size: 'sm', iconOnly: true })}
+                                        >
+                                            <ExternalLink aria-hidden />
+                                        </a>
+                                    )}
+                                </div>
+                            </Card>
+                        </li>
+                    ))}
+                    <li>
+                        <Card className="flex h-full flex-col">
+                            <div className="flex-1 p-4">
+                                <div className="flex items-center gap-2">
+                                    <Globe aria-hidden className="size-4 shrink-0 text-ink-soft" />
+                                    <h3 className="text-sm font-semibold text-ink">{t('httpTool.title')}</h3>
+                                </div>
+                                <p className="mt-1 line-clamp-2 text-sm text-ink-soft">{t('gallery.httpDescription')}</p>
                             </div>
-                            <button onClick={() => setIsProviderGalleryOpen(false)} className="p-2 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-colors">
-                                <X className="w-5 h-5" />
-                            </button>
-                        </div>
-                        <div className="p-6 overflow-y-auto custom-scrollbar">
-                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                                {PROVIDERS.map(p => {
-                                    return (
-                                        <div key={p.id} className="relative group">
-                                            <button
-                                                type="button"
-                                                onClick={() => handlePickProvider(p)}
-                                                className="w-full text-left p-5 border border-surface-border rounded-2xl bg-surface-muted hover:border-brand-500/50 hover:bg-brand-500/5 hover:shadow-lg hover:shadow-brand-500/10 transition-all active:scale-[0.98]"
-                                            >
-                                                <div className="w-11 h-11 rounded-xl bg-white ring-1 ring-surface-border flex items-center justify-center mb-3">
-                                                    <BrandLogo providerId={p.id} className="w-6 h-6" />
-                                                </div>
-                                                <h4 className="font-bold text-ink text-sm mb-1">{p.name}</h4>
-                                                <p className="text-[11px] text-ink-soft font-medium leading-snug line-clamp-2">{providerDescription(p)}</p>
-                                                <div className="mt-3 text-[10px] text-brand-600 font-bold uppercase tracking-widest opacity-0 group-hover:opacity-100 transition-opacity flex items-center">
-                                                    {t('gallery.configure')} <ChevronRight className="w-3 h-3 ml-0.5" />
-                                                </div>
-                                            </button>
-                                            {p.docsUrl && (
-                                                <a
-                                                    href={p.docsUrl}
-                                                    target="_blank"
-                                                    rel="noreferrer noopener"
-                                                    onClick={e => e.stopPropagation()}
-                                                    title={t('tools.docsTitle', { name: p.name })}
-                                                    className="absolute top-3 right-3 z-10 p-1.5 rounded-lg bg-surface text-ink-soft hover:text-brand-600 hover:bg-brand-500/10 border border-surface-border opacity-0 group-hover:opacity-100 transition-all"
-                                                >
-                                                    <ExternalLink className="w-3.5 h-3.5" />
-                                                </a>
-                                            )}
-                                        </div>
-                                    );
-                                })}
-                                {/* HTTP Request as the trailing tile */}
-                                <button
-                                    type="button"
+                            <div className="flex items-center gap-2 border-t px-4 py-3">
+                                <Button
+                                    size="sm"
                                     onClick={() => handlePickProvider({
                                         id: 'HTTP_REQUEST',
                                         name: 'HTTP Request',
-                                        color: 'text-brand-600',
-                                        bgColor: 'bg-brand-500/10',
                                         description: 'Custom HTTP API. Paste a cURL to auto-fill.',
                                         credentialFields: [],
                                         actions: [],
                                     })}
-                                    className="text-left p-5 border border-dashed border-surface-border rounded-2xl bg-surface-muted hover:border-brand-500 hover:bg-brand-500/5 transition-all group active:scale-[0.98]"
                                 >
-                                    <div className="w-11 h-11 rounded-xl bg-brand-500/10 text-brand-600 ring-1 ring-brand-500/20 flex items-center justify-center mb-3">
-                                        <Globe className="w-5 h-5" />
-                                    </div>
-                                    <h4 className="font-bold text-ink text-sm mb-1">{t('httpTool.title')}</h4>
-                                    <p className="text-[11px] text-ink-soft font-medium leading-snug line-clamp-2">{t('gallery.httpDescription')}</p>
-                                    <div className="mt-3 text-[10px] text-brand-600 font-bold uppercase tracking-widest opacity-0 group-hover:opacity-100 transition-opacity flex items-center">
-                                        {t('gallery.configure')} <ChevronRight className="w-3 h-3 ml-0.5" />
-                                    </div>
-                                </button>
+                                    {t('gallery.configure')}
+                                </Button>
                             </div>
-                        </div>
-                    </div>
-                </div>
-            )}
+                        </Card>
+                    </li>
+                </ul>
+            </Modal>
 
-            {/* PROVIDER CONFIGURE MODAL */}
+            {/* SET UP A SERVICE (only reachable while INTEGRATIONS_ENABLED) */}
             {activeProvider && activeAction && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/60 backdrop-blur-md animate-in fade-in duration-200">
-                    <div className="bg-surface border border-surface-border rounded-3xl shadow-soft w-full max-w-xl overflow-hidden animate-in zoom-in-95 duration-200 max-h-[92vh] flex flex-col">
-                        <div className="px-8 py-6 border-b border-surface-border flex justify-between items-center bg-surface-muted/50">
-                            <div className="flex items-center min-w-0">
-                                <div className="w-10 h-10 rounded-xl bg-white ring-1 ring-surface-border flex items-center justify-center mr-3 flex-shrink-0">
-                                    <BrandLogo providerId={activeProvider.id} className="w-6 h-6" />
-                                </div>
-                                <div className="min-w-0">
-                                    <h3 className="text-lg font-bold text-ink tracking-tight truncate">{activeProvider.name}</h3>
-                                    <p className="text-[11px] text-ink-soft font-medium truncate">{providerDescription(activeProvider)}</p>
-                                </div>
-                            </div>
-                            <div className="flex items-center gap-2 flex-shrink-0">
-                                {activeProvider.docsUrl && (
-                                    <a
-                                        href={activeProvider.docsUrl}
-                                        target="_blank"
-                                        rel="noreferrer noopener"
-                                        title={t('tools.docsTitle', { name: activeProvider.name })}
-                                        className="px-3 py-2 text-[11px] font-bold text-brand-600 hover:text-white hover:bg-brand-600 border border-brand-500/30 hover:border-brand-600 rounded-xl uppercase tracking-widest transition-all flex items-center"
-                                    >
-                                        <BookOpen className="w-3.5 h-3.5 mr-1.5" />
-                                        {t('provider.docs')}
+                <Modal
+                    open
+                    onClose={closeProviderConfig}
+                    title={activeProvider.name}
+                    description={providerDescription(activeProvider)}
+                    footer={
+                        <>
+                            <Button onClick={closeProviderConfig}>{tc('actions.cancel')}</Button>
+                            <Button variant="primary" loading={providerSaving} onClick={handleSaveProviderTool}>
+                                {providerSaving ? t('tools.saving') : t('tools.save')}
+                            </Button>
+                        </>
+                    }
+                >
+                    <div className="space-y-6">
+                        {activeProvider.docsUrl && (
+                            <a
+                                href={activeProvider.docsUrl}
+                                target="_blank"
+                                rel="noreferrer noopener"
+                                className={cn(linkClasses, 'inline-flex items-center gap-1.5 text-sm')}
+                            >
+                                {t('provider.docs', { name: activeProvider.name })}
+                                <ExternalLink aria-hidden className="size-4" />
+                            </a>
+                        )}
+
+                        <Field
+                            label={t('provider.action')}
+                            hint={actionCopy(activeProvider, activeAction, 'description')}
+                            labelAction={
+                                activeAction.docsUrl ? (
+                                    <a href={activeAction.docsUrl} target="_blank" rel="noreferrer noopener" className={cn(linkClasses, 'text-sm')}>
+                                        {t('provider.endpointDocs')}
                                     </a>
-                                )}
-                                <button onClick={closeProviderConfig} className="p-2 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-colors">
-                                    <X className="w-5 h-5" />
-                                </button>
-                            </div>
-                        </div>
+                                ) : undefined
+                            }
+                        >
+                            <Select value={activeAction.id} onChange={e => handleChangeAction(e.target.value)}>
+                                {activeProvider.actions.map(a => (
+                                    <option key={a.id} value={a.id}>{actionCopy(activeProvider, a, 'name')}</option>
+                                ))}
+                            </Select>
+                        </Field>
 
-                        <div className="p-8 space-y-5 overflow-y-auto custom-scrollbar">
-                            {/* Action picker */}
-                            <div>
-                                <div className="flex items-center justify-between mb-2">
-                                    <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest">{t('provider.action')}</label>
-                                    {activeAction.docsUrl && (
-                                        <a
-                                            href={activeAction.docsUrl}
-                                            target="_blank"
-                                            rel="noreferrer noopener"
-                                            className="text-[10px] font-bold text-brand-600 hover:text-brand-700 uppercase tracking-widest transition-colors flex items-center"
-                                        >
-                                            <ExternalLink className="w-3 h-3 mr-1" />
-                                            {t('provider.endpointDocs')}
-                                        </a>
-                                    )}
-                                </div>
-                                <select
-                                    value={activeAction.id}
-                                    onChange={e => handleChangeAction(e.target.value)}
-                                    className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl text-ink font-medium text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none cursor-pointer"
-                                >
-                                    {activeProvider.actions.map(a => (
-                                        <option key={a.id} value={a.id}>{actionCopy(activeProvider, a, 'name')}</option>
-                                    ))}
-                                </select>
-                                <p className="text-[11px] text-ink-soft font-medium mt-2 leading-snug">{actionCopy(activeProvider, activeAction, 'description')}</p>
-                            </div>
-
-                            {/* Connection — OAuth providers use a workspace-level account.
-                                Non-OAuth providers fall through to the static credential inputs. */}
-                            {activeProvider.oauthProvider === 'google' ? (
-                                <div className="space-y-3 pt-2 border-t border-surface-border">
-                                    <h4 className="text-xs font-bold text-brand-600 uppercase tracking-widest pt-3">{t('google.heading')}</h4>
-                                    {!googleConn ? (
-                                        <div className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl text-xs text-ink-soft font-medium">{t('google.checking')}</div>
-                                    ) : !googleConn.connected ? (
-                                        <div className="space-y-3">
-                                            <div className="px-4 py-3 bg-surface-muted border border-surface-border rounded-xl text-xs text-ink-soft leading-relaxed">
-                                                {t('google.notConnected', { action: actionCopy(activeProvider, activeAction, 'name'), count: (activeAction.scopes || []).length })}
-                                            </div>
-                                            <button
-                                                type="button"
-                                                onClick={() => startGoogleAuth(activeAction.scopes || [])}
-                                                disabled={googleAuthLoading}
-                                                className="w-full px-4 py-3 bg-white hover:bg-surface-muted disabled:bg-surface-sunken border border-surface-border rounded-xl text-sm font-bold text-ink active:scale-[0.99] transition-all flex items-center justify-center gap-3 shadow-soft"
-                                            >
-                                                {googleAuthLoading ? (
-                                                    <><Loader2 className="w-4 h-4 animate-spin" /> {t('google.opening')}</>
-                                                ) : (
-                                                    <>{t('google.connectAccount')}</>
-                                                )}
-                                            </button>
-                                        </div>
-                                    ) : (
-                                        <div className="space-y-3">
-                                            <div className="px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-3">
-                                                <CheckCircle2 className="w-4 h-4 text-emerald-700 mt-0.5 flex-shrink-0" />
-                                                <div className="min-w-0 flex-1">
-                                                    <div className="text-xs font-bold text-emerald-700 uppercase tracking-widest">{tc('status.connected')}</div>
-                                                    <div className="text-sm font-semibold text-ink truncate">{googleConn.email}</div>
-                                                    <div className="text-[11px] text-ink-soft font-medium mt-0.5">
-                                                        {t('google.permissionsGranted', { count: googleConn.scopes?.length || 0 })}
-                                                    </div>
-                                                </div>
-                                            </div>
-
-                                            {(() => {
-                                                const required = activeAction.scopes || [];
-                                                const missing = required.filter(s => !(googleConn.scopes || []).includes(s));
-                                                if (missing.length === 0) {
-                                                    return (
-                                                        <div className="px-4 py-2.5 bg-surface-muted border border-surface-border rounded-xl text-[11px] text-ink-soft font-medium">
-                                                            {t('google.permissionReady')}
-                                                        </div>
-                                                    );
-                                                }
-                                                return (
-                                                    <div className="space-y-2">
-                                                        <div className="px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-xl">
-                                                            <div className="flex items-start gap-2">
-                                                                <Info className="w-4 h-4 text-amber-700 mt-0.5 flex-shrink-0" />
-                                                                <div className="text-[11px] text-amber-900 font-medium leading-relaxed">
-                                                                    <span className="font-bold">{t('google.needsPermissions', { count: missing.length, action: actionCopy(activeProvider, activeAction, 'name') })}</span>
-                                                                    <ul className="mt-1 ml-3 list-disc font-mono text-[10px]">
-                                                                        {missing.map(s => <li key={s}>{s.replace('https://www.googleapis.com/auth/', '')}</li>)}
-                                                                    </ul>
-                                                                </div>
-                                                            </div>
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => startGoogleAuth(required)}
-                                                            disabled={googleAuthLoading}
-                                                            className="w-full px-4 py-3 bg-brand-600 hover:bg-brand-500 disabled:bg-surface-sunken text-white text-sm font-bold rounded-xl transition-all active:scale-[0.99] flex items-center justify-center gap-2"
-                                                        >
-                                                            {googleAuthLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                                                            {t('google.grant')}
-                                                        </button>
-                                                    </div>
-                                                );
-                                            })()}
-
-                                            <div className="flex gap-2">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => startGoogleAuth(scopesForProvider(activeProvider))}
-                                                    disabled={googleAuthLoading}
-                                                    className="flex-1 px-3 py-2 text-[11px] font-bold text-ink-soft hover:text-ink hover:bg-surface-muted border border-surface-border rounded-lg transition-all uppercase tracking-widest"
-                                                >
-                                                    {t('google.reauthorize')}
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={disconnectGoogle}
-                                                    className="flex-1 px-3 py-2 text-[11px] font-bold text-red-600 hover:bg-red-50 border border-red-200 rounded-lg transition-all uppercase tracking-widest"
-                                                >
-                                                    {tc('actions.disconnect')}
-                                                </button>
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                            ) : activeProvider.credentialFields.length > 0 ? (
-                                <div className="space-y-4 pt-2 border-t border-surface-border">
-                                    <h4 className="text-xs font-bold text-brand-600 uppercase tracking-widest pt-3">{t('provider.credentials')}</h4>
-                                    {activeProvider.credentialFields.map(f => (
-                                        <div key={f.key}>
-                                            <label className="block text-xs font-bold text-ink-soft uppercase tracking-widest mb-2">
-                                                {f.label} <span className="text-brand-500">*</span>
-                                            </label>
-                                            <input
-                                                type={f.secret ? 'password' : 'text'}
-                                                value={providerCreds[f.key] || ''}
-                                                onChange={e => setProviderCreds({ ...providerCreds, [f.key]: e.target.value })}
-                                                placeholder={f.placeholder || ''}
-                                                className="w-full px-4 py-3 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink font-mono text-sm placeholder:text-ink-faint"
-                                            />
-                                            {f.helper && (
-                                                <p className="text-[11px] text-ink-soft mt-1.5 font-medium">{f.helper}</p>
-                                            )}
-                                        </div>
-                                    ))}
-                                </div>
-                            ) : null}
-
-                            {/* Resource picker — only shown for actions that declare a `resource` binding
-                                (Sheets/Docs). The picked file's ID gets baked into the URL on save and
-                                that parameter is hidden from the AI's tool schema. */}
-                            {activeAction.resource && activeProvider.oauthProvider === 'google' && googleConn?.connected && (() => {
-                                const hasDrive = (googleConn.scopes || []).includes('https://www.googleapis.com/auth/drive.metadata.readonly');
-                                const kind = activeAction.resource.kind;
-                                return (
-                                    <div className="space-y-3 pt-2 border-t border-surface-border">
-                                        <div className="flex items-center justify-between pt-3">
-                                            <h4 className="text-xs font-bold text-brand-600 uppercase tracking-widest">{t(`resource.${kind}.heading`)} <span className="text-brand-500">*</span></h4>
-                                            {hasDrive && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => fetchResources(kind, resourceSearch)}
-                                                    className="text-[10px] font-bold text-ink-soft hover:text-ink uppercase tracking-widest"
-                                                    title={t('resource.refreshTitle')}
-                                                >
-                                                    {t('resource.refresh')}
-                                                </button>
-                                            )}
-                                        </div>
-                                        {!hasDrive ? (
-                                            <div className="space-y-2">
-                                                <div className="px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2">
-                                                    <Info className="w-4 h-4 text-amber-700 mt-0.5 flex-shrink-0" />
-                                                    <div className="text-[11px] text-amber-900 font-medium leading-relaxed">
-                                                        {t.rich(`resource.${kind}.grantHint`, {
-                                                            scope: 'drive.metadata.readonly',
-                                                            mono: chunks => <span className="font-mono">{chunks}</span>,
-                                                        })}
-                                                    </div>
-                                                </div>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => startGoogleAuth(activeAction.scopes || [])}
-                                                    disabled={googleAuthLoading}
-                                                    className="w-full px-4 py-3 bg-brand-600 hover:bg-brand-500 disabled:bg-surface-sunken text-white text-sm font-bold rounded-xl transition-all active:scale-[0.99] flex items-center justify-center gap-2"
-                                                >
-                                                    {googleAuthLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                                                    {t('resource.grantDrive')}
-                                                </button>
-                                            </div>
+                        {/* OAuth providers use one workspace-level account; the others take static credentials. */}
+                        {activeProvider.oauthProvider === 'google' ? (
+                            <section className="space-y-3 border-t pt-6">
+                                <h3 className={sectionTitle}>{t('google.heading')}</h3>
+                                {!googleConn ? (
+                                    <Spinner label={t('google.checking')} />
+                                ) : !googleConn.connected ? (
+                                    <>
+                                        <p className="text-sm text-ink-muted">
+                                            {t('google.notConnected', {
+                                                action: actionCopy(activeProvider, activeAction, 'name'),
+                                                count: (activeAction.scopes || []).length,
+                                            })}
+                                        </p>
+                                        <Button loading={googleAuthLoading} onClick={() => startGoogleAuth(activeAction.scopes || [])}>
+                                            {googleAuthLoading ? t('google.opening') : t('google.connectAccount')}
+                                        </Button>
+                                    </>
+                                ) : (
+                                    <>
+                                        <Notice tone="success" title={tc('status.connected')}>
+                                            <p className="truncate">{googleConn.email}</p>
+                                            <p>{t('google.permissionsGranted', { count: googleConn.scopes?.length || 0 })}</p>
+                                        </Notice>
+                                        {googleMissing.length === 0 ? (
+                                            <p className="text-sm text-ink-soft">{t('google.permissionReady')}</p>
                                         ) : (
-                                            <div className="space-y-2">
-                                                {pickedResource && (
-                                                    <div className="px-3 py-2.5 bg-brand-50 border border-brand-200 rounded-xl flex items-center justify-between gap-2">
-                                                        <div className="min-w-0 flex-1">
-                                                            <div className="text-[10px] font-bold text-brand-700 uppercase tracking-widest">{t('resource.selected')}</div>
-                                                            <div className="text-sm font-semibold text-ink truncate">{pickedResource.name}</div>
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setPickedResource(null)}
-                                                            className="text-[10px] font-bold text-ink-soft hover:text-red-600 uppercase tracking-widest"
-                                                        >
-                                                            {t('resource.clear')}
-                                                        </button>
-                                                    </div>
-                                                )}
-                                                <input
-                                                    type="text"
-                                                    placeholder={t(`resource.${kind}.search`)}
-                                                    value={resourceSearch}
-                                                    onChange={e => {
-                                                        const v = e.target.value;
-                                                        setResourceSearch(v);
-                                                        fetchResources(kind, v);
-                                                    }}
-                                                    className="w-full px-4 py-2.5 bg-surface-muted border border-surface-border rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none text-ink text-sm placeholder:text-ink-faint"
-                                                />
-                                                <div className="max-h-48 overflow-y-auto custom-scrollbar border border-surface-border rounded-xl divide-y divide-surface-border">
-                                                    {resourceLoading ? (
-                                                        <div className="px-3 py-3 text-[11px] text-ink-soft font-medium flex items-center gap-2">
-                                                            <Loader2 className="w-3.5 h-3.5 animate-spin" /> {tc('status.loading')}
-                                                        </div>
-                                                    ) : !resourceFiles || resourceFiles.length === 0 ? (
-                                                        <div className="px-3 py-3 text-[11px] text-ink-soft font-medium">
-                                                            {t(`resource.${kind}.empty`)}
-                                                        </div>
-                                                    ) : (
-                                                        resourceFiles.map(f => (
-                                                            <button
-                                                                key={f.id}
-                                                                type="button"
-                                                                onClick={() => setPickedResource(f)}
-                                                                className={cn(
-                                                                    "w-full text-left px-3 py-2.5 hover:bg-surface-muted transition-colors flex items-center justify-between gap-3",
-                                                                    pickedResource?.id === f.id && "bg-brand-50"
-                                                                )}
-                                                            >
-                                                                <span className="text-sm font-medium text-ink truncate">{f.name}</span>
-                                                                {pickedResource?.id === f.id && <CheckCircle2 className="w-4 h-4 text-brand-600 flex-shrink-0" />}
-                                                            </button>
-                                                        ))
-                                                    )}
-                                                </div>
-                                            </div>
-                                        )}
-                                    </div>
-                                );
-                            })()}
-
-                        </div>
-
-                        <div className="px-8 py-5 border-t border-surface-border flex space-x-3 bg-surface-muted/30">
-                            <button type="button" onClick={closeProviderConfig} className="flex-1 px-5 py-3 text-sm font-bold text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-all">{tc('actions.cancel')}</button>
-                            <button
-                                type="button"
-                                onClick={handleSaveProviderTool}
-                                disabled={providerSaving}
-                                className="flex-1 px-5 py-3 bg-brand-600 hover:bg-brand-500 disabled:bg-surface-sunken disabled:text-ink-soft text-white text-sm font-bold rounded-xl shadow-lg shadow-brand-500/30 disabled:shadow-none transition-all active:scale-95 flex items-center justify-center"
-                            >
-                                {providerSaving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> {t('tools.saving')}</> : t('tools.save')}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {isWizardOpen && (
-                <div className="fixed inset-0 bg-ink/60 backdrop-blur-md flex items-center justify-center z-50 p-4 animate-in fade-in duration-200">
-                    <div className="bg-surface rounded-3xl border border-surface-border shadow-soft w-full max-w-2xl h-[80vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
-                        <div className="px-6 py-4 border-b border-surface-border flex items-center justify-between bg-surface-muted/50">
-                            <div className="flex items-center gap-3">
-                                <div className="w-10 h-10 rounded-2xl bg-brand-500/10 text-brand-600 flex items-center justify-center ring-1 ring-brand-500/20">
-                                    <Sparkles className="w-5 h-5" />
-                                </div>
-                                <div>
-                                    <h2 className="text-lg font-bold text-ink tracking-tight">{wizardEditingAgent ? t('wizard.editTitle', { name: wizardEditingAgent.name }) : t('wizard.title')}</h2>
-                                    <p className="text-xs text-ink-soft font-medium">{wizardEditingAgent ? t('wizard.editSubtitle') : t('wizard.subtitle')}</p>
-                                </div>
-                            </div>
-                            <button
-                                onClick={() => setIsWizardOpen(false)}
-                                className="p-2 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-colors"
-                            >
-                                <X className="w-5 h-5" />
-                            </button>
-                        </div>
-
-                        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4 custom-scrollbar">
-                            {wizardMessages.map((m, i) => (
-                                <div key={i} className={cn('flex', m.role === 'user' ? 'justify-end' : 'justify-start')}>
-                                    <div
-                                        className={cn(
-                                            'max-w-[80%] px-4 py-3 rounded-2xl text-sm leading-relaxed',
-                                            m.role === 'user'
-                                                ? 'bg-brand-600 text-white rounded-br-md whitespace-pre-wrap [overflow-wrap:anywhere]'
-                                                : 'bg-surface-muted text-ink border border-surface-border rounded-bl-md'
-                                        )}
-                                    >
-                                        {/* The model answers in Markdown; what the operator typed stays literal. */}
-                                        {m.role === 'assistant'
-                                            ? <FormattedText syntax="markdown" text={m.display ?? m.content} />
-                                            : m.display ?? m.content}
-                                    </div>
-                                </div>
-                            ))}
-                            {wizardSending && (
-                                <div className="flex justify-start">
-                                    <div className="px-4 py-3 rounded-2xl bg-surface-muted text-ink-soft border border-surface-border flex items-center gap-2">
-                                        <Loader2 className="w-4 h-4 animate-spin" />
-                                        <span className="text-sm font-medium">{wizardReadingDoc ? t('wizard.reading') : t('wizard.thinking')}</span>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-
-                        <div className="px-6 py-4 border-t border-surface-border bg-surface-muted/30">
-                            {wizardAttachments.length > 0 && (
-                                <div className="mb-3 space-y-2">
-                                    {wizardAttachments.map(att => (
-                                        <div key={att.id} className="flex items-center gap-2 bg-surface border border-surface-border rounded-xl px-3 py-2">
-                                            {att.kind === 'image' ? (
-                                                <ImageIcon className="w-4 h-4 text-brand-600 shrink-0" />
-                                            ) : (
-                                                <FileText className="w-4 h-4 text-brand-600 shrink-0" />
-                                            )}
-                                            <div className="flex-1 min-w-0">
-                                                <p className="text-xs font-semibold text-ink truncate">{att.file.name}</p>
-                                                {att.kind === 'image' && (
-                                                    <input
-                                                        value={att.caption}
-                                                        onChange={e => setAttachmentCaption(att.id, e.target.value)}
-                                                        placeholder={t('wizard.captionPlaceholder')}
-                                                        className="mt-1 w-full text-[11px] px-2 py-1 bg-surface-muted border border-surface-border rounded-lg text-ink placeholder:text-ink-faint focus:outline-none focus:ring-1 focus:ring-brand-500/30"
-                                                    />
-                                                )}
-                                            </div>
-                                            <button
-                                                onClick={() => removeWizardAttachment(att.id)}
-                                                className="p-1 text-ink-faint hover:text-ink hover:bg-surface-muted rounded-lg transition-colors shrink-0"
+                                            <Notice
+                                                tone="warning"
+                                                title={t('google.needsPermissions', {
+                                                    count: googleMissing.length,
+                                                    action: actionCopy(activeProvider, activeAction, 'name'),
+                                                })}
+                                                action={
+                                                    <Button size="sm" loading={googleAuthLoading} onClick={() => startGoogleAuth(activeAction.scopes || [])}>
+                                                        {t('google.grant')}
+                                                    </Button>
+                                                }
                                             >
-                                                <X className="w-3.5 h-3.5" />
-                                            </button>
+                                                <ul className="list-disc space-y-1 pl-5">
+                                                    {googleMissing.map(s => (
+                                                        <li key={s} className="break-all">{s.replace('https://www.googleapis.com/auth/', '')}</li>
+                                                    ))}
+                                                </ul>
+                                            </Notice>
+                                        )}
+                                        <div className="flex flex-wrap gap-2">
+                                            <Button size="sm" disabled={googleAuthLoading} onClick={() => startGoogleAuth(scopesForProvider(activeProvider))}>
+                                                {t('google.reauthorize')}
+                                            </Button>
+                                            <Button size="sm" onClick={disconnectGoogle}>{tc('actions.disconnect')}</Button>
                                         </div>
-                                    ))}
-                                </div>
-                            )}
-                            {wizardDraft && (
-                                <button
-                                    type="button"
-                                    onClick={createAgentFromWizard}
-                                    disabled={wizardSending}
-                                    className="mb-3 w-full px-4 py-3 bg-emerald-600 hover:bg-emerald-500 disabled:bg-surface-sunken disabled:text-ink-soft text-white font-bold rounded-xl shadow-lg shadow-emerald-500/30 disabled:shadow-none transition-all active:scale-95 flex items-center justify-center gap-2"
-                                >
-                                    <CheckCircle2 className="w-4 h-4" />
-                                    {wizardEditingAgent ? t('wizard.applyChanges') : t('wizard.createFromDraft')}
-                                </button>
-                            )}
-                            <div className="flex items-end gap-2">
-                                <label className="px-3 py-3 bg-surface border border-surface-border hover:bg-surface-muted text-ink-soft hover:text-ink rounded-xl transition-colors cursor-pointer flex items-center shrink-0" title={t('wizard.attachTitle')}>
-                                    <Paperclip className="w-4 h-4" />
-                                    <input
-                                        type="file"
-                                        multiple
-                                        accept="image/*,.pdf,.doc,.docx,.txt,.md,.csv,.xlsx,.ppt,.pptx"
-                                        className="hidden"
-                                        onChange={e => {
-                                            addWizardFiles(e.target.files);
-                                            e.target.value = '';
-                                        }}
-                                    />
-                                </label>
-                                <textarea
-                                    value={wizardInput}
-                                    onChange={e => setWizardInput(e.target.value)}
-                                    onKeyDown={e => {
-                                        if (e.key === 'Enter' && !e.shiftKey) {
-                                            e.preventDefault();
-                                            sendWizardMessage();
-                                        }
-                                    }}
-                                    placeholder={t('wizard.inputPlaceholder')}
-                                    rows={1}
-                                    className="flex-1 px-4 py-3 bg-surface border border-surface-border rounded-xl text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 resize-none"
-                                    disabled={wizardSending}
-                                />
-                                <button
-                                    onClick={sendWizardMessage}
-                                    disabled={wizardSending || (!wizardInput.trim() && wizardAttachments.every(a => announcedAttachmentIds.includes(a.id)))}
-                                    className="px-4 py-3 bg-brand-600 hover:bg-brand-500 disabled:bg-surface-sunken disabled:text-ink-soft text-white font-bold rounded-xl shadow-lg shadow-brand-500/30 disabled:shadow-none transition-all active:scale-95 flex items-center"
-                                >
-                                    <Send className="w-4 h-4" />
-                                </button>
-                            </div>
-                            <p className="text-[10px] text-ink-faint mt-2 text-center font-medium">
-                                {wizardDraft
-                                    ? t(wizardEditingAgent ? 'wizard.footerDraftEdit' : 'wizard.footerDraftCreate')
-                                    : t(INTEGRATIONS_ENABLED ? 'wizard.footerIntegrations' : 'wizard.footer')}
-                            </p>
-                        </div>
+                                    </>
+                                )}
+                            </section>
+                        ) : activeProvider.credentialFields.length > 0 ? (
+                            <section className="space-y-4 border-t pt-6">
+                                <h3 className={sectionTitle}>{t('provider.credentials')}</h3>
+                                {activeProvider.credentialFields.map(f => (
+                                    <Field key={f.key} label={f.label} hint={f.helper} required>
+                                        <Input
+                                            type={f.secret ? 'password' : 'text'}
+                                            autoComplete="off"
+                                            value={providerCreds[f.key] || ''}
+                                            onChange={e => setProviderCreds({ ...providerCreds, [f.key]: e.target.value })}
+                                            placeholder={f.placeholder || ''}
+                                        />
+                                    </Field>
+                                ))}
+                            </section>
+                        ) : null}
+
+                        {/* Resource picker for actions bound to one Drive file (Sheets/Docs). The
+                            picked file's ID is baked into the URL on save and hidden from the AI. */}
+                        {activeAction.resource && activeProvider.oauthProvider === 'google' && googleConn?.connected && (() => {
+                            const kind = activeAction.resource.kind;
+                            return (
+                                <section className="space-y-3 border-t pt-6">
+                                    <div className="flex items-center justify-between gap-3">
+                                        <h3 className={sectionTitle}>{t(`resource.${kind}.heading`)}</h3>
+                                        {hasDriveScope && (
+                                            <Button variant="ghost" size="sm" leadingIcon={<RotateCw />} onClick={() => fetchResources(kind, resourceSearch)}>
+                                                {t('resource.refresh')}
+                                            </Button>
+                                        )}
+                                    </div>
+                                    {!hasDriveScope ? (
+                                        <Notice
+                                            tone="warning"
+                                            action={
+                                                <Button size="sm" loading={googleAuthLoading} onClick={() => startGoogleAuth(activeAction.scopes || [])}>
+                                                    {t('resource.grantDrive')}
+                                                </Button>
+                                            }
+                                        >
+                                            {t.rich(`resource.${kind}.grantHint`, {
+                                                scope: 'drive.metadata.readonly',
+                                                mono: chunks => <code className={codeClass}>{chunks}</code>,
+                                            })}
+                                        </Notice>
+                                    ) : (
+                                        <div className="space-y-2">
+                                            {pickedResource && (
+                                                <div className="flex items-center justify-between gap-3">
+                                                    <p className="min-w-0 truncate text-sm text-ink-muted">
+                                                        {t.rich('resource.selectedName', {
+                                                            name: pickedResource.name,
+                                                            b: chunks => <span className="font-medium text-ink">{chunks}</span>,
+                                                        })}
+                                                    </p>
+                                                    <Button variant="ghost" size="sm" onClick={() => setPickedResource(null)}>
+                                                        {t('resource.clear')}
+                                                    </Button>
+                                                </div>
+                                            )}
+                                            <Input
+                                                size="sm"
+                                                leadingIcon={<Search />}
+                                                aria-label={t(`resource.${kind}.search`)}
+                                                placeholder={t(`resource.${kind}.search`)}
+                                                value={resourceSearch}
+                                                onChange={e => {
+                                                    const v = e.target.value;
+                                                    setResourceSearch(v);
+                                                    fetchResources(kind, v);
+                                                }}
+                                            />
+                                            <div className="max-h-48 overflow-y-auto rounded-card border">
+                                                {resourceLoading ? (
+                                                    <div className="px-4 py-3">
+                                                        <Spinner label={tc('status.loading')} />
+                                                    </div>
+                                                ) : !resourceFiles || resourceFiles.length === 0 ? (
+                                                    <p className="px-4 py-3 text-sm text-ink-soft">{t(`resource.${kind}.empty`)}</p>
+                                                ) : (
+                                                    <ul className="divide-y">
+                                                        {resourceFiles.map(f => (
+                                                            <li key={f.id}>
+                                                                <ListRow
+                                                                    title={f.name}
+                                                                    selected={pickedResource?.id === f.id}
+                                                                    onClick={() => setPickedResource(f)}
+                                                                    trailing={
+                                                                        pickedResource?.id === f.id
+                                                                            ? <CheckCircle2 aria-hidden className="size-4 text-brand" />
+                                                                            : undefined
+                                                                    }
+                                                                />
+                                                            </li>
+                                                        ))}
+                                                    </ul>
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
+                                </section>
+                            );
+                        })()}
                     </div>
-                </div>
+                </Modal>
             )}
+
+            {/* AI BUILDER: the owner's messages are outgoing, the assistant's incoming. */}
+            <Modal
+                open={isWizardOpen}
+                onClose={() => setIsWizardOpen(false)}
+                size="lg"
+                // Phones get the full height, so the conversation isn't squeezed by the composer.
+                className="h-[calc(100dvh-2rem)] sm:h-[80vh]"
+                title={wizardEditingAgent ? t('wizard.editTitle', { name: wizardEditingAgent.name }) : t('wizard.title')}
+                description={wizardEditingAgent ? t('wizard.editSubtitle') : t('wizard.subtitle')}
+                footer={
+                    <div className="min-w-0 flex-1 space-y-3">
+                        {/* Info, not success: nothing is saved until the owner reviews the form. */}
+                        {wizardDraft && (
+                            <Notice
+                                tone="info"
+                                action={
+                                    <Button variant="primary" size="sm" disabled={wizardSending} onClick={createAgentFromWizard}>
+                                        {wizardEditingAgent ? t('wizard.applyChanges') : t('wizard.createFromDraft')}
+                                    </Button>
+                                }
+                            >
+                                {wizardEditingAgent ? t('wizard.draftBodyEdit') : t('wizard.draftBodyCreate')}
+                            </Notice>
+                        )}
+                        <ChatComposer
+                            value={wizardInput}
+                            onValueChange={setWizardInput}
+                            onSend={sendWizardMessage}
+                            aria-label={t('wizard.inputLabel')}
+                            placeholder={t('wizard.inputPlaceholder')}
+                            sendLabel={t('wizard.send')}
+                            attach={
+                                <FileButton
+                                    iconOnly
+                                    variant="ghost"
+                                    multiple
+                                    accept={WIZARD_ACCEPT}
+                                    aria-label={t('wizard.attachTitle')}
+                                    leadingIcon={<Paperclip />}
+                                    onFiles={addWizardFiles}
+                                />
+                            }
+                            attachments={
+                                wizardAttachments.length > 0
+                                    ? wizardAttachments.map(att => (
+                                          <WizardAttachmentChip
+                                              key={att.id}
+                                              att={att}
+                                              meta={formatKb(att.file.size)}
+                                              t={t}
+                                              onCaption={caption => setAttachmentCaption(att.id, caption)}
+                                              onRemove={() => removeWizardAttachment(att.id)}
+                                          />
+                                      ))
+                                    : undefined
+                            }
+                            canSend={wizardInput.trim() !== '' || hasNewWizardAttachments}
+                            sending={wizardSending}
+                            hint={t(INTEGRATIONS_ENABLED ? 'wizard.footerIntegrations' : 'wizard.footer')}
+                        />
+                    </div>
+                }
+            >
+                <div>
+                    {wizardMessages.map((m, i) => {
+                        const prev = wizardMessages[i - 1];
+                        const newRun = !prev || prev.role !== m.role;
+                        return (
+                            <ChatBubble
+                                key={i}
+                                direction={m.role === 'user' ? 'out' : 'in'}
+                                sender={m.role === 'assistant' && newRun ? { kind: 'ai' } : undefined}
+                                className={i === 0 ? undefined : newRun ? 'mt-4' : 'mt-1'}
+                            >
+                                {/* The model answers in Markdown; what the owner typed stays literal. */}
+                                {m.role === 'assistant' ? (
+                                    <FormattedText syntax="markdown" text={m.display ?? m.content} />
+                                ) : (
+                                    <span className="whitespace-pre-wrap">{m.display ?? m.content}</span>
+                                )}
+                            </ChatBubble>
+                        );
+                    })}
+                    {wizardSending && (
+                        <ChatTyping className="mt-4" label={wizardReadingDoc ? t('wizard.reading') : t('wizard.thinking')} />
+                    )}
+                    <div ref={wizardEndRef} className="scroll-mb-4" />
+                </div>
+            </Modal>
         </div>
     );
 }

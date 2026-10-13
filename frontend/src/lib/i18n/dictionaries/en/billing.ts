@@ -7,13 +7,23 @@ export const billing = {
     page: {
         subtitle: 'Your current plan, usage limits, and upgrades.',
         loading: 'Loading plans…',
+        loadError: "We couldn't load your plan or the plan list.",
     },
     current: {
         plan: 'Current plan',
+        planLabel: 'Plan',
+        priceLabel: 'Price',
+        endLabel: 'Active until',
         // Nothing renews on its own: a payment buys a fixed 30-day period, and a
         // cancelled plan still runs to this date, so this is an end date.
         activeUntil: 'Active until {date}',
         // Subscription statuses other than 'active'; the raw value is never shown.
+        // Notice in the current-plan card while the status is past_due. The
+        // backend then serves Starter ({plan}), and nothing is owed.
+        pastDue: {
+            title: "Your last payment didn't go through",
+            body: "You're on the {plan} plan and owe nothing. To upgrade, choose a plan below and pay again.",
+        },
         status: {
             // Set when an iPaymu payment fails; the plan drops to Starter and
             // nothing is owed, so this must not read as a debt.
@@ -23,8 +33,8 @@ export const billing = {
         },
     },
     plans: {
+        heading: 'Compare plans',
         free: 'Free',
-        mostPopular: 'Most popular',
         // The backend sends English taglines; these replace them for known plans.
         starter: { tagline: 'Try Relay with your personal WhatsApp.' },
         pro: { tagline: 'For small businesses running 1-3 WhatsApp numbers.' },
@@ -40,11 +50,19 @@ export const billing = {
         customTools: 'Custom tools',
         googleIntegrations: 'Google Workspace integrations',
         routing: 'Route chats across agents',
-        comingSoon: 'coming soon',
+        // Screen-reader suffix on a feature the plan doesn't include.
+        notIncluded: 'not included',
+        // While integrations are switched off (INTEGRATIONS_ENABLED), one muted line per plan.
+        comingSoon: {
+            both: 'Coming soon: custom tools and Google Workspace integrations',
+            customTools: 'Coming soon: custom tools',
+            google: 'Coming soon: Google Workspace integrations',
+        },
     },
     actions: {
         downgrade: 'Downgrade',
-        downgradeLater: 'Downgrade support coming later',
+        downgradeLater: "Switching to a lower plan isn't available yet.",
+        currentNote: "You're on this plan.",
         redirecting: 'Redirecting…',
         upgradeTo: 'Upgrade to {plan}',
     },
@@ -64,8 +82,12 @@ export const billing = {
         title: 'Payment successful',
         confirming: 'Confirming payment…',
         // {plan} can be Pro or Business, so don't name a tier here.
-        unlocked: "You're on the <b>{plan}</b> plan. All its features are now unlocked.",
+        // Not "all features unlocked": some plan features are still coming soon.
+        unlocked: 'Your <b>{plan}</b> plan is now active.',
         waiting: 'Waiting for iPaymu to confirm your payment. This usually takes a few seconds.',
+        checking: 'Checking payment status…',
+        slow: "iPaymu hasn't confirmed the payment yet. If you completed it, check again in a moment.",
+        checkAgain: 'Check again',
         goToInbox: 'Go to Inbox',
     },
     failed: {
@@ -73,5 +95,9 @@ export const billing = {
         body: "You cancelled or the payment didn't go through. Nothing was charged.",
         tryAgain: 'Try again',
         backToInbox: 'Back to inbox',
+    },
+    // The header on /billing/success and /billing/failed.
+    result: {
+        homeLink: 'Relay home',
     },
 } satisfies MessageTree;

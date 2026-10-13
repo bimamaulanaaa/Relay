@@ -2,6 +2,7 @@
 
 import { Fragment, useMemo, type Key, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { linkClasses } from '@/components/ui/styles';
 
 // Chat text → React nodes. Bodies come from customers and from model output,
 // so nothing here builds HTML strings: every character reaches the DOM as a
@@ -450,14 +451,11 @@ function markdownBlocks(text: string): Block[] {
 
 // ───── Rendering ─────
 
-// Tinting with currentColor keeps code readable on every bubble: dark ink on
-// light surfaces, light ink in dark mode, white text on the brand bubble.
-const CODE_TINT = '[background-color:color-mix(in_srgb,currentColor_12%,transparent)]';
-const INLINE_CODE = cn('rounded px-1 py-0.5 font-mono text-[0.9em]', CODE_TINT);
-const CODE_BLOCK = cn(
-    'my-1 rounded-lg px-3 py-2 font-mono text-[0.85em] leading-snug whitespace-pre-wrap [overflow-wrap:anywhere]',
-    CODE_TINT,
-);
+// Design tokens (DESIGN.md): chat bubbles are ink on surface / primary-subtle
+// in both modes, so code sits in a sunken well and links use the link recipe.
+const INLINE_CODE = 'rounded-badge bg-surface-sunken px-1 py-0.5 font-mono text-xs';
+const CODE_BLOCK =
+    'my-1 rounded-control bg-surface-sunken px-3 py-2 font-mono text-xs leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]';
 
 function renderInline(nodes: Inline[]): ReactNode[] {
     return nodes.map((node, k) => {
@@ -473,7 +471,7 @@ function renderInline(nodes: Inline[]): ReactNode[] {
                         href={node.href}
                         target="_blank"
                         rel="noopener noreferrer nofollow"
-                        className="underline underline-offset-2 hover:opacity-80"
+                        className={linkClasses}
                     >
                         {renderInline(node.children)}
                     </a>
@@ -532,7 +530,7 @@ function renderBlocks(blocks: Block[], syntax: MessageSyntax): ReactNode[] {
             case 'code':
                 return <pre key={k} className={CODE_BLOCK}><code>{block.s}</code></pre>;
             case 'hr':
-                return <hr key={k} className="my-2 border-current opacity-20" />;
+                return <hr key={k} className="my-2 border-t" />;
             case 'list':
                 return renderList(block.list, syntax, 0, k);
         }

@@ -6,13 +6,20 @@ import type { MessageTree } from '@/lib/i18n/types';
 // Company name, emails, phone, address and jurisdiction stay in the pages and
 // arrive as {placeholders}; <tags> are rendered by t.rich (bold text and links).
 export const legal = {
+    footer: {
+        // Accessible name of the footer navigation shared by these pages (same word as the homepage footer).
+        label: 'Information',
+    },
     privacy: {
         meta: {
-            title: 'Privacy Policy · Relay',
+            title: 'Privacy policy · Relay',
             description: 'How Relay collects, uses, and protects your data.',
         },
-        title: 'Privacy Policy',
+        title: 'Privacy policy',
         intro: 'This Privacy Policy explains how {company} (“Relay,” “we,” “us”) collects, uses, shares, and protects information when you use the Relay application and related services (the “Service”). Relay is a WhatsApp CRM that uses AI to help businesses reply to their customers.',
+        // Shown instead of intro while the operator's name is still just "Relay" (COMPANY in the page),
+        // so the first sentence doesn't read "Relay (“Relay,” …)". Same clause, operator named once.
+        introWithoutOperator: 'This Privacy Policy explains how Relay (“we,” “us”) collects, uses, shares, and protects information when you use the Relay application and related services (the “Service”). Relay is a WhatsApp CRM that uses AI to help businesses reply to their customers.',
         collect: {
             heading: 'Information we collect',
             account: '<strong>Account information.</strong> Your name and email address, provided through Firebase Authentication when you register or sign in with Google.',
@@ -67,11 +74,13 @@ export const legal = {
     },
     terms: {
         meta: {
-            title: 'Terms of Service · Relay',
+            title: 'Terms of service · Relay',
             description: 'The terms governing your use of Relay.',
         },
-        title: 'Terms of Service',
+        title: 'Terms of service',
         intro: 'These Terms of Service (“Terms”) govern your access to and use of the Relay application and related services (the “Service”) provided by {company} (“Relay,” “we,” “us”). By creating a workspace or using the Service, you agree to these Terms.',
+        // See privacy.introWithoutOperator.
+        introWithoutOperator: 'These Terms of Service (“Terms”) govern your access to and use of the Relay application and related services (the “Service”) provided by Relay (“we,” “us”). By creating a workspace or using the Service, you agree to these Terms.',
         service: {
             heading: 'The Service',
             body: 'Relay is a WhatsApp CRM that uses AI to help you reply to customers, connect a WhatsApp number, build a knowledge base, and optionally integrate third-party tools. Features and limits depend on your subscription plan.',
@@ -122,11 +131,13 @@ export const legal = {
     },
     refund: {
         meta: {
-            title: 'Refund Policy · Relay',
+            title: 'Refund policy · Relay',
             description: 'How refunds and cancellations work for Relay subscriptions.',
         },
-        title: 'Refund Policy',
+        title: 'Refund policy',
         intro: 'This Refund Policy explains how billing, cancellations, and refunds work for paid subscriptions to Relay, operated by {company}. It should be read together with our <terms>Terms of Service</terms>.',
+        // See privacy.introWithoutOperator.
+        introWithoutOperator: 'This Refund Policy explains how billing, cancellations, and refunds work for paid subscriptions to Relay. It should be read together with our <terms>Terms of Service</terms>.',
         billing: {
             heading: 'Subscriptions & billing',
             body: 'Relay offers a free Starter plan and paid plans (Pro and Business) billed on a recurring basis through our payment provider, iPaymu. By subscribing to a paid plan you authorise recurring charges until you cancel.',
@@ -168,7 +179,7 @@ export const legal = {
             title: 'FAQ · Relay',
             description: 'Frequently asked questions about Relay — the WhatsApp CRM with an AI agent.',
         },
-        title: 'Frequently Asked Questions',
+        title: 'Frequently asked questions',
         intro: 'Short answers to the questions we hear most. Still stuck? Reach us at <mail>{email}</mail>.',
         items: {
             whatIsRelay: {
@@ -177,27 +188,29 @@ export const legal = {
             },
             officialApi: {
                 question: 'Do I need the official WhatsApp Business API?',
-                answer: 'No. Relay connects your regular WhatsApp number through an unofficial multi-device gateway — you just scan a QR code. Note that unofficial access can lead to rate-limiting or blocking of your number; you connect at your own risk (see our <terms>Terms</terms>).',
+                answer: 'No. Relay links your regular WhatsApp number as a linked device, the same way WhatsApp Web does, through an unofficial connection. You just scan a QR code. Note that unofficial access can lead to your number being limited or blocked; you connect at your own risk (see our <terms>terms of service</terms>).',
             },
             aiKnowledge: {
                 question: 'How does the AI know what to say?',
-                answer: 'You give your agent a knowledge base — documents, price lists, FAQs — and set its tone. The AI answers from that material rather than making things up, so replies stay grounded in your business’s real information.',
+                answer: 'You give your agent a knowledge base — documents, price lists, FAQs — and set its tone. The AI answers from that material, so its replies are based on your business’s real information. AI can still make mistakes, so check its replies from time to time.',
             },
             humanTakeover: {
-                question: 'Can a human take over a conversation?',
-                answer: 'Yes. The AI handles routine messages and can hand off to your team at any time. Your whole team works from one shared, live WhatsApp inbox.',
+                question: 'Can I take over a conversation from the AI?',
+                answer: 'Yes. The AI handles routine messages and stops replying when a customer needs a person. Relay alerts your fallback number, and you reply from the Relay inbox.',
             },
             dataSafety: {
                 question: 'Is my data safe?',
-                answer: 'We use encryption in transit, store OAuth tokens encrypted, and only share data with the service providers needed to run Relay. See our <privacy>Privacy Policy</privacy> for the full picture, including how to delete your workspace and data.',
+                answer: 'We encrypt data in transit and only share it with the service providers needed to run Relay. See our <privacy>privacy policy</privacy> for the full picture, including how to delete your workspace and data.',
             },
             pricing: {
                 question: 'How much does it cost?',
-                answer: 'There’s a free Starter plan (no card required), plus paid Pro and Business plans with higher limits and routing chats across several agents. Tool integrations are coming soon. You can see current pricing and upgrade inside the app.',
+                answer: 'There’s a free Starter plan (no card required), plus paid Pro and Business plans with higher limits and routing chats across several agents. Tool integrations are coming soon. Current prices are on our <pricing>homepage</pricing>, and you can upgrade from inside the app.',
             },
-            cancel: {
-                question: 'Can I cancel anytime?',
-                answer: 'Yes. Cancelling stops future billing; your plan stays active until the end of the current period, then reverts to Starter. See the <refund>Refund Policy</refund> for details.',
+            // Must match home.pricing.intro: paid plans are one-off 30-day periods
+            // (backend/internal/billing/store.go), so there is no renewal to cancel.
+            renewal: {
+                question: 'Do paid plans renew automatically?',
+                answer: 'No. A paid plan runs for 30 days from your payment and doesn’t renew automatically, so you never need to cancel. When it ends, your workspace goes back to Starter. See the <refund>refund policy</refund> for refunds.',
             },
             connectWhatsapp: {
                 question: 'How do I connect WhatsApp?',
@@ -218,14 +231,15 @@ export const legal = {
             title: 'Contact · Relay',
             description: 'How to reach Relay — email, phone, and business address.',
         },
-        title: 'Contact Us',
+        // Same word as the footer link (common links.contact) and the meta title: one destination, one label.
+        title: 'Contact',
         intro: 'Have a question about Relay, your account, or billing? Reach us through any of the channels below and we’ll get back to you.',
         email: {
             heading: 'Email',
         },
         phone: {
             heading: 'Phone / WhatsApp',
-            line: '<tel>{phone}</tel> (<chat>chat on WhatsApp</chat>)',
+            chat: 'Chat on WhatsApp',
         },
         address: {
             heading: 'Business address',

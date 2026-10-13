@@ -1,14 +1,15 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import Sidebar from '@/components/Sidebar';
 import api from '@/lib/api';
 import { useI18n, useT } from '@/lib/i18n/client';
 import type { Formatters, TKey, Translator } from '@/lib/i18n/types';
 import {
-    Bot, AlertTriangle, MessageSquare, Clock, Smartphone, Wrench,
-    CheckCircle2, XCircle, Loader2,
-} from 'lucide-react';
+    Badge, Card, CardBody, CardHeader, EmptyState, Notice, PageHeader, SegmentedControl, Skeleton, Spinner, StatusDot,
+    buttonClasses,
+} from '@/components/ui';
 
 // Response shape from GET /dashboard/stats — keep in sync with
 // backend/internal/dashboard/handler.go.
@@ -85,50 +86,63 @@ export default function Dashboard() {
     }, [period]);
 
     return (
-        <div className="flex min-h-screen bg-surface-muted">
+        <div className="flex h-screen bg-surface-muted">
             <Sidebar />
-            <main className="flex-1 p-8 overflow-y-auto">
-                <header className="mb-8 flex items-end justify-between flex-wrap gap-4">
-                    <div>
-                        <h1 className="text-3xl font-bold tracking-tight text-ink">{tn('dashboard')}</h1>
-                        <p className="text-sm text-ink-soft mt-1 font-medium">{t('header.subtitle')}</p>
-                    </div>
-                    <div className="flex gap-1 bg-surface border border-surface-border rounded-xl p-1">
-                        {PERIOD_OPTIONS.map(opt => (
-                            <button
-                                key={opt.value}
-                                onClick={() => setPeriod(opt.value)}
-                                className={`px-4 py-2 text-xs font-bold rounded-lg transition-all ${
-                                    period === opt.value
-                                        ? 'bg-brand-500 text-white shadow-sm'
-                                        : 'text-ink-soft hover:text-ink hover:bg-surface-muted'
-                                }`}
-                            >
-                                {t(opt.labelKey)}
-                            </button>
-                        ))}
-                    </div>
-                </header>
+            <main className="min-w-0 flex-1 overflow-y-auto">
+                <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+                    <PageHeader
+                        title={tn('dashboard')}
+                        description={t('header.subtitle')}
+                        actions={
+                            <>
+                                {/* Refetch after a period change: keep the old numbers on screen. */}
+                                {loading && stats && <Spinner label={tc('status.loading')} />}
+                                <SegmentedControl
+                                    aria-label={t('period.label')}
+                                    value={period}
+                                    onValueChange={setPeriod}
+                                    options={PERIOD_OPTIONS.map(opt => ({ value: opt.value, label: t(opt.labelKey) }))}
+                                />
+                            </>
+                        }
+                    />
 
-                {loading && !stats ? (
-                    <div className="flex items-center justify-center h-64 text-ink-soft">
-                        <Loader2 className="w-6 h-6 animate-spin mr-2" /> {tc('status.loading')}
-                    </div>
-                ) : !stats ? (
-                    <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-red-800 text-sm">
-                        {t('status.loadError')}
-                    </div>
-                ) : (
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                        <AIHandlingCard stats={stats} />
-                        <EscalationsCard stats={stats} />
-                        <OpenConversationsCard stats={stats} />
-                        <ResponseTimeCard stats={stats} />
-                        <DevicesCard stats={stats} />
-                        <ToolUsageCard stats={stats} />
-                    </div>
-                )}
+                    {loading && !stats ? (
+                        <DashboardSkeleton label={tc('status.loading')} />
+                    ) : !stats ? (
+                        <Notice tone="danger" role="alert">{t('status.loadError')}</Notice>
+                    ) : (
+                        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                            <AIHandlingCard stats={stats} />
+                            <ResponseTimeCard stats={stats} />
+                            <EscalationsCard stats={stats} />
+                            <OpenConversationsCard stats={stats} />
+                            <ToolUsageCard stats={stats} />
+                            <DevicesCard stats={stats} />
+                        </div>
+                    )}
+                </div>
             </main>
+        </div>
+    );
+}
+
+/** "in the last 7 days" / "7 hari terakhir", from the period the server actually answered for. */
+function usePeriodPhrase(stats: Stats): string {
+    const t = useT('dashboard');
+    const { formatNumber } = useI18n();
+    return t('period.inLast', { count: stats.period_days, days: formatNumber(stats.period_days) });
+}
+
+/** The headline number of a card. */
+function Metric({ value, unit, caption }: { value: string; unit?: string; caption?: ReactNode }) {
+    return (
+        <div>
+            <p className="text-2xl font-semibold tabular-nums text-ink">
+                {value}
+                {unit && <span className="ml-1.5 text-sm font-normal text-ink-soft">{unit}</span>}
+            </p>
+            {caption && <p className="mt-1 text-sm text-ink-soft">{caption}</p>}
         </div>
     );
 }
@@ -136,92 +150,172 @@ export default function Dashboard() {
 function AIHandlingCard({ stats }: { stats: Stats }) {
     const t = useT('dashboard');
     const { formatNumber } = useI18n();
+    const period = usePeriodPhrase(stats);
     const { rate, ai_only_conversations, escalated_conversations, total_conversations } = stats.ai_handling;
     const pct = Math.round(rate * 100);
-    const ringColor = pct >= 80 ? 'text-emerald-500' : pct >= 60 ? 'text-amber-500' : 'text-red-500';
+    const hasData = total_conversations > 0;
+    const share = (n: number) => `${(n / Math.max(1, total_conversations)) * 100}%`;
     return (
-        <div className="lg:col-span-2 bg-surface border border-surface-border rounded-2xl shadow-sm p-8">
-            <div className="flex items-center justify-between mb-6">
-                <h2 className="text-sm font-bold text-ink-soft uppercase tracking-widest flex items-center gap-2">
-                    <Bot className="w-4 h-4" /> {t('aiHandling.title')}
-                </h2>
-                <span className="text-xs text-ink-soft font-medium">{t('period.lastDays', { days: formatNumber(stats.period_days) })}</span>
-            </div>
-            <div className="flex items-center gap-8">
-                <div className="relative w-32 h-32 flex-shrink-0">
-                    <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
-                        <circle cx="50" cy="50" r="42" fill="none" strokeWidth="10" className="stroke-surface-muted" />
-                        {pct > 0 && (
-                            <circle
-                                cx="50" cy="50" r="42" fill="none" strokeWidth="10" strokeLinecap="round"
-                                className={ringColor}
-                                stroke="currentColor"
-                                strokeDasharray={`${(pct / 100) * 264} 264`}
-                            />
-                        )}
-                    </svg>
-                    <div className="absolute inset-0 flex flex-col items-center justify-center">
-                        <span className="text-4xl font-bold text-ink tracking-tight">{formatNumber(pct / 100, { style: 'percent' })}</span>
+        <Card className="lg:col-span-2">
+            <CardHeader title={t('aiHandling.title')} description={t('aiHandling.description', { period })} />
+            <CardBody className="space-y-4">
+                <Metric
+                    value={hasData ? formatNumber(pct / 100, { style: 'percent' }) : '—'}
+                    caption={hasData
+                        ? t('aiHandling.caption', { handled: formatNumber(ai_only_conversations), total: formatNumber(total_conversations) })
+                        : t('aiHandling.empty')}
+                />
+                {hasData && (
+                    // AI-only and escalated add up to the total (handler.go), so the bar is the whole period.
+                    <div aria-hidden className="flex h-2 gap-0.5 overflow-hidden rounded-badge bg-surface-sunken">
+                        {ai_only_conversations > 0 && <div className="bg-brand" style={{ width: share(ai_only_conversations) }} />}
+                        {escalated_conversations > 0 && <div className="bg-warning" style={{ width: share(escalated_conversations) }} />}
                     </div>
-                </div>
-                <div className="flex-1 space-y-3 text-sm">
-                    <Row icon={<CheckCircle2 className="w-4 h-4 text-emerald-600" />} label={t('aiHandling.handled')} value={formatNumber(ai_only_conversations)} />
-                    <Row icon={<AlertTriangle className="w-4 h-4 text-amber-600" />} label={t('aiHandling.escalated')} value={formatNumber(escalated_conversations)} />
-                    <Row icon={<MessageSquare className="w-4 h-4 text-ink-soft" />} label={t('aiHandling.total')} value={formatNumber(total_conversations)} />
-                    {total_conversations === 0 && (
-                        <p className="text-xs text-ink-soft pt-2 border-t border-surface-border">{t('aiHandling.empty')}</p>
-                    )}
-                </div>
-            </div>
+                )}
+                {hasData && (
+                    <dl className="grid grid-cols-1 gap-3 border-t pt-4 sm:grid-cols-3 sm:gap-4">
+                        <Figure inline dot="bg-brand" label={t('aiHandling.handled')} value={formatNumber(ai_only_conversations)} />
+                        <Figure inline dot="bg-warning" label={t('aiHandling.escalated')} value={formatNumber(escalated_conversations)} />
+                        <Figure inline label={t('aiHandling.total')} value={formatNumber(total_conversations)} />
+                    </dl>
+                )}
+            </CardBody>
+        </Card>
+    );
+}
+
+/**
+ * A labelled number in a <dl>; `dot` is the legend colour of the chart above it.
+ * `inline` puts label and number on one line on phones (single-column lists).
+ */
+function Figure({ label, value, dot, inline = false }: { label: string; value: string; dot?: string; inline?: boolean }) {
+    return (
+        <div className={inline ? 'flex items-baseline justify-between gap-3 sm:block' : undefined}>
+            <dt className="flex items-center gap-1.5 text-sm text-ink-soft">
+                {dot && <span aria-hidden className={`inline-block size-2 shrink-0 rounded-full ${dot}`} />}
+                {label}
+            </dt>
+            <dd className={`text-lg font-semibold tabular-nums text-ink ${inline ? 'sm:mt-1' : 'mt-1'}`}>{value}</dd>
         </div>
+    );
+}
+
+function ResponseTimeCard({ stats }: { stats: Stats }) {
+    const t = useT('dashboard');
+    const { formatNumber } = useI18n();
+    const period = usePeriodPhrase(stats);
+    const { median_seconds, p90_seconds, sample_size } = stats.response_time;
+    return (
+        <Card>
+            <CardHeader title={t('responseTime.title')} description={t('responseTime.description', { period })} />
+            <CardBody className="space-y-4">
+                <dl>
+                    <dt className="text-sm text-ink-soft">{t('responseTime.median')}</dt>
+                    <dd className="mt-1 text-2xl font-semibold tabular-nums text-ink">{formatDuration(median_seconds, t, formatNumber)}</dd>
+                </dl>
+                {sample_size === 0 ? (
+                    <p className="text-sm text-ink-soft">{t('responseTime.empty')}</p>
+                ) : (
+                    <dl className="grid grid-cols-2 gap-4 border-t pt-4">
+                        <Figure label={t('responseTime.p90')} value={formatDuration(p90_seconds, t, formatNumber)} />
+                        <Figure label={t('responseTime.sample')} value={formatNumber(sample_size)} />
+                    </dl>
+                )}
+            </CardBody>
+        </Card>
     );
 }
 
 function EscalationsCard({ stats }: { stats: Stats }) {
     const t = useT('dashboard');
     const { formatDate, formatNumber } = useI18n();
+    const period = usePeriodPhrase(stats);
     const { count, trend, top_reasons } = stats.escalations;
     const maxTrend = Math.max(1, ...trend.map(day => day.count));
+    const dayLabel = (ymd: string) => formatDate(parseDay(ymd), { day: 'numeric', month: 'short' }) || ymd;
+    const weekday = (ymd: string) => formatDate(parseDay(ymd), { weekday: 'short' }) || '';
+    const dayNumber = (ymd: string) => formatDate(parseDay(ymd), { day: 'numeric' }) || ymd;
+    // Up to ~a week and a half, every bar gets its count and day; longer periods state the busiest day instead.
+    const labelEachDay = trend.length <= 10;
+    const busiest = trend.reduce((best, day) => (day.count > best.count ? day : best), trend[0] ?? { date: '', count: 0 });
     return (
-        <div className="bg-surface border border-surface-border rounded-2xl shadow-sm p-6 flex flex-col">
-            <div className="flex items-center justify-between mb-4">
-                <h2 className="text-sm font-bold text-ink-soft uppercase tracking-widest flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4" /> {t('escalations.title')}
-                </h2>
-                <span className="text-2xl font-bold text-ink tracking-tight">{formatNumber(count)}</span>
-            </div>
-            {trend.length >= 2 && (
-                <div className="flex items-end gap-0.5 h-12 mb-4">
-                    {trend.map(day => (
-                        <div
-                            key={day.date}
-                            className={`flex-1 rounded-sm transition-colors ${day.count > 0 ? 'bg-brand-500 hover:bg-brand-600' : 'bg-surface-muted'}`}
-                            style={{ height: day.count > 0 ? `${Math.max(12, (day.count / maxTrend) * 100)}%` : '4px' }}
-                            title={t('escalations.trendTooltip', {
-                                count: day.count,
-                                shown: formatNumber(day.count),
-                                date: formatDate(parseDay(day.date), { day: 'numeric', month: 'short' }) || day.date,
-                            })}
-                        />
-                    ))}
-                </div>
-            )}
-            <div className="space-y-2 flex-1 overflow-y-auto custom-scrollbar pr-1">
-                {top_reasons.length === 0 ? (
-                    <p className="text-xs text-ink-soft font-medium">{t('escalations.empty')}</p>
-                ) : (
-                    top_reasons.slice(0, 5).map((r, i) => {
-                        const label = reasonLabel(r.reason, t);
-                        return (
-                            <div key={i} className="flex items-start justify-between gap-3 py-2 border-b border-surface-border last:border-0">
-                                <span className="text-xs text-ink leading-snug truncate" title={label}>{label}</span>
-                                <span className="text-xs font-bold text-ink-soft flex-shrink-0">{formatNumber(r.count)}</span>
-                            </div>
-                        );
-                    })
+        <Card className="lg:col-span-2">
+            <CardHeader title={t('escalations.title')} description={t('escalations.description', { period })} />
+            <CardBody className="space-y-5">
+                <Metric value={formatNumber(count)} unit={t('escalations.countLabel', { count })} />
+                {trend.length >= 2 && (
+                    <figure>
+                        <figcaption className="mb-2 text-xs font-medium text-ink-soft">{t('escalations.trendLabel')}</figcaption>
+                        {labelEachDay ? (
+                            <>
+                                {/* A week fits a count and a day under every bar; the sr-only line reads the same values. */}
+                                <div aria-hidden className="flex gap-1 sm:gap-2">
+                                    {trend.map(day => (
+                                        <div key={day.date} className="flex min-w-0 flex-1 flex-col items-center">
+                                            <div className="flex h-24 w-full flex-col items-center justify-end gap-1 border-b">
+                                                <span className="text-xs tabular-nums text-ink-soft">{formatNumber(day.count)}</span>
+                                                {day.count > 0 && (
+                                                    <div
+                                                        className="w-full rounded-t-badge bg-brand"
+                                                        style={{ height: `${Math.max(4, (day.count / maxTrend) * 64)}px` }}
+                                                    />
+                                                )}
+                                            </div>
+                                            <span className="mt-1.5 text-xs text-ink-soft">{weekday(day.date)}</span>
+                                            <span className="text-xs tabular-nums text-ink-soft">{dayNumber(day.date)}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                                <p className="sr-only">
+                                    {trend.map(day => t('escalations.trendTooltip', { count: day.count, shown: formatNumber(day.count), date: dayLabel(day.date) })).join('; ')}
+                                </p>
+                            </>
+                        ) : (
+                            <>
+                                {/* Too many days to label each bar: the busiest day is stated in text below, each day's count is in its tooltip. */}
+                                <div aria-hidden className={`flex h-20 items-end border-b ${trend.length > 31 ? 'gap-px' : 'gap-0.5 sm:gap-1'}`}>
+                                    {trend.map(day => (
+                                        <div
+                                            key={day.date}
+                                            className="flex h-full flex-1 items-end"
+                                            title={t('escalations.trendTooltip', { count: day.count, shown: formatNumber(day.count), date: dayLabel(day.date) })}
+                                        >
+                                            {day.count > 0 && (
+                                                <div className="w-full rounded-t-badge bg-brand" style={{ height: `${Math.max(8, (day.count / maxTrend) * 100)}%` }} />
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                                <div aria-hidden className="mt-1.5 flex justify-between gap-4 text-xs tabular-nums text-ink-soft">
+                                    <span>{dayLabel(trend[0].date)}</span>
+                                    <span>{dayLabel(trend[trend.length - 1].date)}</span>
+                                </div>
+                                {busiest.count > 0 && (
+                                    <p className="mt-2 text-sm tabular-nums text-ink">
+                                        {t('escalations.trendPeak', { count: busiest.count, shown: formatNumber(busiest.count), date: dayLabel(busiest.date) })}
+                                    </p>
+                                )}
+                            </>
+                        )}
+                    </figure>
                 )}
-            </div>
-        </div>
+                {top_reasons.length === 0 ? (
+                    <p className="text-sm text-ink-soft">{t('escalations.empty')}</p>
+                ) : (
+                    <div>
+                        <h3 className="text-sm font-semibold text-ink">{t('escalations.reasonsTitle')}</h3>
+                        <ul className="mt-1 divide-y">
+                            {top_reasons.slice(0, 5).map((r, i) => (
+                                <li key={i} className="flex items-start justify-between gap-4 py-2.5 text-sm">
+                                    <span className="min-w-0 text-ink">{reasonLabel(r.reason, t)}</span>
+                                    <span className="shrink-0 font-medium tabular-nums text-ink">{formatNumber(r.count)}</span>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+            </CardBody>
+        </Card>
     );
 }
 
@@ -230,175 +324,146 @@ function OpenConversationsCard({ stats }: { stats: Stats }) {
     const { formatNumber } = useI18n();
     const { total, unread_total, by_channel } = stats.open_conversations;
     return (
-        <div className="bg-surface border border-surface-border rounded-2xl shadow-sm p-6">
-            <div className="flex items-center justify-between mb-4">
-                <h2 className="text-sm font-bold text-ink-soft uppercase tracking-widest flex items-center gap-2">
-                    <MessageSquare className="w-4 h-4" /> {t('open.title')}
-                </h2>
-            </div>
-            <div className="flex items-baseline gap-2 mb-4">
-                <span className="text-4xl font-bold text-ink tracking-tight">{formatNumber(total)}</span>
-                {unread_total > 0 && (
-                    <span className="text-sm font-medium text-amber-600">{t('open.unreadTotal', { count: formatNumber(unread_total) })}</span>
-                )}
-            </div>
-            <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar pr-1">
+        <Card>
+            <CardHeader title={t('open.title')} description={t('open.description')} />
+            <CardBody className="space-y-4">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <p className="text-2xl font-semibold tabular-nums text-ink">{formatNumber(total)}</p>
+                    {unread_total > 0 && <Badge tone="warning">{t('open.unread', { count: formatNumber(unread_total) })}</Badge>}
+                </div>
                 {by_channel.length === 0 ? (
-                    <p className="text-xs text-ink-soft font-medium">{t('open.empty')}</p>
+                    <p className="text-sm text-ink-soft">{t('open.empty')}</p>
                 ) : (
-                    by_channel.map(c => (
-                        <div key={c.channel_id} className="flex items-center justify-between py-2 border-b border-surface-border last:border-0">
-                            <span className="text-sm text-ink font-medium truncate">
-                                {c.channel_name === DELETED_CHANNEL_NAME ? t('open.deletedChannel') : c.channel_name}
-                            </span>
-                            <div className="flex items-center gap-2 text-xs">
-                                <span className="text-ink font-bold">{formatNumber(c.open)}</span>
-                                {c.unread > 0 && <span className="text-amber-600 font-bold">{t('open.unread', { count: formatNumber(c.unread) })}</span>}
-                            </div>
+                    <div>
+                        <div className="flex justify-between gap-3 border-b pb-2 text-xs font-medium text-ink-soft">
+                            <span>{t('open.byChannel')}</span>
+                            <span>{t('open.openColumn')}</span>
                         </div>
-                    ))
-                )}
-            </div>
-        </div>
-    );
-}
-
-function ResponseTimeCard({ stats }: { stats: Stats }) {
-    const t = useT('dashboard');
-    const { formatNumber } = useI18n();
-    const { median_seconds, p90_seconds, sample_size } = stats.response_time;
-    return (
-        <div className="bg-surface border border-surface-border rounded-2xl shadow-sm p-6">
-            <div className="flex items-center justify-between mb-4">
-                <h2 className="text-sm font-bold text-ink-soft uppercase tracking-widest flex items-center gap-2">
-                    <Clock className="w-4 h-4" /> {t('responseTime.title')}
-                </h2>
-                <span className="text-xs text-ink-soft font-medium">{t('period.lastDays', { days: formatNumber(stats.period_days) })}</span>
-            </div>
-            <div className="mb-4">
-                <div className="text-xs text-ink-soft font-bold uppercase tracking-widest mb-1">{t('responseTime.median')}</div>
-                <div className="text-4xl font-bold text-ink tracking-tight">{formatDuration(median_seconds, t, formatNumber)}</div>
-            </div>
-            <div className="grid grid-cols-2 gap-4 pt-4 border-t border-surface-border">
-                <div>
-                    <div className="text-[10px] text-ink-soft font-bold uppercase tracking-widest">{t('responseTime.p90')}</div>
-                    <div className="text-lg font-bold text-ink mt-1">{formatDuration(p90_seconds, t, formatNumber)}</div>
-                </div>
-                <div>
-                    <div className="text-[10px] text-ink-soft font-bold uppercase tracking-widest">{t('responseTime.sample')}</div>
-                    <div className="text-lg font-bold text-ink mt-1">{formatNumber(sample_size)}</div>
-                </div>
-            </div>
-            {sample_size === 0 && (
-                <p className="text-xs text-ink-soft font-medium mt-3 pt-3 border-t border-surface-border">
-                    {t('responseTime.empty')}
-                </p>
-            )}
-        </div>
-    );
-}
-
-function DevicesCard({ stats }: { stats: Stats }) {
-    const t = useT('dashboard');
-    const { formatNumber, formatRelativeTime } = useI18n();
-    const { devices } = stats;
-    return (
-        <div className="bg-surface border border-surface-border rounded-2xl shadow-sm p-6">
-            <div className="flex items-center justify-between mb-4">
-                <h2 className="text-sm font-bold text-ink-soft uppercase tracking-widest flex items-center gap-2">
-                    <Smartphone className="w-4 h-4" /> {t('devices.title')}
-                </h2>
-                <span className="text-xs text-ink-soft font-medium">{formatNumber(devices.length)}</span>
-            </div>
-            <div className="space-y-2 max-h-56 overflow-y-auto custom-scrollbar pr-1">
-                {devices.length === 0 ? (
-                    <p className="text-xs text-ink-soft font-medium">{t('devices.empty')}</p>
-                ) : (
-                    devices.map(d => {
-                        const isConnected = d.status === 'CONNECTED';
-                        return (
-                            <div key={d.channel_id} className="flex items-center justify-between py-2 border-b border-surface-border last:border-0">
-                                <div className="min-w-0 flex-1">
-                                    <div className="flex items-center gap-2">
-                                        <span className={`w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-500' : 'bg-red-500'}`} />
-                                        <span className="text-sm text-ink font-medium truncate">{d.name}</span>
+                        <ul className="divide-y">
+                            {by_channel.map(c => (
+                                <li key={c.channel_id} className="flex items-start justify-between gap-3 py-2.5">
+                                    <div className="min-w-0">
+                                        <p className="truncate text-sm text-ink">
+                                            {c.channel_name === DELETED_CHANNEL_NAME ? t('open.deletedChannel') : c.channel_name}
+                                        </p>
+                                        {c.unread > 0 && (
+                                            <p className="mt-0.5 text-xs font-medium tabular-nums text-warning">{t('open.unread', { count: formatNumber(c.unread) })}</p>
+                                        )}
                                     </div>
-                                    <div className="text-[10px] text-ink-soft font-medium ml-4 mt-0.5">
-                                        {d.last_activity_at
-                                            // Long style on purpose: narrow gives "selumbari" and "mgg lalu"
-                                            // in Indonesian and "last wk." in English. An unparseable
-                                            // timestamp falls back to the raw value, as before.
-                                            ? t('devices.lastSeen', { time: formatRelativeTime(d.last_activity_at) || d.last_activity_at })
-                                            : t('devices.noActivity')}
-                                    </div>
-                                </div>
-                            </div>
-                        );
-                    })
+                                    <span className="shrink-0 text-sm font-medium tabular-nums text-ink">{formatNumber(c.open)}</span>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
                 )}
-            </div>
-        </div>
+            </CardBody>
+        </Card>
     );
 }
 
 function ToolUsageCard({ stats }: { stats: Stats }) {
     const t = useT('dashboard');
     const { formatNumber } = useI18n();
+    const period = usePeriodPhrase(stats);
     const { tool_usage } = stats;
     const max = Math.max(1, ...tool_usage.map(tool => tool.count));
     return (
-        <div className="lg:col-span-3 bg-surface border border-surface-border rounded-2xl shadow-sm p-6">
-            <div className="flex items-center justify-between mb-4">
-                <h2 className="text-sm font-bold text-ink-soft uppercase tracking-widest flex items-center gap-2">
-                    <Wrench className="w-4 h-4" /> {t('tools.title')}
-                </h2>
-                <span className="text-xs text-ink-soft font-medium">{t('period.lastDays', { days: formatNumber(stats.period_days) })}</span>
-            </div>
+        <Card className="lg:col-span-2">
+            <CardHeader title={t('tools.title')} description={t('tools.description', { period })} />
             {tool_usage.length === 0 ? (
-                <div className="text-center py-8 text-ink-soft">
-                    <Wrench className="w-10 h-10 mx-auto mb-2 opacity-30" />
-                    <p className="text-sm font-medium">{t('tools.emptyTitle')}</p>
-                    <p className="text-xs mt-1">{t('tools.emptyHint')}</p>
-                </div>
+                <EmptyState>{t('tools.empty')}</EmptyState>
             ) : (
-                <div className="space-y-2">
-                    {tool_usage.map(tool => {
-                        const nameKey = TOOL_KEY.get(tool.tool_name);
-                        return (
-                            <div key={tool.tool_name} className="flex items-center gap-4">
-                                <span className="text-sm text-ink font-medium font-mono w-44 truncate flex-shrink-0">{nameKey ? t(nameKey) : tool.tool_name}</span>
-                                <div className="flex-1 h-7 bg-surface-muted rounded-lg overflow-hidden flex">
-                                    <div
-                                        className="bg-emerald-500/70"
-                                        style={{ width: `${(tool.succeeded / max) * 100}%` }}
-                                        title={t('tools.succeeded', { count: formatNumber(tool.succeeded) })}
-                                    />
-                                    <div
-                                        className="bg-red-500/70"
-                                        style={{ width: `${(tool.failed / max) * 100}%` }}
-                                        title={t('tools.failed', { count: formatNumber(tool.failed) })}
-                                    />
-                                </div>
-                                <span className="text-sm font-bold text-ink w-12 text-right flex-shrink-0">{formatNumber(tool.count)}</span>
-                                {tool.failed > 0 && (
-                                    <span className="text-xs text-red-600 font-bold flex items-center gap-1 w-16 flex-shrink-0">
-                                        <XCircle className="w-3 h-3" /> {formatNumber(tool.failed)}
-                                    </span>
-                                )}
-                            </div>
-                        );
-                    })}
-                </div>
+                <CardBody>
+                    <ul className="space-y-4">
+                        {tool_usage.map(tool => {
+                            const nameKey = TOOL_KEY.get(tool.tool_name);
+                            return (
+                                <li key={tool.tool_name}>
+                                    <div className="flex items-baseline justify-between gap-4 text-sm">
+                                        <span className="min-w-0 truncate font-medium text-ink">{nameKey ? t(nameKey) : tool.tool_name}</span>
+                                        <span className="shrink-0 font-semibold tabular-nums text-ink">{formatNumber(tool.count)}</span>
+                                    </div>
+                                    <div aria-hidden className="mt-1.5 flex h-2 gap-0.5 overflow-hidden rounded-badge bg-surface-sunken">
+                                        {tool.succeeded > 0 && <div className="bg-brand" style={{ width: `${(tool.succeeded / max) * 100}%` }} />}
+                                        {tool.failed > 0 && <div className="bg-danger" style={{ width: `${(tool.failed / max) * 100}%` }} />}
+                                    </div>
+                                    <p className="mt-1.5 text-xs tabular-nums text-ink-soft">
+                                        {t('tools.succeeded', { count: formatNumber(tool.succeeded) })}
+                                        {tool.failed > 0 && (
+                                            <>
+                                                {' · '}
+                                                <span className="font-medium text-danger">{t('tools.failed', { count: formatNumber(tool.failed) })}</span>
+                                            </>
+                                        )}
+                                    </p>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                </CardBody>
             )}
-        </div>
+        </Card>
     );
 }
 
-function Row({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+function DevicesCard({ stats }: { stats: Stats }) {
+    const t = useT('dashboard');
+    const { formatRelativeTime } = useI18n();
+    const { devices } = stats;
     return (
-        <div className="flex items-center justify-between">
-            <span className="text-ink-soft flex items-center gap-2 font-medium">{icon}{label}</span>
-            <span className="font-bold text-ink">{value}</span>
+        <Card>
+            <CardHeader title={t('devices.title')} description={t('devices.description')} />
+            {devices.length === 0 ? (
+                <EmptyState action={<Link href="/channels" className={buttonClasses({ variant: 'secondary' })}>{t('devices.connectCta')}</Link>}>
+                    {t('devices.empty')}
+                </EmptyState>
+            ) : (
+                <CardBody>
+                    <ul className="divide-y border-t">
+                        {devices.map(d => {
+                            // The channel row's stored status, not a live check, hence "Recorded as connected".
+                            const isConnected = d.status === 'CONNECTED';
+                            return (
+                                <li key={d.channel_id} className="flex items-start gap-3 py-3">
+                                    <StatusDot tone={isConnected ? 'success' : 'danger'} className="mt-1.5" />
+                                    <div className="min-w-0 flex-1">
+                                        <p className="truncate text-sm font-medium text-ink">{d.name}</p>
+                                        <p className="mt-0.5 text-xs text-ink-soft">
+                                            {isConnected ? t('devices.connected') : t('devices.disconnected')}
+                                            {' · '}
+                                            {d.last_activity_at
+                                                // Long style on purpose: narrow gives "selumbari" and "mgg lalu"
+                                                // in Indonesian and "last wk." in English. An unparseable
+                                                // timestamp falls back to the raw value, as before.
+                                                ? t('devices.lastSeen', { time: formatRelativeTime(d.last_activity_at) || d.last_activity_at })
+                                                : t('devices.noActivity')}
+                                        </p>
+                                    </div>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                </CardBody>
+            )}
+        </Card>
+    );
+}
+
+/** First load only: the card grid's shape, no numbers. */
+function DashboardSkeleton({ label }: { label: string }) {
+    return (
+        <div aria-busy="true" className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <span className="sr-only">{label}</span>
+            {[true, false, true, false].map((wide, i) => (
+                <Card key={i} className={wide ? 'lg:col-span-2' : undefined}>
+                    <CardBody className="space-y-3">
+                        <Skeleton className="w-40" />
+                        <Skeleton className="w-56 max-w-full" />
+                        <Skeleton shape="block" className="h-8 w-24" />
+                        <Skeleton shape="block" className="h-2 w-full" />
+                    </CardBody>
+                </Card>
+            ))}
         </div>
     );
 }

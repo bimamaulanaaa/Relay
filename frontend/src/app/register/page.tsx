@@ -1,9 +1,10 @@
 'use client';
 
-import { Suspense, useMemo, useState } from 'react';
+import { Suspense, useId, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import zxcvbn from 'zxcvbn';
+import { Check, Circle } from 'lucide-react';
 import {
     createUserWithEmailAndPassword,
     sendEmailVerification,
@@ -14,6 +15,9 @@ import { auth } from '@/lib/firebase';
 import ThemeToggle from '@/components/ThemeToggle';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
+import { Logo } from '@/components/Logo';
+import { Button, Card, CardBody, CardFooter, Field, Input, Notice, ProgressBar, linkClasses } from '@/components/ui';
+import { cn } from '@/lib/utils';
 import { safeNext, withNext } from '@/lib/nextPath';
 import { useI18n, useT } from '@/lib/i18n/client';
 import type { TKey } from '@/lib/i18n/types';
@@ -24,12 +28,14 @@ import type { TKey } from '@/lib/i18n/types';
 const MIN_PW_LENGTH = 8;
 const MIN_ZXCVBN_SCORE = 2;
 
+// zxcvbn score 0..4 -> label and meter tone. Below MIN_ZXCVBN_SCORE is
+// rejected (danger); the minimum itself is accepted but only fair (warning).
 const strengthMeta = [
-    { level: 'veryWeak',    color: 'bg-red-500',    text: 'text-red-600' },
-    { level: 'weak',        color: 'bg-orange-500', text: 'text-orange-600' },
-    { level: 'fair',        color: 'bg-amber-500',  text: 'text-amber-600' },
-    { level: 'strong',      color: 'bg-emerald-500',text: 'text-emerald-600' },
-    { level: 'veryStrong',  color: 'bg-emerald-600',text: 'text-emerald-700' },
+    { level: 'veryWeak',   tone: 'danger' },
+    { level: 'weak',       tone: 'danger' },
+    { level: 'fair',       tone: 'warning' },
+    { level: 'strong',     tone: 'success' },
+    { level: 'veryStrong', tone: 'success' },
 ] as const;
 
 // zxcvbn only speaks English, so its warning text is matched back to our keys.
@@ -71,6 +77,7 @@ function Register() {
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
+    const checksId = useId();
 
     // zxcvbn is heavyweight, so score only when the user has actually started
     // typing. We also feed name/email as "user inputs" so it penalises
@@ -88,7 +95,10 @@ function Register() {
 
     // An unmapped warning (a future zxcvbn release) is still useful in English
     // but would be the only English line on an Indonesian form, so drop it there.
-    const rawWarning = strength?.feedback.warning || '';
+    // The warning explains the unmet "not easy to guess" rule, so it only shows
+    // while that rule is unmet: zxcvbn also warns at the accepted score 2, and
+    // "similar to a common password" next to a ticked rule reads as a contradiction.
+    const rawWarning = scoreOK ? '' : strength?.feedback.warning || '';
     const warningKey = ZXCVBN_WARNING_KEY[rawWarning];
     const strengthWarning = warningKey ? t(warningKey) : locale === 'en' ? rawWarning : '';
 
@@ -119,7 +129,7 @@ function Register() {
             const code: string = err?.code || '';
             const msg =
                 code === 'auth/email-already-in-use' ? t('register.errors.emailInUse') :
-                code === 'auth/invalid-email' ? t('register.errors.invalidEmail') :
+                code === 'auth/invalid-email' ? t('shared.invalidEmail') :
                 code === 'auth/weak-password' ? t('register.errors.passwordTooWeak') :
                 code === 'auth/network-request-failed' ? t('shared.networkError') :
                 t('register.errors.failed');
@@ -129,115 +139,158 @@ function Register() {
         }
     };
 
+    const rules = [
+        { ok: meetsLength, label: t('register.rules.length', { min: MIN_PW_LENGTH }) },
+        { ok: hasLetter, label: t('register.rules.letter') },
+        { ok: hasNumber, label: t('register.rules.number') },
+        { ok: scoreOK, label: t('register.rules.notGuessable') },
+    ];
+    const meta = strength ? strengthMeta[strength.score] : null;
+
     return (
-        <div className="min-h-screen flex items-center justify-center p-4 bg-surface-muted relative">
-            <div className="absolute top-4 right-4 flex items-center gap-2">
-                <LanguageSwitcher />
-                <ThemeToggle />
-            </div>
-            <div className="max-w-md w-full bg-surface rounded-2xl shadow-soft p-8 border border-surface-border">
-                <div className="text-center mb-8">
-                    <div className="w-12 h-12 rounded-xl bg-white mx-auto mb-4 flex items-center justify-center shadow-soft overflow-hidden">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src="/logo.png" alt="Relay" className="w-full h-full object-cover scale-150" />
-                    </div>
-                    <h2 className="text-2xl font-semibold text-ink">{t('register.title')}</h2>
-                    <p className="text-ink-soft mt-1 text-sm">{t('register.subtitle')}</p>
+        <div className="flex min-h-screen flex-col bg-surface-muted">
+            <header className="flex h-14 items-center justify-between gap-3 px-4 sm:px-6">
+                <Link href="/" aria-label={t('shared.homeLink')} className="flex h-11 items-center rounded-badge focus-ring">
+                    <Logo variant="lockup" size={28} decorative />
+                </Link>
+                <div className="flex items-center gap-2">
+                    <LanguageSwitcher />
+                    <ThemeToggle />
                 </div>
+            </header>
 
-                {error && (
-                    <div className="bg-red-50 text-red-600 p-3 rounded-lg mb-6 text-sm border border-red-100 text-center">
-                        {error}
+            <main className="flex flex-1 items-start justify-center px-4 py-8 sm:items-center">
+                <Card className="w-full max-w-md">
+                    {/* CardHeader only renders h2/h3; this page's one h1 uses the same layout. */}
+                    <div className="px-5 pt-5">
+                        <h1 className="text-lg font-semibold text-ink">{t('register.title')}</h1>
+                        <p className="mt-1 text-sm text-ink-soft">{t('register.subtitle')}</p>
                     </div>
-                )}
 
-                <form onSubmit={handleSubmit} className="space-y-4">
-                    <div>
-                        <label className="block text-sm font-medium text-ink-muted mb-1.5">{t('register.nameLabel')}</label>
-                        <input
-                            type="text"
-                            required
-                            placeholder={t('register.namePlaceholder')}
-                            className="w-full px-4 py-2.5 bg-surface border border-surface-border rounded-lg focus:ring-2 focus:ring-brand-200 focus:border-brand-400 focus:outline-none text-ink transition-colors placeholder:text-ink-faint"
-                            value={name}
-                            onChange={e => setName(e.target.value)}
-                        />
-                    </div>
-                    <div>
-                        <label className="block text-sm font-medium text-ink-muted mb-1.5">{t('shared.emailLabel')}</label>
-                        <input
-                            type="email"
-                            required
-                            placeholder={t('register.emailPlaceholder')}
-                            className="w-full px-4 py-2.5 bg-surface border border-surface-border rounded-lg focus:ring-2 focus:ring-brand-200 focus:border-brand-400 focus:outline-none text-ink transition-colors placeholder:text-ink-faint"
-                            value={email}
-                            onChange={e => setEmail(e.target.value)}
-                        />
-                    </div>
-                    <div>
-                        <label className="block text-sm font-medium text-ink-muted mb-1.5">{t('shared.passwordLabel')}</label>
-                        <input
-                            type="password"
-                            required
-                            minLength={MIN_PW_LENGTH}
-                            placeholder={t('register.passwordPlaceholder', { min: MIN_PW_LENGTH })}
-                            className="w-full px-4 py-2.5 bg-surface border border-surface-border rounded-lg focus:ring-2 focus:ring-brand-200 focus:border-brand-400 focus:outline-none text-ink transition-colors placeholder:text-ink-faint"
-                            value={password}
-                            onChange={e => setPassword(e.target.value)}
-                        />
-                        {password && strength && (
-                            <div className="mt-2">
-                                <div className="flex gap-1 h-1.5">
-                                    {[0,1,2,3,4].map(i => (
-                                        <div
-                                            key={i}
-                                            className={
-                                                'flex-1 rounded-full transition-colors ' +
-                                                (i <= strength.score ? strengthMeta[strength.score].color : 'bg-surface-muted')
-                                            }
-                                        />
-                                    ))}
-                                </div>
-                                <div className="flex items-center justify-between mt-1.5 text-[11px]">
-                                    <span className={'font-semibold ' + strengthMeta[strength.score].text}>
-                                        {t(`register.strength.${strengthMeta[strength.score].level}`)}
-                                    </span>
-                                    {strengthWarning && (
-                                        <span className="text-ink-soft">{strengthWarning}</span>
-                                    )}
-                                </div>
-                                <ul className="mt-2 space-y-0.5 text-[11px] text-ink-soft">
-                                    <li className={meetsLength ? 'text-emerald-600' : ''}>{meetsLength ? '✓' : '•'} {t('register.rules.length', { min: MIN_PW_LENGTH })}</li>
-                                    <li className={hasLetter ? 'text-emerald-600' : ''}>{hasLetter ? '✓' : '•'} {t('register.rules.letter')}</li>
-                                    <li className={hasNumber ? 'text-emerald-600' : ''}>{hasNumber ? '✓' : '•'} {t('register.rules.number')}</li>
-                                    <li className={scoreOK ? 'text-emerald-600' : ''}>{scoreOK ? '✓' : '•'} {t('register.rules.notGuessable')}</li>
-                                </ul>
-                            </div>
+                    <CardBody className="space-y-4">
+                        {error && (
+                            <Notice tone="danger" role="alert">
+                                {error}
+                            </Notice>
                         )}
-                    </div>
-                    <button
-                        type="submit"
-                        disabled={loading || !passwordOK}
-                        className="w-full py-2.5 px-4 bg-brand-500 hover:bg-brand-600 text-white font-semibold rounded-lg shadow-soft transition-colors disabled:opacity-50 disabled:cursor-not-allowed mt-2"
-                    >
-                        {loading ? t('register.submitting') : t('register.submit')}
-                    </button>
-                </form>
 
-                <div className="my-6 flex items-center gap-3">
-                    <div className="flex-1 h-px bg-surface-border" />
-                    <span className="text-xs text-ink-soft uppercase tracking-wide">{t('shared.or')}</span>
-                    <div className="flex-1 h-px bg-surface-border" />
-                </div>
+                        <form onSubmit={handleSubmit} className="space-y-4">
+                            <Field label={t('register.nameLabel')} required>
+                                <Input
+                                    type="text"
+                                    autoComplete="name"
+                                    placeholder={t('register.namePlaceholder')}
+                                    value={name}
+                                    onChange={e => setName(e.target.value)}
+                                />
+                            </Field>
+                            <Field label={t('shared.emailLabel')} required>
+                                <Input
+                                    type="email"
+                                    autoComplete="email"
+                                    placeholder={t('register.emailPlaceholder')}
+                                    value={email}
+                                    onChange={e => setEmail(e.target.value)}
+                                />
+                            </Field>
+                            <Field
+                                label={t('shared.passwordLabel')}
+                                required
+                                hint={password ? undefined : t('register.passwordHint', { min: MIN_PW_LENGTH })}
+                            >
+                                <Input
+                                    type="password"
+                                    autoComplete="new-password"
+                                    minLength={MIN_PW_LENGTH}
+                                    aria-describedby={password ? `${checksId}-rules` : undefined}
+                                    value={password}
+                                    onChange={e => setPassword(e.target.value)}
+                                />
+                                {password && strength && meta && (
+                                    <div className="mt-3 space-y-3">
+                                        <ProgressBar
+                                            label={<span className="font-normal text-ink-muted">{t('register.strength.label')}</span>}
+                                            valueText={t(`register.strength.${meta.level}`)}
+                                            value={strength.score + 1}
+                                            max={strengthMeta.length}
+                                            tone={meta.tone}
+                                        />
+                                        {strengthWarning && <p className="text-sm text-ink-soft">{strengthWarning}</p>}
+                                        <ul
+                                            id={`${checksId}-rules`}
+                                            aria-label={t('register.rules.label')}
+                                            className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2"
+                                        >
+                                            {rules.map(rule => (
+                                                <li
+                                                    key={rule.label}
+                                                    className={cn('flex items-center gap-1.5', rule.ok ? 'text-ink' : 'text-ink-soft')}
+                                                >
+                                                    {rule.ok
+                                                        ? <Check aria-hidden className="size-4 shrink-0 text-success" />
+                                                        : <Circle aria-hidden className="size-4 shrink-0 p-0.5 text-ink-faint" />}
+                                                    <span>
+                                                        {rule.label}
+                                                        <span className="sr-only">
+                                                            {' '}({rule.ok ? t('register.rules.met') : t('register.rules.notMet')})
+                                                        </span>
+                                                    </span>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </div>
+                                )}
+                            </Field>
+                            <Button type="submit" variant="primary" fullWidth loading={loading} disabled={!passwordOK}>
+                                {loading ? t('register.submitting') : t('register.submit')}
+                            </Button>
+                        </form>
 
-                <GoogleSignInButton redirectTo={safeNext(searchParams?.get('next'), '/onboarding')} onError={setError} />
+                        <div className="flex items-center gap-3">
+                            <span aria-hidden className="flex-1 border-t" />
+                            <span className="text-xs text-ink-soft">{t('shared.or')}</span>
+                            <span aria-hidden className="flex-1 border-t" />
+                        </div>
 
-                <p className="mt-8 text-center text-sm text-ink-soft">
-                    {t.rich('register.haveAccount', {
-                        link: chunks => <Link href={withNext('/login', searchParams?.get('next'))} className="text-brand-600 hover:text-brand-700 font-medium hover:underline">{chunks}</Link>,
-                    })}
-                </p>
-            </div>
+                        <GoogleSignInButton redirectTo={safeNext(searchParams?.get('next'), '/onboarding')} onError={setError} />
+
+                        <p className="text-sm text-ink-soft">
+                            {t.rich('register.agree', {
+                                terms: chunks => <Link href="/terms" className={linkClasses}>{chunks}</Link>,
+                                privacy: chunks => <Link href="/privacy" className={linkClasses}>{chunks}</Link>,
+                            })}
+                        </p>
+                    </CardBody>
+
+                    <CardFooter className="sm:justify-center">
+                        <p className="text-center text-sm text-ink-soft">
+                            {t.rich('register.haveAccount', {
+                                link: chunks => (
+                                    <Link href={withNext('/login', searchParams?.get('next'))} className={linkClasses}>
+                                        {chunks}
+                                    </Link>
+                                ),
+                            })}
+                        </p>
+                    </CardFooter>
+                </Card>
+            </main>
+
+            <AuthFooter />
         </div>
+    );
+}
+
+// Same footer as the other standalone pages (login, verify email): only
+// links to pages that exist, no invented company details.
+function AuthFooter() {
+    const tc = useT('common');
+    const linkClass = 'rounded-badge py-1 text-ink-soft underline-offset-2 transition-colors hover:text-ink hover:underline focus-ring';
+    return (
+        <footer className="flex flex-wrap justify-center gap-x-4 gap-y-1 px-4 py-5 text-sm">
+            <Link href="/privacy" className={linkClass}>{tc('links.privacy')}</Link>
+            <Link href="/terms" className={linkClass}>{tc('links.terms')}</Link>
+            <Link href="/contact" className={linkClass}>{tc('links.contact')}</Link>
+        </footer>
     );
 }

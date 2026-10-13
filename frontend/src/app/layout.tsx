@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
 import Toaster from '@/components/Toaster';
 import { I18nProvider } from '@/lib/i18n/client';
@@ -9,9 +10,19 @@ export async function generateMetadata(): Promise<Metadata> {
     return {
         title: t('meta.title'),
         description: t('meta.description'),
-        icons: { icon: '/logo.png' },
+        // Icons come from the file conventions next to this layout:
+        // app/favicon.ico, app/icon.svg and app/apple-icon.png.
     };
 }
+
+// The one typeface for the site and the app (DESIGN.md). It is a variable font,
+// so a single file covers the 400/500/600 weights. Tailwind's `font-sans` reads
+// --font-sans.
+const sans = Plus_Jakarta_Sans({
+    subsets: ['latin'],
+    display: 'swap',
+    variable: '--font-sans',
+});
 
 const themeInitScript = `
 (function() {
@@ -36,7 +47,7 @@ export default async function RootLayout({
 }) {
     const locale = await getLocale();
     return (
-        <html lang={locale} suppressHydrationWarning>
+        <html lang={locale} className={sans.variable} suppressHydrationWarning>
             <head>
                 <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
             </head>

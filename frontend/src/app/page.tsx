@@ -1,44 +1,66 @@
 import Link from 'next/link';
-import { Fraunces, Hanken_Grotesk } from 'next/font/google';
+import { Check } from 'lucide-react';
 import ThemeToggle from '@/components/ThemeToggle';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
+import { Logo } from '@/components/Logo';
+import {
+    Avatar,
+    Card,
+    CardBody,
+    CardHeader,
+    ChatBubble,
+    ChatDayDivider,
+    Notice,
+    buttonClasses,
+    linkClasses,
+} from '@/components/ui';
 import { checkoutDestination, withNext } from '@/lib/nextPath';
 import { getFormatters, getT } from '@/lib/i18n/server';
 import type { TKey } from '@/lib/i18n/types';
+import { cn } from '@/lib/utils';
 
-// Public marketing homepage for Relay — the app's front door (/), kept separate
+// Public marketing homepage for Relay: the app's front door (/), kept separate
 // from the authenticated app so visitors (and Google's OAuth branding review)
 // see a real, self-describing product homepage, not a bare login screen.
-//
-// Aesthetic: refined editorial — a characterful serif display (Fraunces) paired
-// with a clean grotesque body (Hanken Grotesk), calm on-brand blue, soft
-// atmospheric glows, a faint dot grid, and a staggered page-load reveal. Fonts
-// are scoped to this page so the rest of the app is untouched.
+// It follows DESIGN.md like every other page: one typeface (from the root
+// layout), tokens only, flat bordered cards, one primary action per section.
 
-const display = Fraunces({ subsets: ['latin'], weight: ['400', '500', '600'], display: 'swap' });
-const sans = Hanken_Grotesk({ subsets: ['latin'], weight: ['400', '500', '600', '700'], display: 'swap' });
+// Contact facts shown in the trust section. They mirror the constants in
+// src/app/contact/page.tsx (the legal pages' source of truth); keep them in sync.
+const ADDRESS = 'Jl. Suka Makmur No. 30 LK V, Medan, Sumatera Utara 20146';
+const PHONE_DISPLAY = '+62 851-3563-7931';
+const WHATSAPP = '6285135637931';
 
-const features = ['answers', 'grounded', 'handoff', 'inbox'] as const;
+// The example thread uses the QA fixture names (DESIGN.md §8). Names are user
+// content, so they are not translated.
+const DEMO_CONTACT = 'Budi Santoso';
+const DEMO_CHANNEL = 'CS Toko Sinar Jaya';
+const DEMO_AGENT = 'Sinar CS';
 
-const steps = [
-    { n: '01', id: 'connect' },
-    { n: '02', id: 'train' },
-    { n: '03', id: 'live' },
-] as const;
+const steps = ['connect', 'knowledge', 'replies', 'team'] as const;
+
+const footerLinks: { href: string; key: TKey<'common'> }[] = [
+    { href: '/privacy', key: 'links.privacy' },
+    { href: '/terms', key: 'links.terms' },
+    { href: '/refund', key: 'links.refund' },
+    { href: '/faq', key: 'links.faq' },
+    { href: '/contact', key: 'links.contact' },
+];
 
 // A plan line is a key plus, for numeric limits, the count that picks the
 // plural form; the number itself is formatted per locale at render time.
 type PlanFeature = { key: TKey<'home'>; count?: number };
 
-// Plan prices mirror backend/internal/billing/plans.go. Kept on the public
-// homepage (not behind login) so the pricing is visible to anyone — including
-// payment-gateway review.
+// Plan prices and limits mirror backend/internal/billing/plans.go. Kept on the
+// public homepage (not behind login) so the pricing is visible to anyone,
+// including payment-gateway review. Tool integrations aren't shipped yet
+// (src/lib/features.ts), so they don't appear here at all; the app shows them
+// as "coming soon" (DESIGN.md §8, "Honest claims only").
 const plans: {
     id: 'starter' | 'pro' | 'business';
     name: string;
     priceIdr: number;
     features: PlanFeature[];
-    featured: boolean;
 }[] = [
     {
         id: 'starter', name: 'Starter', priceIdr: 0,
@@ -47,7 +69,6 @@ const plans: {
             { key: 'pricing.limits.agents', count: 1 },
             { key: 'pricing.limits.conversations', count: 100 },
         ],
-        featured: false,
     },
     {
         id: 'pro', name: 'Pro', priceIdr: 19_000,
@@ -55,9 +76,8 @@ const plans: {
             { key: 'pricing.limits.numbers', count: 3 },
             { key: 'pricing.limits.agents', count: 5 },
             { key: 'pricing.limits.conversations', count: 2000 },
-            { key: 'pricing.limits.integrations' },
+            { key: 'pricing.limits.routing' },
         ],
-        featured: true,
     },
     {
         id: 'business', name: 'Business', priceIdr: 49_000,
@@ -67,214 +87,238 @@ const plans: {
             { key: 'pricing.limits.unlimitedConversations' },
             { key: 'pricing.limits.everythingInPro' },
         ],
-        featured: false,
     },
 ];
 
 export default async function Home() {
     const t = await getT('home');
     const tc = await getT('common');
-    const { formatCurrency, formatNumber } = await getFormatters();
+    const { formatCurrency, formatDate, formatNumber } = await getFormatters();
+
+    // Fixed clock times for the example thread, formatted per locale (09.12 / 09:12 AM).
+    const demoTime = (hour: number, minute: number) =>
+        formatDate(Date.UTC(2026, 0, 1, hour, minute), { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
 
     return (
-        <div className={`${sans.className} min-h-screen bg-surface text-ink flex flex-col overflow-x-hidden`}>
-            {/* Nav */}
-            <header className="sticky top-0 z-30 border-b border-surface-border/70 bg-surface/70 backdrop-blur-md">
-                <nav className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                        <span className="w-8 h-8 rounded-lg overflow-hidden bg-surface-muted flex items-center justify-center ring-1 ring-surface-border">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src="/logo.png" alt={t('nav.logoAlt')} className="w-full h-full object-cover scale-150" />
-                        </span>
-                        <span className={`${display.className} font-semibold tracking-tight text-xl`}>Relay</span>
-                    </div>
-                    <div className="flex items-center gap-1 sm:gap-3">
-                        <a href="#pricing" className="hidden sm:inline-block px-4 py-2 text-sm font-medium text-ink-muted hover:text-ink transition-colors">{t('nav.pricing')}</a>
+        <div className="flex min-h-screen flex-col bg-surface-muted text-ink">
+            <header className="border-b bg-surface">
+                <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+                    <Link href="/" aria-label="Relay" className="rounded-badge focus-ring">
+                        <Logo variant="lockup" size={28} decorative />
+                    </Link>
+                    <div className="flex items-center gap-2">
+                        <nav aria-label={t('nav.label')} className="flex items-center gap-1">
+                            <a href="#pricing" className={cn(buttonClasses({ variant: 'ghost' }), 'hidden sm:inline-flex')}>
+                                {t('nav.pricing')}
+                            </a>
+                            <Link href="/login" className={buttonClasses({ variant: 'ghost' })}>
+                                {t('nav.signIn')}
+                            </Link>
+                        </nav>
                         <LanguageSwitcher />
                         <ThemeToggle />
-                        <Link href="/login" className="hidden sm:inline-block px-4 py-2 text-sm font-medium text-ink-muted hover:text-ink transition-colors">
-                            {t('nav.signIn')}
-                        </Link>
-                        <Link href="/register" className="px-4 py-2 text-sm font-semibold bg-ink text-surface rounded-full hover:opacity-90 transition-opacity">
-                            {t('nav.getStarted')}
-                        </Link>
                     </div>
-                </nav>
+                </div>
             </header>
 
-            {/* Hero */}
-            <section className="relative">
-                {/* atmosphere */}
-                <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-                    <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[46rem] h-[46rem] rounded-full bg-brand-500/10 blur-3xl" />
-                    <div className="absolute top-40 -right-40 w-[28rem] h-[28rem] rounded-full bg-brand-400/10 blur-3xl" />
-                    <div className="absolute inset-0 text-surface-border/60 [background-image:radial-gradient(currentColor_1px,transparent_1px)] [background-size:26px_26px] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_0%,black,transparent_75%)]" />
-                </div>
-
-                <div className="relative max-w-6xl mx-auto px-6 pt-20 pb-16 grid lg:grid-cols-[1.05fr_.95fr] gap-12 items-center">
-                    {/* copy */}
-                    <div>
-                        <span className="relay-rise inline-flex items-center gap-2 px-3 py-1 mb-6 text-xs font-medium rounded-full bg-surface-muted border border-surface-border text-ink-soft" style={{ animationDelay: '0ms' }}>
-                            <span className="w-1.5 h-1.5 rounded-full bg-brand-500" />
-                            {t('hero.badge')}
-                        </span>
-                        <h1 className={`${display.className} relay-rise text-[2.7rem] sm:text-6xl font-semibold tracking-tight leading-[1.02]`} style={{ animationDelay: '80ms' }}>
-                            {t.rich('hero.title', {
-                                line: chunks => <>{chunks}<br /></>,
-                                em: chunks => <span className="italic text-brand-500">{chunks}</span>,
-                            })}
-                        </h1>
-                        <p className="relay-rise mt-6 text-lg text-ink-muted max-w-xl leading-relaxed" style={{ animationDelay: '160ms' }}>
-                            {t('hero.body')}
-                        </p>
-                        <div className="relay-rise mt-9 flex flex-col sm:flex-row items-stretch sm:items-center gap-3" style={{ animationDelay: '240ms' }}>
-                            <Link href="/register" className="px-7 py-3.5 text-center font-semibold bg-brand-500 hover:bg-brand-600 text-white rounded-full shadow-soft transition-colors">
-                                {t('hero.startFree')}
-                            </Link>
-                            <Link href="/login" className="px-7 py-3.5 text-center font-semibold bg-surface border border-surface-border hover:bg-surface-muted rounded-full transition-colors">
-                                {t('hero.signIn')}
+            <main className="flex-1">
+                {/* Hero: what Relay is, one action, and the product as the owner sees it. */}
+                <section className="mx-auto grid max-w-6xl items-start gap-12 px-4 py-12 sm:px-6 lg:grid-cols-2">
+                    {/* Top-anchored next to the taller example, so the headline is read first and the
+                        action stays high on the screen. Signing in has its own link in the header,
+                        so the hero keeps one action. */}
+                    <div className="max-w-xl lg:pt-12">
+                        <h1 className="text-3xl font-semibold text-ink sm:text-4xl">{t('hero.title')}</h1>
+                        <p className="mt-4 text-base text-ink-muted">{t('hero.body')}</p>
+                        <div className="mt-8">
+                            <Link href="/register" className={cn(buttonClasses({ variant: 'primary' }), 'w-full sm:w-auto')}>
+                                {t('hero.signUp')}
                             </Link>
                         </div>
-                        <p className="relay-rise mt-4 text-sm text-ink-faint" style={{ animationDelay: '320ms' }}>
-                            {t('hero.note')}
-                        </p>
+                        <p className="mt-4 text-sm text-ink-soft">{t('hero.note')}</p>
                     </div>
 
-                    {/* product motif: a live chat exchange */}
-                    <div className="relay-rise" style={{ animationDelay: '360ms' }}>
-                        <div className="relative mx-auto w-full max-w-sm rounded-3xl border border-surface-border bg-surface shadow-soft p-5">
-                            <div className="flex items-center justify-between pb-4 border-b border-surface-border">
-                                <div className="flex items-center gap-2.5">
-                                    <span className="w-9 h-9 rounded-full bg-brand-500/15 flex items-center justify-center text-brand-600 font-semibold text-sm">R</span>
-                                    <div className="leading-tight">
-                                        <div className="text-sm font-semibold">Relay AI</div>
-                                        <div className="text-xs text-brand-500 flex items-center gap-1">
-                                            <span className="w-1.5 h-1.5 rounded-full bg-brand-500" /> {t('chat.online')}
-                                        </div>
+                    {/* Below lg the example sits under the copy; capped so the bubbles keep a chat's proportions on tablets. */}
+                    <figure className="w-full min-w-0 max-w-xl lg:max-w-none">
+                        <div className="overflow-hidden rounded-card border bg-surface">
+                            {/* PanelHeader's look, without its heading element: the contact's
+                                name in an example shouldn't appear in the page's heading outline. */}
+                            <div className="flex h-14 items-center gap-3 border-b bg-surface px-4">
+                                <Avatar name={DEMO_CONTACT} size={32} />
+                                <div className="min-w-0 flex-1">
+                                    <p className="truncate text-base font-semibold text-ink">{DEMO_CONTACT}</p>
+                                    <p className="truncate text-xs text-ink-soft">{DEMO_CHANNEL}</p>
+                                </div>
+                            </div>
+                            <div className="bg-surface-muted px-4 py-4">
+                                <ChatDayDivider label={t('demo.today')} />
+                                <ChatBubble className="mt-2" direction="in" time={demoTime(9, 12)}>
+                                    {t('demo.messages.question')}
+                                </ChatBubble>
+                                <ChatBubble
+                                    className="mt-4"
+                                    direction="out"
+                                    sender={{ kind: 'ai', agent: DEMO_AGENT }}
+                                    time={demoTime(9, 12)}
+                                >
+                                    {t('demo.messages.answer', { price: formatCurrency(385_000) })}
+                                </ChatBubble>
+                                <ChatBubble className="mt-4" direction="in" time={demoTime(9, 15)}>
+                                    {t('demo.messages.orderStatus')}
+                                </ChatBubble>
+                                <p className="mt-4 text-center text-xs text-ink-soft">{t('demo.handoff')}</p>
+                                <ChatBubble
+                                    className="mt-4"
+                                    direction="out"
+                                    sender={{ kind: 'team', label: t('demo.team') }}
+                                    time={demoTime(9, 21)}
+                                >
+                                    {t('demo.messages.reply')}
+                                </ChatBubble>
+                            </div>
+                        </div>
+                        <figcaption className="mt-3 text-sm text-ink-soft">{t('demo.caption')}</figcaption>
+                    </figure>
+                </section>
+
+                {/* How it works: two columns until xl, where four fit without wrapping the titles. */}
+                <section aria-labelledby="how-heading" className="border-t">
+                    <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
+                        <h2 id="how-heading" className="text-2xl font-semibold text-ink">{t('steps.heading')}</h2>
+                        <ol className="mt-8 grid gap-x-6 gap-y-8 sm:grid-cols-2 xl:grid-cols-4">
+                            {steps.map((step, i) => (
+                                <li key={step} className="border-t pt-4">
+                                    <p className="text-sm text-ink-soft tabular-nums">{t('steps.step', { n: formatNumber(i + 1) })}</p>
+                                    <h3 className="mt-1 text-base font-semibold text-ink">{t(`steps.items.${step}.title`)}</h3>
+                                    <p className="mt-2 text-sm text-ink-muted">{t(`steps.items.${step}.body`)}</p>
+                                </li>
+                            ))}
+                        </ol>
+                    </div>
+                </section>
+
+                {/* Trust: the facts a careful owner asks before handing over their number. */}
+                <section aria-labelledby="trust-heading" className="border-t">
+                    {/* Heading beside the facts from xl; below that it sits on top (a third of
+                        1024px wraps it onto three lines). The facts are capped at max-w-3xl so
+                        their lines stay short enough to read at every width. */}
+                    <div className="mx-auto grid max-w-6xl gap-8 px-4 py-12 sm:px-6 xl:grid-cols-3">
+                        <div className="max-w-3xl">
+                            <h2 id="trust-heading" className="text-2xl font-semibold text-ink">{t('trust.heading')}</h2>
+                            <p className="mt-2 text-base text-ink-muted">{t('trust.intro')}</p>
+                        </div>
+                        <div className="max-w-3xl space-y-4 xl:col-span-2">
+                            <Notice tone="warning" title={t('trust.whatsapp.title')}>
+                                {t.rich('trust.whatsapp.body', {
+                                    terms: chunks => <Link href="/terms">{chunks}</Link>,
+                                })}
+                            </Notice>
+                            <Card>
+                                <dl className="divide-y">
+                                    <div className="p-5">
+                                        <dt className="text-sm font-semibold text-ink">{t('trust.data.title')}</dt>
+                                        <dd className="mt-1 text-sm text-ink-muted">
+                                            {t.rich('trust.data.body', {
+                                                privacy: chunks => <Link href="/privacy" className={linkClasses}>{chunks}</Link>,
+                                            })}
+                                        </dd>
                                     </div>
-                                </div>
-                                <span className="text-xs text-ink-faint">{t('chat.now')}</span>
-                            </div>
-
-                            {/* The bubbles stay in Indonesian in both languages: they show a
-                                real customer exchange, and the agent answers in the customer's
-                                language whatever the visitor's UI language is. */}
-                            <div className="space-y-3 pt-4">
-                                <div className="max-w-[80%] rounded-2xl rounded-tl-sm bg-surface-muted border border-surface-border px-3.5 py-2.5 text-sm">
-                                    Halo, ukuran 42 masih ada stok?
-                                </div>
-                                <div className="ml-auto max-w-[85%] rounded-2xl rounded-tr-sm bg-brand-500 text-white px-3.5 py-2.5 text-sm shadow-soft">
-                                    Halo! Ukuran 42 ready 3 pasang 👟 Mau saya bantu buatkan pesanannya?
-                                </div>
-                                <div className="flex items-center gap-1.5 pl-1 pt-1 text-xs text-ink-faint">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-ink-faint animate-pulse" />
-                                    {t('chat.replied', { seconds: formatNumber(1.8) })}
-                                </div>
-                            </div>
+                                    <div className="p-5">
+                                        <dt className="text-sm font-semibold text-ink">{t('trust.ai.title')}</dt>
+                                        <dd className="mt-1 text-sm text-ink-muted">{t('trust.ai.body')}</dd>
+                                    </div>
+                                    <div className="p-5">
+                                        <dt className="text-sm font-semibold text-ink">{t('trust.contact.title')}</dt>
+                                        <dd className="mt-1 text-sm text-ink-muted">
+                                            {t.rich('trust.contact.body', {
+                                                address: ADDRESS,
+                                                phone: PHONE_DISPLAY,
+                                                wa: chunks => (
+                                                    <a
+                                                        href={`https://wa.me/${WHATSAPP}`}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className={cn(linkClasses, 'whitespace-nowrap')}
+                                                    >
+                                                        {chunks}
+                                                    </a>
+                                                ),
+                                                contact: chunks => <Link href="/contact" className={linkClasses}>{chunks}</Link>,
+                                            })}
+                                        </dd>
+                                    </div>
+                                </dl>
+                            </Card>
                         </div>
                     </div>
-                </div>
-            </section>
+                </section>
 
-            {/* Features */}
-            <section className="max-w-6xl mx-auto px-6 py-16 w-full">
-                <h2 className={`${display.className} text-sm font-medium uppercase tracking-[0.2em] text-ink-faint mb-8`}>
-                    {t('features.heading')}
-                </h2>
-                <div className="grid sm:grid-cols-2 gap-px bg-surface-border rounded-3xl overflow-hidden border border-surface-border">
-                    {features.map(f => (
-                        <div key={f} className="group bg-surface p-8 hover:bg-surface-muted transition-colors">
-                            <h3 className={`${display.className} text-xl font-semibold mb-2`}>{t(`features.items.${f}.title`)}</h3>
-                            <p className="text-ink-muted leading-relaxed">{t(`features.items.${f}.body`)}</p>
-                        </div>
-                    ))}
-                </div>
-            </section>
-
-            {/* How it works */}
-            <section className="max-w-6xl mx-auto px-6 py-16 w-full">
-                <h2 className={`${display.className} text-3xl sm:text-4xl font-semibold tracking-tight mb-12 max-w-lg`}>
-                    {t('steps.heading')}
-                </h2>
-                <div className="grid sm:grid-cols-3 gap-8">
-                    {steps.map(s => (
-                        <div key={s.n} className="border-t border-ink/10 pt-5">
-                            <div className={`${display.className} text-brand-500 text-2xl font-semibold mb-3`}>{s.n}</div>
-                            <h3 className="font-semibold text-lg mb-1">{t(`steps.items.${s.id}.title`)}</h3>
-                            <p className="text-ink-muted leading-relaxed">{t(`steps.items.${s.id}.body`)}</p>
-                        </div>
-                    ))}
-                </div>
-            </section>
-
-            {/* Pricing */}
-            <section id="pricing" className="max-w-6xl mx-auto px-6 py-16 w-full scroll-mt-20">
-                <h2 className={`${display.className} text-3xl sm:text-4xl font-semibold tracking-tight mb-3`}>{t('pricing.heading')}</h2>
-                <p className="text-ink-muted mb-12 max-w-lg">{t('pricing.intro')}</p>
-                <div className="grid md:grid-cols-3 gap-6">
-                    {plans.map(p => (
-                        <div key={p.name} className={`rounded-3xl border p-8 flex flex-col ${p.featured ? 'border-brand-500 bg-brand-500/5 ring-1 ring-brand-500/30' : 'border-surface-border bg-surface-muted'}`}>
-                            {p.featured && <span className="self-start px-3 py-1 mb-4 text-xs font-semibold rounded-full bg-brand-500 text-white">{t('pricing.mostPopular')}</span>}
-                            <h3 className={`${display.className} text-2xl font-semibold`}>{p.name}</h3>
-                            <p className="text-sm text-ink-muted mt-1 mb-5 min-h-[2.5rem]">{t(`pricing.plans.${p.id}.tagline`)}</p>
-                            <div className="flex items-baseline gap-1.5 mb-6">
-                                {/* formatCurrency joins "Rp" and the amount with a no-break space. A plain
-                                    space lets the price wrap inside the narrow three-column cards at md
-                                    widths instead of spilling past the card border. */}
-                                <span className={`${display.className} text-4xl font-semibold`}>{formatCurrency(p.priceIdr).replace(/\u00a0/g, ' ')}</span>
-                                <span className="text-ink-faint text-sm">{tc('units.perMonth')}</span>
-                            </div>
-                            <ul className="space-y-2.5 mb-8 flex-1">
-                                {p.features.map(f => (
-                                    <li key={f.key} className="flex items-start gap-2 text-sm text-ink-muted">
-                                        <span className="text-brand-500 font-bold mt-0.5" aria-hidden>✓</span>{' '}
-                                        {f.count === undefined ? t(f.key) : t(f.key, { count: f.count, shown: formatNumber(f.count) })}
-                                    </li>
-                                ))}
-                            </ul>
-                            <Link
-                                href={p.id === 'starter' ? '/register' : withNext('/login', checkoutDestination(p.id))}
-                                className={`text-center px-6 py-3 rounded-full font-semibold transition-colors ${p.featured ? 'bg-brand-500 hover:bg-brand-600 text-white shadow-soft' : 'bg-surface border border-surface-border hover:bg-surface-muted text-ink'}`}
-                            >
-                                {p.id === 'starter' ? t('pricing.startFree') : t('pricing.choose', { plan: p.name })}
-                            </Link>
-                        </div>
-                    ))}
-                </div>
-            </section>
-
-            {/* CTA */}
-            <section className="max-w-6xl mx-auto px-6 py-16 w-full">
-                <div className="relative overflow-hidden rounded-3xl bg-ink text-surface px-8 py-16 sm:py-20 text-center">
-                    <div aria-hidden className="pointer-events-none absolute -top-20 left-1/2 -translate-x-1/2 w-[36rem] h-[36rem] rounded-full bg-brand-500/25 blur-3xl" />
-                    <div className="relative">
-                        <h2 className={`${display.className} text-3xl sm:text-4xl font-semibold tracking-tight`}>
-                            {t('cta.title')}
-                        </h2>
-                        <p className="mt-3 text-surface/70 max-w-xl mx-auto">
-                            {t('cta.body')}
-                        </p>
-                        <Link href="/register" className="inline-block mt-8 px-8 py-3.5 font-semibold bg-brand-500 hover:bg-brand-600 text-white rounded-full shadow-soft transition-colors">
-                            {t('cta.button')}
-                        </Link>
+                {/* Pricing */}
+                <section id="pricing" aria-labelledby="pricing-heading" className="scroll-mt-4 border-t">
+                    <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
+                        <h2 id="pricing-heading" className="text-2xl font-semibold text-ink">{t('pricing.heading')}</h2>
+                        <p className="mt-2 max-w-2xl text-base text-ink-muted">{t('pricing.intro')}</p>
+                        {/* Side by side (from md), each card spans two subgrid rows (header, body),
+                            so the prices line up even when one tagline wraps onto a second line. */}
+                        <ul className="mt-8 grid gap-4 md:grid-cols-3">
+                            {plans.map(p => (
+                                <li key={p.id} className="md:row-span-2 md:grid md:grid-rows-subgrid md:gap-0">
+                                    <Card className="flex h-full flex-col md:row-span-2 md:grid md:grid-rows-subgrid md:gap-0">
+                                        <CardHeader as="h3" title={p.name} description={t(`pricing.plans.${p.id}.tagline`)} />
+                                        <CardBody className="flex flex-1 flex-col">
+                                            <p className="flex flex-wrap items-baseline gap-x-1">
+                                                <span className="text-2xl font-semibold text-ink tabular-nums">
+                                                    {p.priceIdr === 0 ? t('pricing.free') : formatCurrency(p.priceIdr)}
+                                                </span>
+                                                {p.priceIdr > 0 && <span className="text-sm text-ink-soft">{tc('units.perMonth')}</span>}
+                                            </p>
+                                            <ul className="mt-4 flex-1 space-y-2">
+                                                {p.features.map(f => (
+                                                    <li key={f.key} className="flex items-start gap-2 text-sm text-ink-muted">
+                                                        <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-ink-soft" />
+                                                        <span>
+                                                            {f.count === undefined
+                                                                ? t(f.key)
+                                                                : t(f.key, { count: f.count, shown: formatNumber(f.count) })}
+                                                        </span>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                            <Link
+                                                href={p.id === 'starter' ? '/register' : withNext('/login', checkoutDestination(p.id))}
+                                                className={cn(
+                                                    buttonClasses({ variant: p.id === 'starter' ? 'primary' : 'secondary', fullWidth: true }),
+                                                    'mt-6',
+                                                )}
+                                            >
+                                                {p.id === 'starter' ? t('pricing.signUp') : t('pricing.choose', { plan: p.name })}
+                                            </Link>
+                                        </CardBody>
+                                    </Card>
+                                </li>
+                            ))}
+                        </ul>
                     </div>
-                </div>
-            </section>
+                </section>
+            </main>
 
-            {/* Footer */}
-            <footer className="mt-auto border-t border-surface-border">
-                <div className="max-w-6xl mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-ink-faint">
-                    <div className="flex items-center gap-2">
-                        <span className={`${display.className} font-semibold text-ink-muted`}>Relay</span>
-                        <span>· {t('footer.tagline')}</span>
+            <footer className="border-t bg-surface">
+                <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <Logo variant="lockup" size={24} />
+                        <span className="text-sm text-ink-soft">{t('footer.tagline')}</span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-                        <Link href="/privacy" className="hover:text-brand-600 transition-colors">{t('footer.privacy')}</Link>
-                        <Link href="/terms" className="hover:text-brand-600 transition-colors">{t('footer.terms')}</Link>
-                        <Link href="/refund" className="hover:text-brand-600 transition-colors">{t('footer.refund')}</Link>
-                        <Link href="/faq" className="hover:text-brand-600 transition-colors">{t('footer.faq')}</Link>
-                        <Link href="/contact" className="hover:text-brand-600 transition-colors">{t('footer.contact')}</Link>
-                    </div>
+                    <nav aria-label={t('footer.label')}>
+                        <ul className="flex flex-wrap gap-x-4 text-sm sm:gap-y-2">
+                            {footerLinks.map(link => (
+                                <li key={link.href}>
+                                    <Link href={link.href} className="inline-flex min-h-11 items-center rounded-badge text-ink-soft transition-colors hover:text-ink focus-ring sm:min-h-0">
+                                        {tc(link.key)}
+                                    </Link>
+                                </li>
+                            ))}
+                        </ul>
+                    </nav>
                 </div>
             </footer>
         </div>

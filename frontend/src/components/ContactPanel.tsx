@@ -1,35 +1,49 @@
 'use client';
 
-import { X, Phone, MessageSquare, Bot, Clock, Hash, Edit2, Check, X as CloseIcon } from 'lucide-react';
-import { useState, useEffect } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Pencil, X } from 'lucide-react';
 import api from '@/lib/api';
+import { toast } from '@/lib/toast';
 import { cn, getDisplayName, formatPhoneNumber } from '@/lib/utils';
 import { useT, useI18n } from '@/lib/i18n/client';
 import type { TKey } from '@/lib/i18n/types';
+import { Avatar, Badge, Button, Field, IconButton, Input, Modal, PanelHeader, type Tone } from '@/components/ui';
 
 // Channel and status enums come from the backend; they stay raw for logic and
-// are only ever shown through these labels. Exported so the inbox header uses
-// the same wording as the panel.
+// are only ever shown through these labels. Exported so the inbox list and
+// header use the same wording as the panel.
 export const CHANNEL_TYPE_KEY: Record<string, TKey<'inbox'>> = {
     WHATSAPP_UNOFFICIAL: 'channelType.whatsappWeb',
     WHATSAPP_OFFICIAL: 'channelType.whatsappBusiness',
     INSTAGRAM: 'channelType.instagram',
 };
 
-const STATUS_KEY: Record<string, TKey<'inbox'>> = {
-    OPEN: 'status.open',
-    RESOLVED: 'status.resolved',
-    HUMAN_TAKEOVER: 'status.humanTakeover',
+// The 8px channel-type dot (the only place the channel colours are used).
+const CHANNEL_DOT: Record<string, string> = {
+    WHATSAPP_UNOFFICIAL: 'bg-wa',
+    WHATSAPP_OFFICIAL: 'bg-wa',
+    INSTAGRAM: 'bg-ig',
+};
+
+// Conversation status → badge. HUMAN_TAKEOVER means a person on the team is
+// answering instead of the AI, which is the state an owner has to notice.
+export const STATUS_BADGE: Record<string, { key: TKey<'inbox'>; tone: Tone }> = {
+    OPEN: { key: 'status.open', tone: 'neutral' },
+    RESOLVED: { key: 'status.resolved', tone: 'neutral' },
+    HUMAN_TAKEOVER: { key: 'status.humanTakeover', tone: 'warning' },
 };
 
 interface ContactPanelProps {
     conversation: any;
     onClose: () => void;
     onUpdate?: (updated: any) => void;
+    /** pane: the 320px column beside the thread (lg and up). modal: a dialog (phones and tablets). */
+    variant?: 'pane' | 'modal';
 }
 
-export default function ContactPanel({ conversation, onClose, onUpdate }: ContactPanelProps) {
+export default function ContactPanel({ conversation, onClose, onUpdate, variant = 'pane' }: ContactPanelProps) {
     const t = useT('inbox');
+    const tc = useT('common');
     const { formatDate } = useI18n();
     const [isEditing, setIsEditing] = useState(false);
     const [newName, setNewName] = useState(conversation.contact_name || '');
@@ -47,7 +61,8 @@ export default function ContactPanel({ conversation, onClose, onUpdate }: Contac
 
     if (!conversation) return null;
 
-    const handleRename = async () => {
+    const handleRename = async (e?: FormEvent) => {
+        e?.preventDefault();
         if (!newName.trim() || newName === conversation.contact_name) {
             setIsEditing(false);
             return;
@@ -62,134 +77,108 @@ export default function ContactPanel({ conversation, onClose, onUpdate }: Contac
             setIsEditing(false);
         } catch (err) {
             console.error('Failed to rename contact', err);
+            toast.error(t('toast.renameFailed'));
         } finally {
             setLoading(false);
         }
     };
 
-    const channelLabel = (type: string) =>
-        CHANNEL_TYPE_KEY[type] ? t(CHANNEL_TYPE_KEY[type]) : t('channelType.other');
-
-    const status = conversation.status || 'OPEN';
-    const statusLabel = STATUS_KEY[status] ? t(STATUS_KEY[status]) : t('status.unknown');
-    const phone = conversation.contact_phone || conversation.external_id;
-
-    const statusColors: Record<string, string> = {
-        OPEN: 'bg-green-50 text-green-700 border-green-200',
-        RESOLVED: 'bg-surface-muted text-ink-soft border-surface-border',
-        HUMAN_TAKEOVER: 'bg-amber-50 text-amber-700 border-amber-200',
+    const cancelRename = () => {
+        setIsEditing(false);
+        setNewName(conversation.contact_name || '');
     };
 
-    return (
-        <div className="w-80 border-l border-surface-border bg-surface flex flex-col h-full animate-slide-in-right flex-shrink-0 shadow-soft">
-            {/* Header */}
-            <div className="h-20 border-b border-surface-border flex items-center justify-between px-6 bg-surface-muted/50">
-                <h3 className="font-bold text-ink tracking-tight">{t('contact.title')}</h3>
-                <button
-                    onClick={onClose}
-                    className="p-2 text-ink-soft hover:text-ink hover:bg-surface-muted rounded-xl transition-all"
-                >
-                    <X className="w-5 h-5" />
-                </button>
-            </div>
+    const phone = conversation.contact_phone || conversation.external_id;
+    const displayName = getDisplayName(conversation.contact_name, phone);
+    const unnamed = !conversation.contact_name || conversation.contact_name === conversation.external_id;
+    const status = STATUS_BADGE[conversation.status || 'OPEN'];
+    const typeLabel = CHANNEL_TYPE_KEY[conversation.channel_type]
+        ? t(CHANNEL_TYPE_KEY[conversation.channel_type])
+        : t('channelType.other');
+    const dot = CHANNEL_DOT[conversation.channel_type];
 
-            {/* Avatar + Name */}
-            <div className="flex flex-col items-center py-10 px-6 border-b border-surface-border">
-                <div className="w-24 h-24 rounded-3xl bg-brand-500/10 text-brand-600 font-bold flex items-center justify-center text-4xl mb-6 overflow-hidden ring-1 ring-brand-500/20 shadow-soft shadow-brand-500/10">
-                    {conversation.contact_avatar ? (
-                        <img src={conversation.contact_avatar} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                        (isEditing ? newName : conversation.contact_name)?.charAt(0).toUpperCase() || '?'
-                    )}
-                </div>
-                
+    const body = (
+        <div className={cn(variant === 'pane' && 'p-4')}>
+            <div className="border-b pb-4">
+                <Avatar name={conversation.contact_name} src={conversation.contact_avatar} size={64} />
                 {isEditing ? (
-                    <div className="flex flex-col items-center gap-3 w-full">
-                        <input
-                            type="text"
-                            value={newName}
-                            onChange={(e) => setNewName(e.target.value)}
-                            className="text-lg font-bold text-ink text-center border-b-2 border-brand-500 focus:outline-none w-full bg-transparent px-2 py-1"
-                            autoFocus
-                            onKeyDown={(e) => e.key === 'Enter' && handleRename()}
-                        />
-                        <div className="flex gap-2">
-                            <button
-                                onClick={handleRename}
-                                disabled={loading}
-                                className="p-2 bg-brand-600 text-white rounded-xl hover:bg-brand-500 transition-all shadow-lg shadow-brand-500/30"
-                            >
-                                <Check className="w-4 h-4" />
-                            </button>
-                            <button
-                                onClick={() => { setIsEditing(false); setNewName(conversation.contact_name); }}
-                                className="p-2 bg-surface-muted text-ink-soft rounded-xl hover:bg-surface-sunken transition-all"
-                            >
-                                <CloseIcon className="w-4 h-4" />
-                            </button>
+                    <form onSubmit={handleRename} className="mt-3 space-y-3">
+                        <Field label={t('contact.nameLabel')} hint={unnamed ? t('contact.nameHint') : undefined}>
+                            <Input
+                                size="sm"
+                                value={newName}
+                                onChange={e => setNewName(e.target.value)}
+                                placeholder={t('contact.namePlaceholder')}
+                                autoComplete="off"
+                                autoFocus
+                            />
+                        </Field>
+                        <div className="flex flex-wrap gap-2">
+                            <Button size="sm" onClick={cancelRename}>{tc('actions.cancel')}</Button>
+                            <Button size="sm" variant="primary" type="submit" loading={loading}>
+                                {loading ? t('contact.saving') : t('contact.saveName')}
+                            </Button>
                         </div>
-                    </div>
+                    </form>
                 ) : (
-                    <div className="group flex items-center gap-2">
-                        <h2 className="text-xl font-bold text-ink tracking-tight text-center">
-                            {getDisplayName(conversation.contact_name, conversation.contact_phone || conversation.external_id)}
-                        </h2>
-                        <button
-                            onClick={() => setIsEditing(true)}
-                            className="p-1.5 text-ink-soft opacity-0 group-hover:opacity-100 hover:text-brand-600 hover:bg-brand-500/10 rounded-lg transition-all"
-                        >
-                            <Edit2 className="w-4 h-4" />
-                        </button>
+                    <div className="mt-3 flex items-start gap-1">
+                        <p className="min-w-0 flex-1 break-words pt-1 text-base font-semibold text-ink">{displayName}</p>
+                        <IconButton size="sm" aria-label={t('contact.rename')} icon={<Pencil />} onClick={() => setIsEditing(true)} />
                     </div>
                 )}
-
-                <span className={cn(
-                    "mt-4 text-[10px] font-bold uppercase tracking-widest px-3 py-1.5 rounded-lg border",
-                    statusColors[conversation.status] || statusColors['OPEN']
-                )}>
-                    {statusLabel}
-                </span>
             </div>
 
-            {/* Details */}
-            <div className="flex-1 overflow-y-auto p-8 space-y-8 custom-scrollbar">
-                <DetailRow
-                    icon={<Phone className="w-4 h-4" />}
-                    label={t('contact.phone')}
-                    value={phone ? formatPhoneNumber(phone) : t('contact.unknownPhone')}
-                />
-                <DetailRow
-                    icon={<MessageSquare className="w-4 h-4" />}
-                    label={t('contact.platform')}
-                    value={channelLabel(conversation.channel_type)}
-                />
-                <DetailRow
-                    icon={<Hash className="w-4 h-4" />}
-                    label={t('contact.channel')}
-                    value={conversation.channel_name || t('contact.primaryChannel')}
-                />
-                <DetailRow
-                    icon={<Clock className="w-4 h-4" />}
-                    label={t('contact.lastSeen')}
-                    // last_message_at stays null on a chat started from "Start new chat"
-                    // until the first message, so say that rather than imply recent activity.
-                    value={conversation.last_message_at
+            <dl className="space-y-4 pt-4">
+                {status && (
+                    <DetailRow label={t('contact.status')}>
+                        <Badge tone={status.tone}>{t(status.key)}</Badge>
+                    </DetailRow>
+                )}
+                <DetailRow label={t('contact.phone')}>
+                    <span className="tabular-nums">{phone ? formatPhoneNumber(phone) : t('contact.unknownPhone')}</span>
+                </DetailRow>
+                <DetailRow label={t('contact.channel')}>
+                    <span className="flex items-center gap-2">
+                        {dot && <span aria-hidden className={cn('size-2 shrink-0 rounded-full', dot)} />}
+                        <span className="min-w-0 break-words">{conversation.channel_name || typeLabel}</span>
+                    </span>
+                    {conversation.channel_name && <span className="mt-0.5 block text-xs text-ink-soft">{typeLabel}</span>}
+                </DetailRow>
+                <DetailRow label={t('contact.lastMessage')}>
+                    {/* last_message_at stays null on a chat started from "Start a new chat"
+                        until the first message, so say that rather than imply activity. */}
+                    {conversation.last_message_at
                         ? formatDate(conversation.last_message_at, { dateStyle: 'medium', timeStyle: 'short' })
                         : t('contact.noMessagesYet')}
-                />
-            </div>
+                </DetailRow>
+            </dl>
         </div>
+    );
+
+    if (variant === 'modal') {
+        return (
+            <Modal open onClose={onClose} title={t('contact.title')}>
+                {body}
+            </Modal>
+        );
+    }
+
+    return (
+        <aside aria-label={t('contact.title')} className="flex h-full w-80 shrink-0 flex-col border-l bg-surface">
+            <PanelHeader
+                title={t('contact.title')}
+                actions={<IconButton aria-label={tc('actions.close')} icon={<X />} onClick={onClose} />}
+            />
+            <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
+        </aside>
     );
 }
 
-function DetailRow({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+function DetailRow({ label, children }: { label: string; children: ReactNode }) {
     return (
-        <div className="flex items-start gap-4">
-            <div className="mt-1 text-brand-600/60">{icon}</div>
-            <div className="min-w-0">
-                <div className="text-[10px] font-bold text-ink-faint uppercase tracking-[2px] mb-1.5">{label}</div>
-                <div className="text-sm text-ink-muted font-bold break-all">{value}</div>
-            </div>
+        <div>
+            <dt className="text-xs text-ink-soft">{label}</dt>
+            <dd className="mt-0.5 text-sm text-ink">{children}</dd>
         </div>
     );
 }

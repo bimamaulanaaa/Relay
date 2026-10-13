@@ -1,19 +1,51 @@
 'use client';
 
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, type FormEvent, type SyntheticEvent } from 'react';
+import Link from 'next/link';
+import { onAuthStateChanged } from 'firebase/auth';
+import { ArrowLeft, Info, Paperclip, Plus, Search, UserX } from 'lucide-react';
 import api from '@/lib/api';
 import { auth } from '@/lib/firebase';
-import { onAuthStateChanged } from 'firebase/auth';
-import { toast, confirmDialog } from '@/lib/toast';
+import { toast } from '@/lib/toast';
 import Sidebar from '@/components/Sidebar';
-import ContactPanel, { CHANNEL_TYPE_KEY } from '@/components/ContactPanel';
-import { Search, Info, Send, Image as ImageIcon, MessageSquare, Bot, Edit2, Paperclip, X, Play, FileText, Plus, Settings } from 'lucide-react';
-import { cn, getDisplayName } from '@/lib/utils';
+import ContactPanel, { CHANNEL_TYPE_KEY, STATUS_BADGE } from '@/components/ContactPanel';
+import {
+    Avatar,
+    Badge,
+    Button,
+    ChatBubble,
+    ChatComposer,
+    ChatDayDivider,
+    ChatTyping,
+    Checkbox,
+    ComposerAttachment,
+    EmptyState,
+    Field,
+    FileButton,
+    IconButton,
+    Input,
+    ListRow,
+    Modal,
+    Notice,
+    PanelHeader,
+    Select,
+    Skeleton,
+    Spinner,
+    buttonClasses,
+    type DeliveryStatus,
+} from '@/components/ui';
+import { cn, formatPhoneNumber, getDisplayName } from '@/lib/utils';
 import { FormattedText } from '@/lib/formatMessage';
 import { useT, useI18n } from '@/lib/i18n/client';
-import type { Formatters, Translator } from '@/lib/i18n/types';
+import type { Formatters, TKey, Translator } from '@/lib/i18n/types';
 
 // ───── Date Helpers ─────
+const TIME: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' };
+
+function startOfDay(d: Date) {
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
 function formatDateHeader(
     dateStr: string,
     t: Translator<'inbox'>,
@@ -29,6 +61,24 @@ function formatDateHeader(
     return formatDate(d, { weekday: 'long', month: 'short', day: 'numeric' });
 }
 
+// Conversation list time, the way WhatsApp shows it: a clock time for today,
+// "Kemarin", the weekday within the last week, then the date.
+function formatListTime(
+    dateStr: string,
+    t: Translator<'inbox'>,
+    formatDate: Formatters['formatDate'],
+): string {
+    const d = new Date(dateStr);
+    if (Number.isNaN(d.getTime())) return '';
+    const now = new Date();
+    const days = Math.round((startOfDay(now) - startOfDay(d)) / 86_400_000);
+    if (days <= 0) return formatDate(d, TIME);
+    if (days === 1) return t('chat.yesterday');
+    if (days < 7) return formatDate(d, { weekday: 'long' });
+    if (d.getFullYear() === now.getFullYear()) return formatDate(d, { day: 'numeric', month: 'short' });
+    return formatDate(d, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 function shouldShowDateHeader(messages: any[], idx: number): boolean {
     if (idx === 0) return true;
     const currDate = new Date(messages[idx].timestamp).toDateString();
@@ -36,13 +86,63 @@ function shouldShowDateHeader(messages: any[], idx: number): boolean {
     return currDate !== prevDate;
 }
 
+// One-line preview in the list: WhatsApp markers (*tebal*, _miring_, ~coret~,
+// ```kode```) would show as stray symbols, and the AI's image tool stores
+// "[image] caption" as the last message. A chat started from "Mulai
+// percakapan baru" has no message yet (no text and no time).
+function previewText(conv: any, t: Translator<'inbox'>): string {
+    const last: string | null | undefined = conv.last_message;
+    if (!last) return conv.last_message_at ? t('list.attachment') : t('list.noMessages');
+    if (last.startsWith('[image]')) {
+        const caption = last.slice('[image]'.length).trim();
+        return caption ? t('list.photoCaption', { caption }) : t('list.photo');
+    }
+    return last
+        .replace(/```/g, '')
+        .replace(/(^|[\s(])([*_~])(\S|\S[^\n]*?\S)\2(?=[\s.,!?:;)]|$)/g, '$1$3');
+}
+
+// Delivery ticks come only from the message's own `status` column. The backend
+// stores SENT once WhatsApp accepted an outgoing message; anything it doesn't
+// report gets no tick at all.
+const STATUS_DELIVERY: Record<string, DeliveryStatus> = {
+    SENT: 'sent',
+    DELIVERED: 'delivered',
+    READ: 'read',
+    FAILED: 'failed',
+};
+const DELIVERY_KEY: Record<DeliveryStatus, TKey<'inbox'>> = {
+    sending: 'chat.delivery.sending',
+    sent: 'chat.delivery.sent',
+    delivered: 'chat.delivery.delivered',
+    read: 'chat.delivery.read',
+    failed: 'chat.delivery.failed',
+};
+
+const mediaSrc = (url: string) => (url.startsWith('http') ? url : `${process.env.NEXT_PUBLIC_API_URL}${url}`);
+
+// The contact pane sits beside the thread from lg (1024px); below that it opens as a dialog.
+function useMediaQuery(query: string) {
+    const [matches, setMatches] = useState(false);
+    useEffect(() => {
+        const mql = window.matchMedia(query);
+        const update = () => setMatches(mql.matches);
+        update();
+        mql.addEventListener('change', update);
+        return () => mql.removeEventListener('change', update);
+    }, [query]);
+    return matches;
+}
+
 export default function Inbox() {
     const t = useT('inbox');
     const tc = useT('common');
     const tn = useT('nav');
     const { formatDate, formatNumber } = useI18n();
+    const isLg = useMediaQuery('(min-width: 1024px)');
     const [conversations, setConversations] = useState<any[]>([]);
     const [channels, setChannels] = useState<any[]>([]);
+    const [channelsLoaded, setChannelsLoaded] = useState(false);
     const [selectedChannel, setSelectedChannel] = useState<string>('');
     const [activeConv, setActiveConv] = useState<any | null>(null);
     const activeConvRef = useRef<any | null>(null);
@@ -54,24 +154,81 @@ export default function Inbox() {
     const [showNewChatModal, setShowNewChatModal] = useState(false);
     const [showSettingsModal, setShowSettingsModal] = useState(false);
     const [contacts, setContacts] = useState<any[]>([]);
+    const [contactsStatus, setContactsStatus] = useState<'loading' | 'ready' | 'error'>('loading');
     // Excluded numbers: stored as a Set keyed by raw phone digits (no @s.whatsapp.net suffix).
     const [excludedSet, setExcludedSet] = useState<Set<string>>(new Set());
     const [settingsContacts, setSettingsContacts] = useState<any[]>([]);
     const [settingsSearch, setSettingsSearch] = useState('');
+    const [savingSettings, setSavingSettings] = useState(false);
 
     useEffect(() => {
         activeConvRef.current = activeConv;
     }, [activeConv]);
 
+    // ───── Open conversation in the URL (?c=) ─────
+    // On phones the thread replaces the list, so the back gesture must return
+    // to the list instead of leaving the inbox. Opening from the list adds a
+    // history entry; switching between conversations replaces it.
+    const conversationsRef = useRef<any[]>([]);
+    const pushedConvRef = useRef(false);
+    const deepLinkCheckedRef = useRef(false);
+
+    const setUrlConversation = (id: string | null, mode: 'push' | 'replace') => {
+        const url = new URL(window.location.href);
+        if (id) url.searchParams.set('c', id);
+        else url.searchParams.delete('c');
+        if (url.href === window.location.href) return false;
+        if (mode === 'push') window.history.pushState(null, '', url);
+        else window.history.replaceState(null, '', url);
+        return true;
+    };
+
+    const openConversation = (conv: any) => {
+        const fromList = !activeConvRef.current;
+        setActiveConv(conv);
+        if (setUrlConversation(conv.id, fromList ? 'push' : 'replace') && fromList) pushedConvRef.current = true;
+    };
+
+    const closeConversation = () => {
+        if (pushedConvRef.current) {
+            window.history.back(); // the popstate handler below clears the thread
+            return;
+        }
+        setActiveConv(null);
+        setUrlConversation(null, 'replace');
+    };
+
+    useEffect(() => {
+        const onPopState = () => {
+            const id = new URLSearchParams(window.location.search).get('c');
+            if (!id) {
+                pushedConvRef.current = false;
+                setActiveConv(null);
+                return;
+            }
+            const conv = conversationsRef.current.find(c => c.id === id);
+            if (conv) {
+                pushedConvRef.current = true;
+                setActiveConv(conv);
+            }
+        };
+        window.addEventListener('popstate', onPopState);
+        return () => window.removeEventListener('popstate', onPopState);
+    }, []);
+
     const [replyText, setReplyText] = useState('');
     const [isUploading, setIsUploading] = useState(false);
     const [pendingMedia, setPendingMedia] = useState<{ url: string, type: string, file: File } | null>(null);
-    const fileInputRef = useRef<HTMLInputElement>(null);
-    const [loading, setLoading] = useState(true);
+    // The skeleton is for the first load only; later refetches (search, channel
+    // switch, socket reconnect) keep the current list on screen.
+    const [hasLoaded, setHasLoaded] = useState(false);
+    const [loadError, setLoadError] = useState(false);
     const socketRef = useRef<WebSocket | null>(null);
     const reconnectAttemptRef = useRef(0);
     const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
+    const threadRef = useRef<HTMLDivElement>(null);
+    const scrolledConvRef = useRef<string | null>(null);
 
     // ───── WebSocket with Auto-Reconnect ─────
     // Firebase ID tokens live ~1h. Browsers can't send Authorization headers
@@ -208,27 +365,59 @@ export default function Inbox() {
     }, [searchQuery]);
 
     useEffect(() => {
+        conversationsRef.current = conversations;
+    }, [conversations]);
+
+    // A link to /inbox?c=<id> opens that conversation once the list has loaded.
+    useEffect(() => {
+        if (!hasLoaded || loadError || deepLinkCheckedRef.current) return;
+        deepLinkCheckedRef.current = true;
+        const id = new URLSearchParams(window.location.search).get('c');
+        if (!id || activeConvRef.current) return;
+        const conv = conversations.find(c => c.id === id);
+        if (conv) setActiveConv(conv);
+        else setUrlConversation(null, 'replace');
+    }, [hasLoaded, loadError]);
+
+    useEffect(() => {
         if (activeConv) {
             loadMessages(activeConv.id);
         }
     }, [activeConv?.id]);
 
+    // Opening a conversation jumps straight to the latest message; messages
+    // that arrive while it is open scroll in smoothly.
     useEffect(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        const convId = activeConvRef.current?.id ?? null;
+        const opened = scrolledConvRef.current !== convId;
+        scrolledConvRef.current = convId;
+        messagesEndRef.current?.scrollIntoView({ behavior: opened ? 'auto' : 'smooth' });
     }, [messages]);
 
+    // Photos and videos get their height only once loaded, which pushes the
+    // latest message out of view. Follow them while the reader is at the end.
+    const handleMediaLoad = (e: SyntheticEvent<HTMLElement>) => {
+        const el = threadRef.current;
+        if (!el) return;
+        const grown = e.currentTarget.offsetHeight;
+        if (el.scrollHeight - el.scrollTop - el.clientHeight <= grown + 120) {
+            messagesEndRef.current?.scrollIntoView();
+        }
+    };
+
     const fetchConversations = async () => {
-        setLoading(true);
         try {
             const params: any = {};
             if (selectedChannel) params.channel_id = selectedChannel;
             if (searchQuery.trim()) params.search = searchQuery.trim();
             const res = await api.get('/conversations', { params });
             setConversations(res.data || []);
+            setLoadError(false);
         } catch (err) {
             console.error(err);
+            setLoadError(true);
         } finally {
-            setLoading(false);
+            setHasLoaded(true);
         }
     };
 
@@ -238,6 +427,8 @@ export default function Inbox() {
             setChannels(res.data || []);
         } catch (err) {
             console.error(err);
+        } finally {
+            setChannelsLoaded(true);
         }
     };
 
@@ -286,6 +477,7 @@ export default function Inbox() {
     };
 
     const handleSaveSettings = async () => {
+        setSavingSettings(true);
         try {
             const list = Array.from(excludedSet);
             await api.put(`/tenants/channels/${selectedChannel}/config`, { excluded_numbers: list });
@@ -294,6 +486,8 @@ export default function Inbox() {
         } catch (err) {
             console.error(err);
             toast.error(t('toast.settingsSaveFailed'));
+        } finally {
+            setSavingSettings(false);
         }
     };
 
@@ -304,33 +498,67 @@ export default function Inbox() {
             return;
         }
         setShowNewChatModal(true);
+        setContactsStatus('loading');
         try {
             const res = await api.get(`/channels/whatsapp/contacts?device_id=${channel.device_id}`);
             setContacts(res.data.contacts || []);
+            setContactsStatus('ready');
         } catch (err) {
             console.error('Failed to load contacts', err);
+            setContactsStatus('error');
         }
     };
 
-    const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
+    const handleStartManual = async (e: FormEvent<HTMLFormElement>) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        const num = (form.elements.namedItem('phone') as HTMLInputElement).value;
+        if (!num) return;
+        try {
+            const channel = channels.find(c => c.type.startsWith('WHATSAPP') && (selectedChannel ? c.id === selectedChannel : true));
+            if (!channel) return;
+            await api.post(`/conversations/start`, { phone: num, channel_id: channel.id });
+            fetchConversations();
+            setShowNewChatModal(false);
+        } catch (err) {
+            toast.info(t('toast.startChatCheckNumber', { phone: num }));
+        }
+    };
+
+    const handleStartWithContact = async (contact: any) => {
+        const phone = contact.JID.split('@')[0];
+        try {
+            const channel = channels.find(c => c.type.startsWith('WHATSAPP') && (selectedChannel ? c.id === selectedChannel : true));
+            if (!channel) return;
+            await api.post(`/conversations/start`, {
+                phone: phone,
+                channel_id: channel.id,
+                name: contact.FullName || contact.PushName || phone
+            });
+            fetchConversations();
+            setShowNewChatModal(false);
+        } catch (err) {
+            toast.error(t('toast.startChatFailed', { phone }));
+        }
+    };
+
+    const handleFileSelect = (files: FileList) => {
+        const file = files[0];
         if (!file) return;
 
         const type = file.type.startsWith('image/') ? 'IMAGE' : file.type.startsWith('video/') ? 'VIDEO' : 'FILE';
         const url = URL.createObjectURL(file);
         setPendingMedia({ url, type, file });
-        // Auto-focus input
     };
 
-    const handleSend = async (e: React.FormEvent) => {
-        e.preventDefault();
+    // The draft and the attachment stay in the composer until the backend
+    // confirms the send. On failure they are still there to retry.
+    const handleSend = async () => {
         if ((!replyText.trim() && !pendingMedia) || !activeConv) return;
 
         const text = replyText;
         const media = pendingMedia;
-        
-        setReplyText('');
-        setPendingMedia(null);
+        const conv = activeConv;
         setIsUploading(true);
 
         try {
@@ -345,349 +573,336 @@ export default function Inbox() {
                 msgType = media.type;
             }
 
-            await api.post(`/conversations/${activeConv.id}/messages`, { 
+            await api.post(`/conversations/${conv.id}/messages`, {
                 content: text,
                 msg_type: msgType,
                 media_url: mediaUrl
             });
 
+            // The backend saves this row as SENT once WhatsApp accepted it.
             const newMsg = {
                 direction: 'OUTBOUND',
                 content: text,
                 timestamp: new Date().toISOString(),
                 msg_type: msgType,
-                media_url: mediaUrl
+                media_url: mediaUrl,
+                status: 'SENT',
             };
 
+            // Clear only what was sent: if the user kept typing, keep that.
+            setReplyText(prev => (prev === text ? '' : prev));
+            setPendingMedia(prev => (prev === media ? null : prev));
             setMessages(prev => [...prev, newMsg]);
             setConversations(prev => prev.map(c =>
-                c.id === activeConv.id ? { ...c, last_message: text || (msgType === 'IMAGE' ? t('list.photo') : t('list.video')), last_message_at: newMsg.timestamp } : c
+                c.id === conv.id ? { ...c, last_message: text || (msgType === 'IMAGE' ? t('list.photo') : t('list.video')), last_message_at: newMsg.timestamp } : c
             ));
         } catch (err) {
             console.error('Failed to send', err);
+            toast.error(t('toast.sendFailed'));
         } finally {
             setIsUploading(false);
         }
     };
 
-    const getChannelStyle = (type: string) => {
-        switch (type) {
-            case 'WHATSAPP_UNOFFICIAL':
-            case 'WHATSAPP_OFFICIAL': return 'bg-wa text-white border-wa';
-            case 'INSTAGRAM': return 'bg-gradient-to-tr from-yellow-400 via-ig to-purple-500 text-white border-ig';
-            default: return 'bg-surface-sunken text-ink border-surface-border';
-        }
+    const channelLabel = (conv: any) =>
+        conv.channel_name || (CHANNEL_TYPE_KEY[conv.channel_type] ? t(CHANNEL_TYPE_KEY[conv.channel_type]) : t('channelType.other'));
+
+    // The list and header show a status only when it differs from the usual
+    // open chat: handled by the team (warning) or resolved.
+    const statusBadge = (conv: any) => {
+        if (conv.status !== 'HUMAN_TAKEOVER' && conv.status !== 'RESOLVED') return null;
+        const s = STATUS_BADGE[conv.status];
+        return <Badge tone={s.tone}>{t(s.key)}</Badge>;
     };
+
+    const query = searchQuery.trim();
+
+    // ───── Conversation list body ─────
+    let listBody;
+    if (!hasLoaded) {
+        listBody = (
+            <div aria-busy="true" className="divide-y">
+                <span className="sr-only">{t('list.loading')}</span>
+                {[0, 1, 2, 3, 4, 5].map(i => (
+                    <div key={i} className="flex items-center gap-3 px-4 py-3">
+                        <Skeleton shape="circle" className="size-10" />
+                        <div className="flex-1 space-y-2">
+                            <Skeleton className="w-32" />
+                            <Skeleton className="w-48" />
+                        </div>
+                    </div>
+                ))}
+            </div>
+        );
+    } else if (loadError && conversations.length === 0) {
+        listBody = (
+            <div className="p-4">
+                <Notice tone="danger" role="alert" action={<Button size="sm" onClick={fetchConversations}>{tc('actions.retry')}</Button>}>
+                    {t('list.loadError')}
+                </Notice>
+            </div>
+        );
+    } else if (conversations.length === 0) {
+        if (query) {
+            listBody = (
+                <div className="space-y-2 px-4 py-6">
+                    <p className="text-sm text-ink-soft">{t('list.noResults', { query })}</p>
+                    <Button size="sm" onClick={() => setSearchQuery('')}>{t('list.clearSearch')}</Button>
+                </div>
+            );
+        } else if (selectedChannel) {
+            listBody = (
+                <div className="space-y-2 px-4 py-6">
+                    <p className="text-sm text-ink-soft">{t('list.emptyChannel')}</p>
+                    <Button size="sm" onClick={() => setSelectedChannel('')}>{t('list.showAllChannels')}</Button>
+                </div>
+            );
+        } else {
+            const noChannel = channelsLoaded && channels.length === 0;
+            listBody = (
+                <EmptyState
+                    action={
+                        !channelsLoaded ? undefined : noChannel ? (
+                            <Link href="/channels" className={buttonClasses({ variant: 'primary' })}>{t('list.connectCta')}</Link>
+                        ) : (
+                            <Button leadingIcon={<Plus />} onClick={handleOpenNewChat}>{t('header.newChat')}</Button>
+                        )
+                    }
+                >
+                    {noChannel || !channelsLoaded ? t('list.empty') : t('list.emptyConnected')}
+                </EmptyState>
+            );
+        }
+    } else {
+        listBody = (
+            <ul className="divide-y border-b">
+                {conversations.map(conv => {
+                    const phone = conv.contact_phone || conv.external_id;
+                    const typing = typingConvId === conv.id;
+                    const unread = conv.unread_count > 0;
+                    const badge = statusBadge(conv);
+                    return (
+                        <li key={conv.id}>
+                            <ListRow
+                                leading={<Avatar name={conv.contact_name} src={conv.contact_avatar} />}
+                                title={
+                                    badge ? (
+                                        // The handling badge sits next to the name, so the
+                                        // message preview keeps the full line.
+                                        <span className="flex min-w-0 items-center gap-2">
+                                            <span className="truncate">{getDisplayName(conv.contact_name, phone)}</span>
+                                            {badge}
+                                        </span>
+                                    ) : getDisplayName(conv.contact_name, phone)
+                                }
+                                meta={conv.last_message_at ? formatListTime(conv.last_message_at, t, formatDate) : undefined}
+                                description={
+                                    <span className="flex items-center gap-2">
+                                        <span className={cn('min-w-0 flex-1 truncate', typing && 'text-brand')}>
+                                            {typing ? t('chat.typing', { name: typingAgent }) : previewText(conv, t)}
+                                        </span>
+                                        {unread && (
+                                            <Badge tone="primary">
+                                                <span aria-hidden>{formatNumber(conv.unread_count)}</span>
+                                                <span className="sr-only">{t('list.unread', { count: formatNumber(conv.unread_count) })}</span>
+                                            </Badge>
+                                        )}
+                                    </span>
+                                }
+                                emphasized={unread}
+                                selected={activeConv?.id === conv.id}
+                                onClick={() => openConversation(conv)}
+                            />
+                        </li>
+                    );
+                })}
+            </ul>
+        );
+    }
+
+    // ───── Thread ─────
+    const renderThread = () => {
+        const items = messages.map((msg, idx) => {
+            const isOut = msg.direction === 'OUTBOUND';
+            const newDay = shouldShowDateHeader(messages, idx);
+            const prev = messages[idx - 1];
+            const next = messages[idx + 1];
+            // A run = consecutive messages from one side on one day: 4px apart, 16px between runs.
+            const startsRun = newDay || !prev || prev.direction !== msg.direction;
+            const nextInRun = !!next && next.direction === msg.direction && !shouldShowDateHeader(messages, idx + 1);
+            const time = formatDate(msg.timestamp, TIME);
+            // Within a run, a time is shown once per minute (on the last bubble of that minute).
+            const showTime = !(nextInRun && formatDate(next.timestamp, TIME) === time);
+
+            const statusKey = typeof msg.status === 'string' ? msg.status.toUpperCase() : '';
+            const delivery: DeliveryStatus | undefined = isOut ? STATUS_DELIVERY[statusKey] : undefined;
+
+            const media = msg.media_url && msg.msg_type === 'IMAGE'
+                // eslint-disable-next-line @next/next/no-img-element
+                ? <img src={mediaSrc(msg.media_url)} alt={t('chat.mediaAlt')} onLoad={handleMediaLoad} />
+                : msg.media_url && msg.msg_type === 'VIDEO'
+                    ? <video src={mediaSrc(msg.media_url)} controls onLoadedMetadata={handleMediaLoad} />
+                    : undefined;
+
+            return (
+                <div key={msg.id || idx} className={cn(idx === 0 ? '' : startsRun ? 'mt-4' : 'mt-1')}>
+                    {newDay && <ChatDayDivider label={formatDateHeader(msg.timestamp, t, formatDate)} className="mb-3" />}
+                    <ChatBubble
+                        direction={isOut ? 'out' : 'in'}
+                        time={showTime ? time : undefined}
+                        delivery={delivery && (showTime || delivery === 'failed') ? { status: delivery, label: t(DELIVERY_KEY[delivery]) } : undefined}
+                        media={media}
+                    >
+                        {msg.content ? <FormattedText syntax="whatsapp" text={msg.content} /> : undefined}
+                    </ChatBubble>
+                </div>
+            );
+        });
+        return items;
+    };
+
+    const pendingSize = pendingMedia
+        ? formatNumber(pendingMedia.file.size / 1024 / 1024, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        : '';
 
     return (
         <div className="flex h-screen bg-surface-muted text-ink">
             <Sidebar />
 
-            {/* ───── Conversation List ───── */}
-            <div className="w-80 md:w-96 border-r border-surface-border flex flex-col bg-surface flex-shrink-0">
-                <div className="p-6 border-b border-surface-border bg-surface space-y-4">
-                    <div className="flex justify-between items-center">
-                        <h1 className="text-2xl font-bold text-ink tracking-tight">{tn('inbox')}</h1>
-                        <div className="flex gap-2">
-                            <button onClick={handleOpenNewChat} className="p-2 bg-brand-500/10 text-brand-600 hover:bg-brand-500/20 rounded-xl transition-all" title={t('newChat.title')}>
-                                <Plus className="w-5 h-5" />
-                            </button>
-                            <button onClick={handleOpenSettings} className="p-2 text-ink-soft hover:bg-surface-muted rounded-xl transition-all" title={t('header.channelSettings')}>
-                                <Settings className="w-5 h-5" />
-                            </button>
+            {/* ───── Conversation list ───── */}
+            {/* Phones: full width until a conversation opens, then the thread replaces it. */}
+            <section
+                className={cn(
+                    'min-w-0 flex-1 flex-col bg-surface md:w-80 md:flex-none md:shrink-0 md:border-r',
+                    activeConv ? 'hidden md:flex' : 'flex',
+                )}
+            >
+                <PanelHeader
+                    as="h1"
+                    title={tn('inbox')}
+                    actions={
+                        <>
+                            <IconButton aria-label={t('header.excluded')} icon={<UserX />} onClick={handleOpenSettings} />
+                            <IconButton aria-label={t('header.newChat')} icon={<Plus />} onClick={handleOpenNewChat} />
+                        </>
+                    }
+                />
+                <div className="space-y-2 border-b p-4">
+                    <Select
+                        size="sm"
+                        aria-label={t('header.channelFilter')}
+                        value={selectedChannel}
+                        onChange={(e) => setSelectedChannel(e.target.value)}
+                    >
+                        <option value="">{t('header.allChannels')}</option>
+                        {channels.map(chan => (
+                            <option key={chan.id} value={chan.id}>{chan.name}</option>
+                        ))}
+                    </Select>
+                    <Input
+                        size="sm"
+                        leadingIcon={<Search />}
+                        aria-label={t('header.searchLabel')}
+                        placeholder={t('header.searchPlaceholder')}
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                    />
+                </div>
+                {/* relative: keeps the sr-only text in rows inside this scroll box (absolutely
+                    positioned without a positioned ancestor, it would stretch the page). */}
+                <div className="relative min-h-0 flex-1 overflow-y-auto">{listBody}</div>
+            </section>
+
+            {/* ───── Thread ───── */}
+            {activeConv ? (
+                <section className="flex min-w-0 flex-1 flex-col bg-surface-muted">
+                    <PanelHeader
+                        leading={
+                            <>
+                                <IconButton
+                                    aria-label={tc('actions.back')}
+                                    icon={<ArrowLeft />}
+                                    onClick={closeConversation}
+                                    className="-ml-2 md:hidden"
+                                />
+                                <Avatar name={activeConv.contact_name} src={activeConv.contact_avatar} size={32} />
+                            </>
+                        }
+                        title={getDisplayName(activeConv.contact_name, activeConv.contact_phone || activeConv.external_id)}
+                        // The handling badge goes on the second line so it never squeezes the name on a phone.
+                        subtitle={
+                            <span className="flex min-w-0 items-center gap-2">
+                                <span className="truncate">{channelLabel(activeConv)}</span>
+                                {statusBadge(activeConv)}
+                            </span>
+                        }
+                        actions={
+                            <IconButton
+                                aria-label={t('chat.contactInfo')}
+                                icon={<Info />}
+                                pressed={showContactPanel}
+                                onClick={() => setShowContactPanel(!showContactPanel)}
+                            />
+                        }
+                    />
+
+                    {/* Messages sit at the bottom, next to the composer, until they fill the pane. */}
+                    <div ref={threadRef} className="relative flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4 sm:px-6">
+                        <div className="mt-auto">
+                            {renderThread()}
+                            {/* The AI is writing a reply, so it waits on the outgoing side. */}
+                            {typingConvId === activeConv.id && (
+                                <ChatTyping label={t('chat.typing', { name: typingAgent })} className="mt-4 justify-end" />
+                            )}
+                            <div ref={messagesEndRef} />
                         </div>
                     </div>
 
-                    {/* Channel Filter */}
-                    <div className="relative group">
-                        <select
-                            value={selectedChannel}
-                            onChange={(e) => setSelectedChannel(e.target.value)}
-                            className="w-full pl-4 pr-10 py-2.5 bg-surface-muted border border-surface-border rounded-xl text-sm text-ink-muted focus:ring-2 focus:ring-brand-500 focus:outline-none appearance-none cursor-pointer group-hover:border-brand-500/50 transition-all font-medium"
-                        >
-                            <option value="">{t('header.allChannels')}</option>
-                            {channels.map(chan => (
-                                <option key={chan.id} value={chan.id}>{chan.name}</option>
-                            ))}
-                        </select>
-                        <div className="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none text-ink-soft">
-                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>
-                        </div>
-                    </div>
-
-                    {/* Search */}
-                    <div className="relative group">
-                        <Search className="w-4 h-4 absolute left-4 top-3 text-ink-soft group-focus-within:text-brand-600 transition-colors" />
-                        <input
-                            type="text"
-                            placeholder={t('header.searchPlaceholder')}
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            className="w-full pl-11 pr-4 py-2.5 bg-surface-muted border border-surface-border rounded-xl text-sm text-ink focus:ring-2 focus:ring-brand-500 focus:outline-none placeholder:text-ink-faint transition-all"
+                    <div className="border-t bg-surface p-3">
+                        <ChatComposer
+                            value={replyText}
+                            onValueChange={setReplyText}
+                            onSend={handleSend}
+                            aria-label={t('composer.label')}
+                            placeholder={t('composer.placeholder')}
+                            sendLabel={t('composer.send')}
+                            attach={
+                                <FileButton
+                                    iconOnly
+                                    variant="ghost"
+                                    aria-label={t('composer.attach')}
+                                    leadingIcon={<Paperclip />}
+                                    accept="image/*,video/*"
+                                    onFiles={handleFileSelect}
+                                    disabled={isUploading}
+                                />
+                            }
+                            attachments={pendingMedia && (
+                                <ComposerAttachment
+                                    kind={pendingMedia.type === 'IMAGE' ? 'image' : pendingMedia.type === 'VIDEO' ? 'video' : 'file'}
+                                    previewSrc={pendingMedia.url}
+                                    name={pendingMedia.file.name}
+                                    meta={t('composer.fileSize', { size: pendingSize })}
+                                    removeLabel={t('composer.removeAttachment', { name: pendingMedia.file.name })}
+                                    onRemove={() => setPendingMedia(null)}
+                                />
+                            )}
+                            sending={isUploading}
+                            hint={isUploading && pendingMedia ? t('composer.uploading') : undefined}
                         />
                     </div>
-                </div>
-
-                <div className="flex-1 overflow-y-auto custom-scrollbar">
-                    {loading ? (
-                        <div className="p-8 text-center text-ink-faint animate-pulse">{t('list.loading')}</div>
-                    ) : conversations.length === 0 ? (
-                        <div className="p-8 text-center text-ink-faint text-sm mt-10">
-                            {searchQuery ? t('list.noResults') : t('list.empty')}
-                        </div>
-                    ) : (
-                        conversations.map(conv => (
-                            <button
-                                key={conv.id}
-                                onClick={() => setActiveConv(conv)}
-                                className={cn(
-                                    "w-full text-left p-4 border-b border-surface-border transition-all duration-200 flex items-start gap-4",
-                                    activeConv?.id === conv.id ? "bg-brand-50 shadow-inner" : "hover:bg-surface-muted"
-                                )}
-                            >
-                                <div className="w-14 h-14 rounded-2xl bg-brand-500/10 text-brand-600 font-bold flex items-center justify-center flex-shrink-0 text-xl relative overflow-hidden ring-1 ring-surface-border">
-                                    {conv.contact_avatar ? (
-                                        <img src={conv.contact_avatar} alt="" className="w-full h-full object-cover" />
-                                    ) : (
-                                        conv.contact_name ? conv.contact_name.charAt(0).toUpperCase() : '?'
-                                    )}
-                                    <div className={cn("absolute bottom-0 right-0 w-4 h-4 rounded-full border-2 border-surface", getChannelStyle(conv.channel_type))} />
-                                </div>
-
-                                <div className="flex-1 min-w-0 py-0.5">
-                                    <div className="flex justify-between items-baseline mb-1">
-                                        <div className="flex items-center gap-2 min-w-0 group/name">
-                                            <h3 className={cn("truncate pr-1 text-[15px] tracking-tight", conv.unread_count > 0 ? "font-bold text-ink" : "font-semibold text-ink-muted")}>
-                                                {getDisplayName(conv.contact_name, conv.contact_phone || conv.external_id)}
-                                            </h3>
-                                        </div>
-                                        <span className="text-[10px] font-bold text-ink-soft uppercase tracking-tighter">
-                                            {conv.last_message_at ? formatDate(conv.last_message_at, { hour: '2-digit', minute: '2-digit' }) : ''}
-                                        </span>
-                                    </div>
-                                    <div className="flex items-center text-[10px] font-bold text-ink-soft mb-1.5 uppercase tracking-widest opacity-60">
-                                        {conv.channel_name}
-                                    </div>
-                                    <p className={cn("text-sm truncate leading-snug", conv.unread_count > 0 ? "text-ink font-medium" : "text-ink-soft")}>
-                                        {typingConvId === conv.id ? (
-                                            <span className="text-brand-600 animate-pulse">{t('list.aiTyping')}</span>
-                                        ) : (
-                                            conv.last_message || t('list.attachment')
-                                        )}
-                                    </p>
-                                </div>
-
-                                {conv.unread_count > 0 && (
-                                    <div className="bg-brand-500 text-white text-[10px] font-bold rounded-full w-5 h-5 flex items-center justify-center flex-shrink-0 shadow-lg shadow-brand-500/30">
-                                        {conv.unread_count}
-                                    </div>
-                                )}
-                            </button>
-                        ))
-                    )}
-                </div>
-            </div>
-
-            {/* ───── Chat Panel ───── */}
-            {activeConv ? (
-                <div className="flex-1 flex flex-col bg-surface-muted min-w-0">
-                    {/* Chat Header */}
-                    <div className="h-20 border-b border-surface-border bg-surface-muted/80 backdrop-blur-md sticky top-0 z-10 flex items-center justify-between px-8">
-                        <div className="flex items-center gap-4">
-                            <div className="w-12 h-12 rounded-2xl bg-brand-500/10 text-brand-600 flex items-center justify-center text-xl font-bold overflow-hidden ring-1 ring-surface-border">
-                                {activeConv.contact_avatar ? (
-                                    <img src={activeConv.contact_avatar} alt="" className="w-full h-full object-cover" />
-                                ) : (
-                                    activeConv.contact_name?.charAt(0).toUpperCase()
-                                )}
-                            </div>
-                            <div>
-                                <div className="flex items-center gap-2 group">
-                                    <h2 className="text-lg font-bold text-ink tracking-tight">
-                                        {getDisplayName(activeConv.contact_name, activeConv.contact_phone || activeConv.external_id)}
-                                    </h2>
-                                    <button 
-                                        onClick={() => setShowContactPanel(true)} 
-                                        className="p-1.5 text-brand-600 hover:text-brand-700 hover:bg-brand-500/10 rounded-lg transition-all"
-                                        title={t('chat.renameContact')}
-                                    >
-                                        <Edit2 className="w-4 h-4" />
-                                    </button>
-                                </div>
-                                <div className="text-[10px] font-bold text-ink-soft flex items-center gap-1.5 uppercase tracking-widest mt-0.5">
-                                    <span className={cn("w-2 h-2 rounded-full", getChannelStyle(activeConv.channel_type))} />
-                                    {activeConv.channel_name || (CHANNEL_TYPE_KEY[activeConv.channel_type] ? t(CHANNEL_TYPE_KEY[activeConv.channel_type]) : t('channelType.other'))}
-                                </div>
-                            </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <button
-                                onClick={() => setShowContactPanel(!showContactPanel)}
-                                className={cn(
-                                    "p-2.5 rounded-xl transition-all border",
-                                    showContactPanel ? "bg-brand-500/10 text-brand-600 border-brand-500/30" : "text-ink-soft hover:text-ink hover:bg-surface-muted border-transparent"
-                                )}
-                            >
-                                <Info className="w-5 h-5" />
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Messages */}
-                    <div className="flex-1 overflow-y-auto p-8 space-y-8 custom-scrollbar">
-                        {messages.map((msg, idx) => {
-                            const isOut = msg.direction === 'OUTBOUND';
-                            const showHeader = shouldShowDateHeader(messages, idx);
-                            
-                            return (
-                                <div key={msg.id || idx}>
-                                    {showHeader && (
-                                        <div className="flex items-center justify-center my-6">
-                                            <span className="text-ink-soft text-[10px] uppercase tracking-widest font-bold">
-                                                {formatDateHeader(msg.timestamp, t, formatDate)}
-                                            </span>
-                                        </div>
-                                    )}
-                                    <div className={cn("flex flex-col", isOut ? "items-end text-right" : "items-start text-left")}>
-                                        <div className="max-w-[80%]">
-                                            {msg.msg_type === 'IMAGE' && msg.media_url && (
-                                                <div className="mb-3 rounded-2xl overflow-hidden border border-surface-border p-1 bg-surface-muted">
-                                                    <img 
-                                                        src={msg.media_url.startsWith('http') ? msg.media_url : `${process.env.NEXT_PUBLIC_API_URL}${msg.media_url}`} 
-                                                        alt={t('chat.mediaAlt')} 
-                                                        className="max-w-full max-h-[500px] object-contain rounded-xl" 
-                                                    />
-                                                </div>
-                                            )}
-                                            {msg.msg_type === 'VIDEO' && msg.media_url && (
-                                                <div className="mb-3 rounded-2xl overflow-hidden border border-surface-border p-1 bg-black">
-                                                    <video 
-                                                        src={msg.media_url.startsWith('http') ? msg.media_url : `${process.env.NEXT_PUBLIC_API_URL}${msg.media_url}`} 
-                                                        controls 
-                                                        className="max-w-full max-h-[500px] mx-auto rounded-xl"
-                                                    />
-                                                </div>
-                                            )}
-                                            {msg.content && (
-                                                <div className={cn(
-                                                    "px-5 py-3 rounded-2xl text-[15px] leading-relaxed relative inline-block text-left",
-                                                    isOut 
-                                                      ? "bg-brand-600 text-white shadow-lg shadow-brand-500/30" 
-                                                      : "bg-surface-sunken text-ink border border-surface-border"
-                                                )}>
-                                                    <FormattedText syntax="whatsapp" text={msg.content} />
-                                                </div>
-                                            )}
-                                            <div className="text-[10px] mt-2 text-ink-soft font-bold uppercase tracking-widest flex items-center gap-1.5 justify-end">
-                                                {formatDate(msg.timestamp, { hour: '2-digit', minute: '2-digit' })}
-                                                {isOut && <span className="text-brand-600 text-xs text-bold">✓✓</span>}
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            );
-                        })}
-
-                        {/* Typing Indicator */}
-                        {typingConvId === activeConv?.id && (
-                            <div className="flex max-w-[75%] mb-1">
-                                <div className="bg-surface border border-surface-border rounded-2xl rounded-bl-sm shadow-sm px-4 py-3 flex items-center gap-2">
-                                    <Bot className="w-4 h-4 text-brand-500" />
-                                    <span className="text-sm text-ink-soft italic">{t('chat.thinking', { name: typingAgent })}</span>
-                                    <span className="flex gap-0.5">
-                                        <span className="w-1.5 h-1.5 bg-ink-faint rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-                                        <span className="w-1.5 h-1.5 bg-ink-faint rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
-                                        <span className="w-1.5 h-1.5 bg-ink-faint rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
-                                    </span>
-                                </div>
-                            </div>
-                        )}
-                        <div ref={messagesEndRef} />
-                    </div>
-
-                    {/* Input */}
-                    <div className="p-6 bg-surface-muted border-t border-surface-border">
-                        {pendingMedia && (
-                            <div className="mb-4 p-3 bg-surface-sunken border border-surface-border rounded-2xl flex items-center gap-4 relative animate-in fade-in slide-in-from-bottom-2 shadow-soft">
-                                <div className="w-16 h-16 rounded-xl overflow-hidden border border-surface-border bg-surface-muted flex-shrink-0">
-                                    {pendingMedia.type === 'IMAGE' ? (
-                                        <img src={pendingMedia.url} alt={t('composer.previewAlt')} className="w-full h-full object-cover" />
-                                    ) : (
-                                        <div className="w-full h-full flex items-center justify-center">
-                                            <Play className="w-6 h-6 text-brand-600" />
-                                        </div>
-                                    )}
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                    <p className="text-xs font-bold text-ink truncate uppercase tracking-widest">{pendingMedia.file.name}</p>
-                                    <p className="text-[10px] text-ink-soft font-medium">{t('composer.fileSize', { size: formatNumber(pendingMedia.file.size / 1024 / 1024, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) })}</p>
-                                </div>
-                                <button 
-                                    onClick={() => setPendingMedia(null)}
-                                    className="p-2 hover:bg-surface-sunken rounded-xl text-ink-soft hover:text-ink transition-colors"
-                                >
-                                    <X className="w-5 h-5" />
-                                </button>
-                            </div>
-                        )}
-                        
-                        <div className="max-w-4xl mx-auto w-full">
-                            <form onSubmit={handleSend} className="flex items-center gap-3 bg-surface-muted p-2 pl-4 rounded-2xl border border-surface-border focus-within:border-brand-500/50 focus-within:ring-2 focus-within:ring-brand-500/20 transition-all shadow-soft">
-                                <input 
-                                    type="file" 
-                                    ref={fileInputRef} 
-                                    className="hidden" 
-                                    accept="image/*,video/*"
-                                    onChange={handleFileSelect}
-                                />
-                                <button 
-                                    type="button" 
-                                    onClick={() => fileInputRef.current?.click()}
-                                    disabled={isUploading}
-                                    className="p-2 text-ink-soft hover:text-brand-600 hover:bg-surface-muted rounded-xl transition-all disabled:opacity-50"
-                                >
-                                    <Paperclip className="w-5 h-5" />
-                                </button>
-                                <textarea
-                                    value={replyText}
-                                    onChange={e => setReplyText(e.target.value)}
-                                    disabled={isUploading}
-                                    onKeyDown={e => {
-                                        if (e.key === 'Enter' && !e.shiftKey) {
-                                            e.preventDefault();
-                                            handleSend(e);
-                                        }
-                                    }}
-                                    placeholder={isUploading ? t('composer.uploading') : t('composer.placeholder')}
-                                    className="flex-1 bg-transparent resize-none max-h-32 min-h-[44px] py-3 text-ink focus:outline-none placeholder:text-ink-faint font-medium text-[15px]"
-                                    rows={1}
-                                />
-                                <button
-                                    type="submit"
-                                    disabled={(!replyText.trim() && !pendingMedia) || isUploading}
-                                    className="w-11 h-11 flex items-center justify-center bg-brand-600 hover:bg-brand-500 disabled:opacity-40 disabled:hover:bg-brand-600 text-white rounded-xl transition-all shadow-lg shadow-brand-500/30 active:scale-95"
-                                >
-                                    <Send className={cn("w-5 h-5", isUploading && "animate-pulse")} />
-                                </button>
-                            </form>
-                        </div>
-                    </div>
-                </div>
+                </section>
             ) : (
-                <div className="flex-1 flex items-center justify-center bg-surface-muted min-w-0">
-                    <div className="text-center p-8">
-                        <div className="w-24 h-24 bg-brand-500/10 rounded-3xl flex items-center justify-center mx-auto mb-6 ring-1 ring-brand-500/20">
-                            <MessageSquare className="w-12 h-12 text-brand-600 opacity-50" />
-                        </div>
-                        <h2 className="text-2xl font-bold text-ink tracking-tight mb-2">{t('empty.title')}</h2>
-                        <p className="text-ink-soft max-w-xs mx-auto text-sm font-medium">{t('empty.description')}</p>
-                    </div>
-                </div>
+                <section className="hidden min-w-0 flex-1 items-center justify-center bg-surface-muted md:flex">
+                    {/* Only point at the list when it has something to pick. */}
+                    {hasLoaded && conversations.length > 0 && <EmptyState>{t('chat.selectPrompt')}</EmptyState>}
+                </section>
             )}
 
-            {/* ───── Contact Detail Panel ───── */}
+            {/* ───── Contact info: a pane from lg, a dialog below ───── */}
             {showContactPanel && activeConv && (
                 <ContactPanel
+                    variant={isLg ? 'pane' : 'modal'}
                     conversation={activeConv}
                     onUpdate={(updated) => {
                         setActiveConv(updated);
@@ -697,7 +912,7 @@ export default function Inbox() {
                 />
             )}
 
-            {/* ───── Settings Modal ───── */}
+            {/* ───── Ignored contacts ───── */}
             {showSettingsModal && (() => {
                 const search = settingsSearch.trim().toLowerCase();
                 const visibleContacts = search
@@ -731,175 +946,116 @@ export default function Inbox() {
                 };
 
                 return (
-                    <div className="fixed inset-0 bg-ink/50 flex items-center justify-center z-50 p-4 animate-in fade-in">
-                        <div className="bg-surface rounded-xl shadow-soft w-full max-w-lg overflow-hidden flex flex-col max-h-[80vh]">
-                            <div className="p-4 border-b border-surface-border flex justify-between items-center bg-surface-muted/50 flex-shrink-0">
-                                <div>
-                                    <h2 className="font-semibold text-ink">{t('excluded.title')}</h2>
-                                    <p className="text-xs text-ink-soft mt-0.5">{t('excluded.description')} {checkedCount > 0 && <span className="font-medium text-brand-600">{t('excluded.selected', { count: checkedCount })}</span>}</p>
-                                </div>
-                                <button onClick={() => setShowSettingsModal(false)} className="text-ink-soft hover:text-ink"><X className="w-5 h-5" /></button>
-                            </div>
-
-                            <div className="p-4 border-b border-surface-border flex-shrink-0">
-                                <div className="relative">
-                                    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-soft" />
-                                    <input
-                                        type="text"
-                                        value={settingsSearch}
-                                        onChange={e => setSettingsSearch(e.target.value)}
-                                        placeholder={t('excluded.searchPlaceholder')}
-                                        className="w-full pl-9 pr-3 py-2 bg-surface-muted border border-surface-border rounded-lg text-sm focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none placeholder:text-ink-faint"
-                                    />
-                                </div>
-                            </div>
-
+                    <Modal
+                        open
+                        onClose={() => setShowSettingsModal(false)}
+                        dismissible={!savingSettings}
+                        title={t('excluded.title')}
+                        description={t('excluded.description')}
+                        footer={
+                            <>
+                                <Button onClick={() => setShowSettingsModal(false)} disabled={savingSettings}>{tc('actions.cancel')}</Button>
+                                <Button variant="primary" loading={savingSettings} onClick={handleSaveSettings}>
+                                    {savingSettings ? t('excluded.saving') : t('excluded.save')}
+                                </Button>
+                            </>
+                        }
+                    >
+                        <div className="sticky -top-4 z-10 -mx-5 -mt-4 space-y-3 border-b bg-surface px-5 pb-3 pt-4">
+                            <Input
+                                size="sm"
+                                leadingIcon={<Search />}
+                                aria-label={t('excluded.searchLabel')}
+                                placeholder={t('excluded.searchPlaceholder')}
+                                value={settingsSearch}
+                                onChange={e => setSettingsSearch(e.target.value)}
+                            />
                             {settingsContacts.length > 0 && visibleContacts.length > 0 && (
-                                <label className="flex items-center gap-3 px-4 py-2.5 border-b border-surface-border bg-surface-muted/40 cursor-pointer">
-                                    <input
-                                        type="checkbox"
+                                <div className="flex items-center justify-between gap-3">
+                                    <Checkbox
                                         checked={allVisibleChecked}
-                                        ref={el => { if (el) el.indeterminate = someVisibleChecked; }}
+                                        indeterminate={someVisibleChecked}
                                         onChange={toggleSelectAllVisible}
-                                        className="w-4 h-4 accent-brand-600 cursor-pointer"
-                                    />
-                                    <span className="text-xs font-semibold text-ink-soft uppercase tracking-wider">
-                                        {allVisibleChecked
+                                        label={allVisibleChecked
                                             ? t('excluded.deselectAll', { total: visiblePhones.length })
                                             : someVisibleChecked
                                                 ? t('excluded.selectAllPartial', { checked: visibleCheckedCount, total: visiblePhones.length })
                                                 : t('excluded.selectAll', { total: visiblePhones.length })}
-                                    </span>
-                                </label>
+                                    />
+                                    {checkedCount > 0 && (
+                                        <span className="shrink-0 text-xs tabular-nums text-ink-soft">{t('excluded.selected', { count: checkedCount })}</span>
+                                    )}
+                                </div>
                             )}
-
-                            <div className="flex-1 overflow-y-auto custom-scrollbar">
-                                {settingsContacts.length === 0 ? (
-                                    <div className="p-8 text-center text-sm text-ink-soft">
-                                        {t('excluded.noConversations')}
-                                    </div>
-                                ) : visibleContacts.length === 0 ? (
-                                    <div className="p-8 text-center text-sm text-ink-soft">{t('excluded.noMatches')}</div>
-                                ) : (
-                                    visibleContacts.map(c => {
-                                        const phone = c.contact_phone || c.external_id;
-                                        if (!phone) return null;
-                                        const checked = excludedSet.has(phone);
-                                        const display = getDisplayName(c.contact_name, phone);
-                                        return (
-                                            <label
-                                                key={c.id || phone}
-                                                className="flex items-center gap-3 px-4 py-2.5 hover:bg-surface-muted border-b border-surface-border cursor-pointer transition-colors"
-                                            >
-                                                <input
-                                                    type="checkbox"
-                                                    checked={checked}
-                                                    onChange={() => toggleExcluded(phone)}
-                                                    className="w-4 h-4 accent-brand-600 cursor-pointer"
-                                                />
-                                                <div className="w-8 h-8 rounded-full bg-brand-500/10 text-brand-600 font-semibold flex items-center justify-center text-sm flex-shrink-0">
-                                                    {(c.contact_name || phone).charAt(0).toUpperCase()}
-                                                </div>
-                                                <div className="flex-1 min-w-0">
-                                                    <div className="text-sm text-ink truncate">{display}</div>
-                                                    <div className="text-xs text-ink-soft truncate">{phone}</div>
-                                                </div>
-                                            </label>
-                                        );
-                                    })
-                                )}
-                            </div>
-
-                            <div className="p-4 border-t border-surface-border flex justify-end gap-2 flex-shrink-0 bg-surface-muted/30">
-                                <button onClick={() => setShowSettingsModal(false)} className="px-4 py-2 text-sm font-medium text-ink-muted hover:bg-surface-sunken rounded-lg transition-colors">{tc('actions.cancel')}</button>
-                                <button onClick={handleSaveSettings} className="px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors">{tc('actions.save')}</button>
-                            </div>
                         </div>
-                    </div>
+
+                        {settingsContacts.length === 0 ? (
+                            <p className="py-6 text-sm text-ink-soft">{t('excluded.noConversations')}</p>
+                        ) : visibleContacts.length === 0 ? (
+                            <p className="py-6 text-sm text-ink-soft">{t('excluded.noMatches')}</p>
+                        ) : (
+                            <ul className="divide-y">
+                                {visibleContacts.map(c => {
+                                    const phone = c.contact_phone || c.external_id;
+                                    if (!phone) return null;
+                                    const display = getDisplayName(c.contact_name, phone);
+                                    const number = formatPhoneNumber(phone);
+                                    return (
+                                        <li key={c.id || phone} className="py-3">
+                                            <Checkbox
+                                                checked={excludedSet.has(phone)}
+                                                onChange={() => toggleExcluded(phone)}
+                                                label={display}
+                                                description={display === number ? undefined : number}
+                                            />
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        )}
+                    </Modal>
                 );
             })()}
 
-            {/* ───── New Chat Modal ───── */}
-            {showNewChatModal && (
-                <div className="fixed inset-0 bg-ink/50 flex items-center justify-center z-50 p-4 animate-in fade-in">
-                    <div className="bg-surface rounded-xl shadow-soft w-full max-w-md overflow-hidden flex flex-col max-h-[80vh]">
-                        <div className="p-4 border-b border-surface-border flex justify-between items-center bg-surface-muted/50 flex-shrink-0">
-                            <h2 className="font-bold text-ink">{t('newChat.title')}</h2>
-                            <button onClick={() => setShowNewChatModal(false)} className="text-ink-soft hover:text-ink-faint"><X className="w-5 h-5" /></button>
-                        </div>
-                        
-                        <div className="p-4 border-b border-surface-border flex-shrink-0">
-                            <label className="block text-xs font-semibold text-ink-soft uppercase tracking-wider mb-2">{t('newChat.manualNumber')}</label>
-                            <form onSubmit={async (e) => {
-                                e.preventDefault();
-                                const form = e.target as HTMLFormElement;
-                                const num = (form.elements.namedItem('phone') as HTMLInputElement).value;
-                                if (!num) return;
-                                try {
-                                    const channel = channels.find(c => c.type.startsWith('WHATSAPP') && (selectedChannel ? c.id === selectedChannel : true));
-                                    if(!channel) return;
-                                    await api.post(`/conversations/start`, { phone: num, channel_id: channel.id });
-                                    // Normally we'd redirect or refresh list
-                                    fetchConversations();
-                                    setShowNewChatModal(false);
-                                } catch (err) {
-                                    toast.info(t('toast.startChatCheckNumber', { phone: num }));
-                                    // Fallback: Just trigger a send message?
-                                    // Let's implement an actual create blank conversation endpoint if needed.
-                                }
-                            }} className="flex gap-2">
-                                <input name="phone" placeholder={t('newChat.phonePlaceholder')} className="flex-1 border border-surface-border rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 outline-none" />
-                                <button type="submit" className="px-4 py-2 bg-surface text-ink text-sm font-medium rounded-lg hover:bg-surface-sunken transition-colors">{t('newChat.start')}</button>
-                            </form>
-                        </div>
+            {/* ───── New chat ───── */}
+            <Modal open={showNewChatModal} onClose={() => setShowNewChatModal(false)} title={t('newChat.title')}>
+                <form onSubmit={handleStartManual} className="space-y-3">
+                    <Field label={t('newChat.numberLabel')} hint={t('newChat.numberHint')}>
+                        <Input name="phone" inputMode="tel" autoComplete="off" placeholder={t('newChat.phonePlaceholder')} />
+                    </Field>
+                    <Button type="submit" variant="primary">{t('newChat.start')}</Button>
+                </form>
 
-                        <div className="p-0 overflow-y-auto flex-1">
-                            {contacts.length === 0 ? (
-                                <div className="p-8 text-center text-ink-soft">
-                                    <p>{t('newChat.loadingContacts')}</p>
-                                </div>
-                            ) : (
-                                <div>
-                                    <h3 className="px-4 py-2 text-xs font-semibold text-ink-soft uppercase tracking-wider bg-surface-muted sticky top-0">{t('newChat.syncedContacts')}</h3>
-                                    {contacts.map((contact, idx) => {
-                                        if (!contact.JID) return null;
-                                        return (
-                                        <button 
-                                            key={idx}
-                                            onClick={async () => {
-                                                const phone = contact.JID.split('@')[0];
-                                                try {
-                                                    const channel = channels.find(c => c.type.startsWith('WHATSAPP') && (selectedChannel ? c.id === selectedChannel : true));
-                                                    if(!channel) return;
-                                                    await api.post(`/conversations/start`, { 
-                                                        phone: phone, 
-                                                        channel_id: channel.id,
-                                                        name: contact.FullName || contact.PushName || phone
-                                                    });
-                                                    fetchConversations();
-                                                    setShowNewChatModal(false);
-                                                } catch (err) {
-                                                    toast.error(t('toast.startChatFailed', { phone }));
-                                                }
-                                            }}
-                                            className="w-full flex items-center gap-3 p-3 hover:bg-surface-muted border-b border-surface-border text-left transition-colors"
-                                        >
-                                            <div className="w-10 h-10 rounded-full bg-brand-100 flex items-center justify-center text-brand-700 font-bold shrink-0">
-                                                {(contact.FullName || contact.PushName || '?').charAt(0)}
-                                            </div>
-                                            <div className="truncate">
-                                                <div className="font-medium text-sm text-ink truncate">{contact.FullName || contact.PushName || t('newChat.unknownContact')}</div>
-                                                <div className="text-xs text-ink-soft">{contact.JID.split('@')[0]}</div>
-                                            </div>
-                                        </button>
-                                    )})}
-                                </div>
-                            )}
-                        </div>
-                    </div>
+                {/* Rules run edge to edge, like the dialog's own header and footer lines. */}
+                <div className="-mx-5 mt-6 border-t px-5 pt-4">
+                    <h3 className="text-sm font-medium text-ink">{t('newChat.contactsTitle')}</h3>
+                    {contactsStatus === 'loading' ? (
+                        <Spinner label={t('newChat.loadingContacts')} className="mt-3" />
+                    ) : contactsStatus === 'error' ? (
+                        <p className="mt-2 text-sm text-ink-soft">{t('newChat.contactsError')}</p>
+                    ) : contacts.filter(c => c.JID).length === 0 ? (
+                        <p className="mt-2 text-sm text-ink-soft">{t('newChat.noContacts')}</p>
+                    ) : (
+                        <ul className="-mx-5 mt-2 divide-y">
+                            {contacts.map((contact, idx) => {
+                                if (!contact.JID) return null;
+                                const name = contact.FullName || contact.PushName;
+                                const number = formatPhoneNumber(contact.JID.split('@')[0]);
+                                return (
+                                    <li key={idx}>
+                                        <ListRow
+                                            leading={<Avatar name={name} size={32} />}
+                                            title={name || number}
+                                            description={name ? number : undefined}
+                                            onClick={() => handleStartWithContact(contact)}
+                                        />
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    )}
                 </div>
-            )}
+            </Modal>
         </div>
     );
 }
-

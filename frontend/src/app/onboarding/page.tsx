@@ -1,15 +1,33 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import {
-    Sparkles, ArrowRight, ArrowLeft, QrCode, Phone, MessageSquare, Bot,
-    CheckCircle2, Loader2, ShieldCheck, AlertTriangle, Send, LayoutGrid,
-    Paperclip, ImageIcon, FileText, X,
-} from 'lucide-react';
+import { ArrowLeft, ArrowRight, Paperclip, QrCode } from 'lucide-react';
 import api from '@/lib/api';
 import ThemeToggle from '@/components/ThemeToggle';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
+import { Logo } from '@/components/Logo';
+import {
+    Button,
+    Card,
+    CardBody,
+    CardButton,
+    CardFooter,
+    ChatBubble,
+    ChatComposer,
+    ChatTyping,
+    ComposerAttachment,
+    Field,
+    FileButton,
+    Input,
+    Notice,
+    ProgressBar,
+    SegmentedControl,
+    Spinner,
+    Textarea,
+    focusRing,
+} from '@/components/ui';
 import { toast, confirmDialog } from '@/lib/toast';
 import {
     AGENT_TEMPLATES, getTemplate, defaultAgentName, choiceLabel,
@@ -17,12 +35,33 @@ import {
 } from '@/lib/agentTemplates';
 import { FormattedText } from '@/lib/formatMessage';
 import { INTEGRATIONS_ENABLED } from '@/lib/features';
+import { cn } from '@/lib/utils';
 import { useT } from '@/lib/i18n/client';
 import type { TKey } from '@/lib/i18n/types';
 
 type Step = 'welcome' | 'template' | 'questions' | 'connect' | 'test' | 'done';
 
 const STEP_ORDER: Step[] = ['welcome', 'template', 'questions', 'connect', 'test', 'done'];
+
+// What the progress bar names. Picking a method, a template and answering the
+// template's questions are all one stage ("Buat agen AI"), so the count never
+// jumps when the chat builder skips the questions. Welcome isn't counted: it
+// lists these stages itself.
+type Stage = 'build' | 'connect' | 'test' | 'live';
+const STAGES: { id: Stage; name: TKey<'onboarding'>; text: TKey<'onboarding'> }[] = [
+    { id: 'build', name: 'progress.stages.build', text: 'welcome.steps.build' },
+    { id: 'connect', name: 'progress.stages.connect', text: 'welcome.steps.connect' },
+    { id: 'test', name: 'progress.stages.test', text: 'welcome.steps.test' },
+    { id: 'live', name: 'progress.stages.live', text: 'welcome.steps.live' },
+];
+const STAGE_OF: Record<Step, Stage | null> = {
+    welcome: null,
+    template: 'build',
+    questions: 'build',
+    connect: 'connect',
+    test: 'test',
+    done: 'live',
+};
 
 function normalizePhone(s: string): string {
     return s.replace(/\D/g, '');
@@ -41,6 +80,10 @@ function loadPersisted(): Record<string, any> {
     }
 }
 
+function clearPersisted() {
+    try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
+}
+
 // `value` is persisted and written into the agent's instructions (see
 // applyLanguage), so it stays English; only the button label is translated.
 const LANGUAGES = [
@@ -48,6 +91,13 @@ const LANGUAGES = [
     { value: 'English', labelKey: 'method.languages.english' },
     { value: 'Auto (match the customer)', labelKey: 'method.languages.auto' },
 ] as const;
+
+// SegmentedControl wraps (flex-wrap) when its options don't fit, which on a
+// 390px phone leaves one option alone on a second row. Below `sm` these lay the
+// options out as an even grid instead; from `sm` up the control is unchanged.
+// Layout only (display, width, columns), as DESIGN.md allows for className.
+const SEGMENTED_STACK = 'grid w-full grid-cols-1 sm:inline-flex sm:w-auto';
+const SEGMENTED_GRID = 'grid w-full grid-cols-2 sm:inline-flex sm:w-auto';
 
 // questions.title needs the role as a noun that reads mid-sentence ("your
 // customer support"), which template names such as "Custom" don't give. The rest
@@ -68,7 +118,43 @@ function applyLanguage(prompt: string, language: string): string {
     return `${prompt}\n\n${instr}`;
 }
 
-export default function Onboarding() {
+export default function OnboardingPage() {
+    const router = useRouter();
+    const t = useT('onboarding');
+
+    // The wizard restores its saved progress from localStorage, which the
+    // server can't read. Mounting it only after hydration keeps the server HTML
+    // and the first client render identical. (A mismatch made React re-create
+    // the document and drop the `dark` class, so a returning user saw this page
+    // in light mode.)
+    const [mounted, setMounted] = useState(false);
+    useEffect(() => setMounted(true), []);
+
+    const handleSkip = () => { clearPersisted(); router.push('/inbox'); };
+
+    return (
+        <div className="flex min-h-screen flex-col bg-surface-muted">
+            <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b bg-surface px-4 sm:px-6">
+                <Logo variant="lockup" size={28} />
+                <div className="flex items-center gap-1 sm:gap-2">
+                    {/* The full label doesn't fit next to the logo and two buttons on a phone. */}
+                    <Button variant="ghost" size="sm" onClick={handleSkip}>
+                        <span className="sm:hidden">{t('header.skipShort')}</span>
+                        <span className="hidden sm:inline">{t('header.skip')}</span>
+                    </Button>
+                    <LanguageSwitcher />
+                    <ThemeToggle />
+                </div>
+            </header>
+
+            <main className="mx-auto w-full max-w-2xl flex-1 space-y-6 px-4 py-6 sm:px-6">
+                {mounted && <Wizard />}
+            </main>
+        </div>
+    );
+}
+
+function Wizard() {
     const router = useRouter();
     const t = useT('onboarding');
     const [persisted] = useState(loadPersisted);
@@ -115,10 +201,6 @@ export default function Onboarding() {
             }));
         } catch { /* ignore quota / disabled storage */ }
     }, [step, method, templateId, answers, language, agentId, deviceId, channelId, waPhone, testNumber, fallbackNumber]);
-
-    const clearPersisted = () => {
-        try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
-    };
 
     // The 'questions' step only applies to the template method. When the operator
     // built with AI (no template), skip it in both directions so they never land
@@ -332,7 +414,8 @@ export default function Onboarding() {
         setStep('test');
     };
 
-    // Item 12: skip the test entirely and go straight to live.
+    // Item 12: skip the test entirely and go straight to live. Going live can be
+    // undone from Channels, so neither go-live confirm uses the danger style.
     const handleGoLiveDirect = async () => {
         if (normalizePhone(fallbackNumber).length < 8) {
             toast.error(t('errors.fallbackRequired'));
@@ -342,7 +425,6 @@ export default function Onboarding() {
             title: t('confirm.goLiveNowTitle'),
             message: t('confirm.goLiveNowMessage'),
             confirmLabel: t('confirm.goLive'),
-            danger: true,
         });
         if (!ok) return;
         const cid = await linkAgentToChannel(null);
@@ -378,180 +460,159 @@ export default function Onboarding() {
         router.push('/inbox');
     };
 
-    const handleSkip = () => { clearPersisted(); router.push('/inbox'); };
+    const stage = STAGE_OF[step];
+    const stageIndex = stage ? STAGES.findIndex(s => s.id === stage) : -1;
 
     return (
-        <div className="min-h-screen bg-surface-muted relative">
-            {/* Top bar */}
-            <div className="absolute top-4 left-4 right-4 flex items-center justify-between z-10">
-                <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center overflow-hidden ring-1 ring-surface-border">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src="/logo.png" alt="Relay" className="w-full h-full object-cover scale-150" />
-                    </div>
-                    <span className="text-sm font-semibold text-ink">Relay</span>
-                </div>
-                <div className="flex items-center gap-2">
-                    <button
-                        onClick={handleSkip}
-                        className="text-xs font-medium text-ink-soft hover:text-ink px-3 py-1.5 rounded-lg hover:bg-surface transition-colors"
-                    >
-                        {t('header.skip')}
-                    </button>
-                    <LanguageSwitcher />
-                    <ThemeToggle />
-                </div>
-            </div>
+        <>
+            {stageIndex >= 0 && (
+                <ProgressBar
+                    label={t('progress.step', {
+                        current: stageIndex + 1,
+                        total: STAGES.length,
+                        name: t(STAGES[stageIndex].name),
+                    })}
+                    valueText={t('progress.stepShort', { current: stageIndex + 1, total: STAGES.length })}
+                    hideValueText
+                    value={stageIndex + 1}
+                    max={STAGES.length}
+                />
+            )}
 
-            <div className="max-w-2xl mx-auto pt-24 pb-16 px-4">
-                <ProgressBar step={step} />
+            {step === 'welcome' && <Welcome onNext={goNext} />}
 
-                <div className="mt-8 bg-surface rounded-2xl shadow-soft border border-surface-border p-8 sm:p-10">
-                    {step === 'welcome' && <Welcome onNext={goNext} />}
+            {step === 'template' && method === null && (
+                <MethodChooser
+                    onPick={setMethod}
+                    onBack={goBack}
+                    language={language}
+                    setLanguage={setLanguage}
+                />
+            )}
 
-                    {step === 'template' && method === null && (
-                        <MethodChooser
-                            onPick={setMethod}
-                            onBack={goBack}
-                            language={language}
-                            setLanguage={setLanguage}
-                        />
-                    )}
+            {step === 'template' && method === 'template' && (
+                <TemplatePicker
+                    selectedId={templateId}
+                    onSelect={id => setTemplateId(id)}
+                    onBack={() => setMethod(null)}
+                    onNext={() => {
+                        if (!templateId) {
+                            toast.info(t('toast.pickTemplate'));
+                            return;
+                        }
+                        goNext();
+                    }}
+                />
+            )}
 
-                    {step === 'template' && method === 'template' && (
-                        <TemplatePicker
-                            selectedId={templateId}
-                            onSelect={id => setTemplateId(id)}
-                            onBack={() => setMethod(null)}
-                            onNext={() => {
-                                if (!templateId) {
-                                    toast.info(t('toast.pickTemplate'));
-                                    return;
-                                }
-                                goNext();
-                            }}
-                        />
-                    )}
+            {step === 'template' && method === 'chat' && (
+                <WizardBuilder
+                    onBack={() => setMethod(null)}
+                    onDraft={handleCreateAgentFromDraft}
+                    saving={savingAgent}
+                />
+            )}
 
-                    {step === 'template' && method === 'chat' && (
-                        <WizardBuilder
-                            onBack={() => setMethod(null)}
-                            onDraft={handleCreateAgentFromDraft}
-                            saving={savingAgent}
-                        />
-                    )}
+            {step === 'questions' && template && (
+                <Questions
+                    template={template}
+                    answers={answers}
+                    onChange={(k, v) => setAnswers(prev => ({ ...prev, [k]: v }))}
+                    onBack={goBack}
+                    onNext={handleCreateAgent}
+                    saving={savingAgent}
+                />
+            )}
 
-                    {step === 'questions' && template && (
-                        <Questions
-                            template={template}
-                            answers={answers}
-                            onChange={(k, v) => setAnswers(prev => ({ ...prev, [k]: v }))}
-                            onBack={goBack}
-                            onNext={handleCreateAgent}
-                            saving={savingAgent}
-                        />
-                    )}
+            {step === 'connect' && (
+                <ConnectWA
+                    qr={qrLink}
+                    connected={waConnected}
+                    phone={waPhone}
+                    onStart={startWaConnect}
+                    onBack={goBack}
+                    onNext={handleStartTest}
+                    onGoLiveDirect={handleGoLiveDirect}
+                    testNumber={testNumber}
+                    setTestNumber={setTestNumber}
+                    fallbackNumber={fallbackNumber}
+                    setFallbackNumber={setFallbackNumber}
+                />
+            )}
 
-                    {step === 'connect' && (
-                        <ConnectWA
-                            qr={qrLink}
-                            connected={waConnected}
-                            phone={waPhone}
-                            onStart={startWaConnect}
-                            onBack={goBack}
-                            onNext={handleStartTest}
-                            onGoLiveDirect={handleGoLiveDirect}
-                            testNumber={testNumber}
-                            setTestNumber={setTestNumber}
-                            fallbackNumber={fallbackNumber}
-                            setFallbackNumber={setFallbackNumber}
-                        />
-                    )}
+            {step === 'test' && (
+                <SelfTest
+                    phone={waPhone}
+                    testNumber={testNumber}
+                    detected={testDetected}
+                    lastMessage={testMessage}
+                    onContinue={() => setStep('done')}
+                />
+            )}
 
-                    {step === 'test' && (
-                        <SelfTest
-                            phone={waPhone}
-                            testNumber={testNumber}
-                            detected={testDetected}
-                            lastMessage={testMessage}
-                            onContinue={() => setStep('done')}
-                        />
-                    )}
-
-                    {step === 'done' && (
-                        <Done
-                            onGoLive={handleGoLive}
-                            onStayInTest={handleStayInTest}
-                        />
-                    )}
-                </div>
-            </div>
-        </div>
+            {step === 'done' && (
+                <Done
+                    onGoLive={handleGoLive}
+                    onStayInTest={handleStayInTest}
+                />
+            )}
+        </>
     );
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Step components
+// Step components. Each step is one Card: a title (the page's only h1), one
+// step of work in the body, and the step's actions in the footer.
 // ────────────────────────────────────────────────────────────────────────────
 
-function ProgressBar({ step }: { step: Step }) {
-    const t = useT('onboarding');
-    const idx = STEP_ORDER.indexOf(step);
-    const pct = ((idx) / (STEP_ORDER.length - 1)) * 100;
+/** CardHeader renders h2/h3 only. The step title is this page's one h1, in the same layout. */
+function StepHeader({ title, description }: { title: ReactNode; description?: ReactNode }) {
     return (
-        <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs font-medium text-ink-soft">
-                <span>{t('progress.step', { current: idx + 1, total: STEP_ORDER.length })}</span>
-                <span>{t('progress.complete', { percent: Math.round(pct) })}</span>
-            </div>
-            <div className="h-1.5 bg-surface-sunken rounded-full overflow-hidden">
-                <div
-                    className="h-full bg-brand-500 transition-all duration-300"
-                    style={{ width: `${pct}%` }}
-                />
-            </div>
+        <div className="px-5 pt-5">
+            <h1 className="text-lg font-semibold text-ink">{title}</h1>
+            {description && <p className="mt-1 text-sm text-ink-soft">{description}</p>}
         </div>
+    );
+}
+
+function BackButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+    const tc = useT('common');
+    return (
+        <Button variant="ghost" leadingIcon={<ArrowLeft />} onClick={onClick} disabled={disabled}>
+            {tc('actions.back')}
+        </Button>
     );
 }
 
 function Welcome({ onNext }: { onNext: () => void }) {
     const t = useT('onboarding');
     return (
-        <div className="text-center">
-            <div className="w-14 h-14 rounded-2xl bg-brand-500 mx-auto mb-5 flex items-center justify-center shadow-soft">
-                <Sparkles className="w-7 h-7 text-white" />
-            </div>
-            <h1 className="text-2xl font-bold text-ink mb-2 tracking-tight">{t('welcome.title')}</h1>
-            <p className="text-ink-muted leading-relaxed mb-8">
-                {t('welcome.subtitle')}
-            </p>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-8 text-left">
-                <div className="p-4 rounded-xl bg-surface-muted border border-surface-border">
-                    <Bot className="w-5 h-5 text-brand-600 mb-2" />
-                    <div className="text-sm font-semibold text-ink">{t('welcome.buildTitle')}</div>
-                    <div className="text-xs text-ink-soft mt-0.5">{t('welcome.buildText')}</div>
-                </div>
-                <div className="p-4 rounded-xl bg-surface-muted border border-surface-border">
-                    <Phone className="w-5 h-5 text-brand-600 mb-2" />
-                    <div className="text-sm font-semibold text-ink">{t('welcome.connectTitle')}</div>
-                    <div className="text-xs text-ink-soft mt-0.5">{t('welcome.connectText')}</div>
-                </div>
-                <div className="p-4 rounded-xl bg-surface-muted border border-surface-border">
-                    <MessageSquare className="w-5 h-5 text-brand-600 mb-2" />
-                    <div className="text-sm font-semibold text-ink">{t('welcome.testTitle')}</div>
-                    <div className="text-xs text-ink-soft mt-0.5">{t('welcome.testText')}</div>
-                </div>
-            </div>
-
-            <button
-                onClick={onNext}
-                className="px-6 py-3 bg-brand-500 hover:bg-brand-600 text-white font-semibold rounded-xl shadow-soft transition-colors inline-flex items-center gap-2"
-            >
-                {t('welcome.start')}
-                <ArrowRight className="w-4 h-4" />
-            </button>
-        </div>
+        <Card>
+            <StepHeader title={t('welcome.title')} description={t('welcome.subtitle')} />
+            <CardBody>
+                <ol className="space-y-4">
+                    {STAGES.map((s, i) => (
+                        <li key={s.id} className="flex gap-3">
+                            <span
+                                aria-hidden
+                                className="flex size-6 shrink-0 items-center justify-center rounded-badge border text-xs font-medium tabular-nums text-ink-muted"
+                            >
+                                {i + 1}
+                            </span>
+                            <div className="min-w-0">
+                                <p className="text-sm font-semibold text-ink">{t(s.name)}</p>
+                                <p className="mt-0.5 text-sm text-ink-soft">{t(s.text)}</p>
+                            </div>
+                        </li>
+                    ))}
+                </ol>
+            </CardBody>
+            <CardFooter>
+                <Button variant="primary" onClick={onNext}>
+                    {t('welcome.start')}
+                </Button>
+            </CardFooter>
+        </Card>
     );
 }
 
@@ -564,66 +625,46 @@ function MethodChooser({
     setLanguage: (l: string) => void;
 }) {
     const t = useT('onboarding');
-    const tc = useT('common');
+    const options = [
+        { id: 'chat', title: t('method.chatTitle'), text: t('method.chatText') },
+        { id: 'template', title: t('method.templateTitle'), text: t('method.templateText') },
+    ] as const;
     return (
-        <div>
-            <h2 className="text-xl font-bold text-ink tracking-tight mb-1">{t('method.title')}</h2>
-            <p className="text-sm text-ink-soft mb-4">{t('method.subtitle')}</p>
+        <Card>
+            <StepHeader title={t('method.title')} description={t('method.subtitle')} />
+            <CardBody className="space-y-6">
+                <Field label={t('method.languageLabel')} hint={t('method.languageHint')} group>
+                    <SegmentedControl
+                        aria-label={t('method.languageLabel')}
+                        // Phones: one option per row, so "Bahasa Indonesia" never wraps the group onto a ragged second line.
+                        className={SEGMENTED_STACK}
+                        value={language}
+                        onValueChange={setLanguage}
+                        options={LANGUAGES.map(l => ({ value: l.value, label: t(l.labelKey) }))}
+                    />
+                </Field>
 
-            <div className="mb-6 p-4 rounded-xl bg-surface-muted border border-surface-border">
-                <label className="block text-sm font-semibold text-ink mb-2">{t('method.languageLabel')}</label>
-                <div className="flex flex-wrap gap-2">
-                    {LANGUAGES.map(l => (
-                        <button
-                            key={l.value}
-                            type="button"
-                            onClick={() => setLanguage(l.value)}
-                            className={
-                                'px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ' +
-                                (language === l.value
-                                    ? 'border-brand-500 bg-brand-50 text-brand-700'
-                                    : 'border-surface-border bg-surface text-ink-muted hover:bg-surface-muted')
-                            }
-                        >
-                            {t(l.labelKey)}
-                        </button>
-                    ))}
-                </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-8">
-                <button
-                    onClick={() => onPick('chat')}
-                    className="text-left p-5 rounded-xl border-2 border-brand-500 bg-brand-50 hover:bg-brand-100 transition-all"
-                >
-                    <div className="w-10 h-10 rounded-xl bg-brand-500 text-white flex items-center justify-center mb-3">
-                        <Sparkles className="w-5 h-5" />
+                <section aria-labelledby="onboarding-method-how">
+                    <h2 id="onboarding-method-how" className="mb-1.5 text-sm font-medium text-ink">
+                        {t('method.howLabel')}
+                    </h2>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                        {options.map(o => (
+                            <CardButton key={o.id} onClick={() => onPick(o.id)}>
+                                <span className="flex w-full items-center justify-between gap-2">
+                                    <span className="text-sm font-semibold text-ink">{o.title}</span>
+                                    <ArrowRight aria-hidden className="size-4 shrink-0 text-ink-soft" />
+                                </span>
+                                <span className="mt-1 text-sm text-ink-soft">{o.text}</span>
+                            </CardButton>
+                        ))}
                     </div>
-                    <div className="text-sm font-semibold text-ink flex items-center gap-2">
-                        {t('method.chatTitle')}
-                        <span className="text-[10px] font-bold text-brand-700 bg-brand-100 border border-brand-300 px-1.5 py-0.5 rounded uppercase tracking-wide">{t('method.recommended')}</span>
-                    </div>
-                    <div className="text-xs text-ink-soft mt-1 leading-relaxed">{t('method.chatText')}</div>
-                </button>
-
-                <button
-                    onClick={() => onPick('template')}
-                    className="text-left p-5 rounded-xl border-2 border-surface-border bg-surface hover:border-brand-300 hover:bg-surface-muted transition-all"
-                >
-                    <div className="w-10 h-10 rounded-xl bg-surface-muted text-brand-600 ring-1 ring-surface-border flex items-center justify-center mb-3">
-                        <LayoutGrid className="w-5 h-5" />
-                    </div>
-                    <div className="text-sm font-semibold text-ink">{t('method.templateTitle')}</div>
-                    <div className="text-xs text-ink-soft mt-1 leading-relaxed">{t('method.templateText')}</div>
-                </button>
-            </div>
-
-            <div className="border-t border-surface-border -mx-8 sm:-mx-10 px-8 sm:px-10 pt-6">
-                <button onClick={onBack} className="text-sm font-medium text-ink-soft hover:text-ink inline-flex items-center gap-1">
-                    <ArrowLeft className="w-4 h-4" /> {tc('actions.back')}
-                </button>
-            </div>
-        </div>
+                </section>
+            </CardBody>
+            <CardFooter className="sm:justify-between">
+                <BackButton onClick={onBack} />
+            </CardFooter>
+        </Card>
     );
 }
 
@@ -638,25 +679,23 @@ type BuilderMsg = {
     greeting?: boolean;
     attachedNames?: string[];
 };
-type WizardAttachment = { id: string; file: File; kind: 'document' | 'image'; caption: string };
+// previewUrl: an object URL for an image's thumbnail, display only.
+type WizardAttachment = { id: string; file: File; kind: 'document' | 'image'; caption: string; previewUrl?: string };
+type Draft = { name?: string; description?: string; system_prompt?: string; knowledge_base?: string };
 
 // The opening turn sent to the setup assistant as history. It stays English like
 // the [Attached …] markers below; the operator sees builder.greeting instead.
 const BUILDER_GREETING_FOR_AI =
-    "Hi! I can help you build any kind of AI agent — support, sales, bookings, an FAQ bot, a personal assistant, whatever you have in mind. Tell me what you'd like it to do, in your own words. You can also attach documents or images to give it knowledge.";
+    "Hi, I'll help you set up an AI agent that replies to your customers on WhatsApp. Tell me about your business and what the agent should handle, in your own words. You can also attach documents or images the agent should know about.";
 
 function WizardBuilder({
     onBack, onDraft, saving,
 }: {
     onBack: () => void;
-    onDraft: (
-        draft: { name?: string; description?: string; system_prompt?: string; knowledge_base?: string },
-        attachments: WizardAttachment[],
-    ) => void;
+    onDraft: (draft: Draft, attachments: WizardAttachment[]) => void;
     saving: boolean;
 }) {
     const t = useT('onboarding');
-    const tc = useT('common');
     const [messages, setMessages] = useState<BuilderMsg[]>([
         { role: 'assistant', content: BUILDER_GREETING_FOR_AI, greeting: true },
     ]);
@@ -666,7 +705,7 @@ function WizardBuilder({
     const [attachments, setAttachments] = useState<WizardAttachment[]>([]);
     const [announcedIds, setAnnouncedIds] = useState<string[]>([]);
     const [readingDoc, setReadingDoc] = useState(false);
-    const [draft, setDraft] = useState<{ name?: string; description?: string; system_prompt?: string; knowledge_base?: string } | null>(null);
+    const [draft, setDraft] = useState<Draft | null>(null);
     const scrollRef = useRef<HTMLDivElement | null>(null);
 
     const addFiles = (files: FileList | null) => {
@@ -676,12 +715,24 @@ function WizardBuilder({
             file: f,
             kind: f.type.startsWith('image/') ? 'image' : 'document',
             caption: f.name.replace(/\.[^.]+$/, ''),
+            previewUrl: f.type.startsWith('image/') ? URL.createObjectURL(f) : undefined,
         }));
         setAttachments(prev => [...prev, ...added]);
     };
-    const removeAttachment = (id: string) => setAttachments(prev => prev.filter(a => a.id !== id));
+    const removeAttachment = (id: string) => {
+        const gone = attachments.find(a => a.id === id);
+        if (gone?.previewUrl) URL.revokeObjectURL(gone.previewUrl);
+        setAttachments(prev => prev.filter(a => a.id !== id));
+    };
     const setCaption = (id: string, caption: string) =>
         setAttachments(prev => prev.map(a => (a.id === id ? { ...a, caption } : a)));
+
+    // Free the thumbnails' object URLs when the builder goes away.
+    const attachmentsRef = useRef(attachments);
+    useEffect(() => { attachmentsRef.current = attachments; }, [attachments]);
+    useEffect(() => () => {
+        attachmentsRef.current.forEach(a => { if (a.previewUrl) URL.revokeObjectURL(a.previewUrl); });
+    }, []);
 
     useEffect(() => {
         scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
@@ -737,15 +788,10 @@ function WizardBuilder({
                 messages: next.map(m => ({ role: m.role, content: m.content })),
             });
             const reply: string = res.data?.reply || '';
-            const newDraft = res.data?.draft as {
-                name?: string;
-                description?: string;
-                system_prompt?: string;
-                knowledge_base?: string;
-            } | null;
+            const newDraft = res.data?.draft as Draft | null;
             if (reply) setMessages(prev => [...prev, { role: 'assistant', content: reply }]);
             // The wizard keeps refining a draft each turn; we DON'T auto-create.
-            // The operator stays in control and clicks "Create Agent" when happy.
+            // The operator stays in control and clicks "Create agent" when happy.
             if (newDraft && newDraft.system_prompt) {
                 setDraft(newDraft);
             }
@@ -768,134 +814,125 @@ function WizardBuilder({
     };
 
     const busy = sending || handedOff || saving;
+    const readyDraft = draft && draft.system_prompt ? draft : null;
+    const hasUnannounced = attachments.some(a => !announcedIds.includes(a.id));
 
     return (
-        <div>
-            <h2 className="text-xl font-bold text-ink tracking-tight mb-1">{t('builder.title')}</h2>
-            <p className="text-sm text-ink-soft mb-4">{t('builder.subtitle')}</p>
-
-            <div
-                ref={scrollRef}
-                className="h-80 overflow-y-auto rounded-xl border border-surface-border bg-surface-muted/40 p-4 space-y-3"
-            >
-                {messages.map((m, i) => (
-                    <div key={i} className={'flex ' + (m.role === 'user' ? 'justify-end' : 'justify-start')}>
-                        <div
-                            className={
-                                'max-w-[85%] px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed ' +
-                                (m.role === 'user'
-                                    ? 'bg-brand-500 text-white rounded-br-md whitespace-pre-wrap [overflow-wrap:anywhere]'
-                                    : 'bg-surface text-ink border border-surface-border rounded-bl-md')
-                            }
-                        >
-                            {/* The model answers in Markdown; what the operator typed stays literal. */}
-                            {m.role === 'assistant'
-                                ? <FormattedText syntax="markdown" text={bubbleText(m)} />
-                                : bubbleText(m)}
-                        </div>
-                    </div>
-                ))}
-                {(sending || saving) && (
-                    <div className="flex justify-start">
-                        <div className="px-3.5 py-2.5 rounded-2xl bg-surface text-ink-soft border border-surface-border flex items-center gap-2">
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                            <span className="text-sm font-medium">{saving ? t('builder.creating') : readingDoc ? t('builder.reading') : t('builder.thinking')}</span>
-                        </div>
-                    </div>
-                )}
-            </div>
-
-            {attachments.length > 0 && (
-                <div className="mt-3 space-y-2">
-                    {attachments.map(att => (
-                        <div key={att.id} className="flex items-center gap-2 bg-surface border border-surface-border rounded-xl px-3 py-2">
-                            {att.kind === 'image' ? (
-                                <ImageIcon className="w-4 h-4 text-brand-500 shrink-0" />
-                            ) : (
-                                <FileText className="w-4 h-4 text-brand-500 shrink-0" />
-                            )}
-                            <div className="flex-1 min-w-0">
-                                <p className="text-xs font-semibold text-ink truncate">{att.file.name}</p>
-                                {att.kind === 'image' && (
-                                    <input
-                                        value={att.caption}
-                                        onChange={e => setCaption(att.id, e.target.value)}
-                                        placeholder={t('builder.captionPlaceholder')}
-                                        className="mt-1 w-full text-[11px] px-2 py-1 bg-surface-muted border border-surface-border rounded-lg text-ink placeholder:text-ink-faint focus:outline-none focus:ring-1 focus:ring-brand-200"
-                                    />
-                                )}
-                            </div>
-                            <button
-                                onClick={() => removeAttachment(att.id)}
-                                disabled={busy}
-                                className="p-1 text-ink-faint hover:text-ink hover:bg-surface-muted rounded-lg transition-colors shrink-0 disabled:opacity-50"
+        <Card>
+            <StepHeader title={t('builder.title')} description={t('builder.subtitle')} />
+            <CardBody className="space-y-4">
+                <div
+                    ref={scrollRef}
+                    role="log"
+                    aria-label={t('builder.title')}
+                    className="max-h-[60vh] min-h-64 overflow-y-auto rounded-card bg-surface-muted p-4"
+                >
+                    {messages.map((m, i) => {
+                        // Sender label on the first bubble of each run; space-y-1 within a run, mt-4 between runs.
+                        const firstOfRun = i === 0 || messages[i - 1].role !== m.role;
+                        return (
+                            <ChatBubble
+                                key={i}
+                                direction={m.role === 'user' ? 'out' : 'in'}
+                                sender={m.role === 'assistant' && firstOfRun ? { kind: 'ai' } : undefined}
+                                className={i === 0 ? undefined : firstOfRun ? 'mt-4' : 'mt-1'}
                             >
-                                <X className="w-3.5 h-3.5" />
-                            </button>
-                        </div>
-                    ))}
+                                {/* The model answers in Markdown; what the operator typed stays literal. */}
+                                {m.role === 'assistant'
+                                    ? <FormattedText syntax="markdown" text={bubbleText(m)} />
+                                    : <span className="whitespace-pre-wrap">{bubbleText(m)}</span>}
+                            </ChatBubble>
+                        );
+                    })}
+                    {(sending || saving) && (
+                        <ChatTyping
+                            className="mt-4"
+                            label={saving ? t('builder.creating') : readingDoc ? t('builder.reading') : t('builder.thinking')}
+                        />
+                    )}
                 </div>
-            )}
 
-            {draft && draft.system_prompt && (
-                <button
-                    onClick={() => onDraft(draft, attachments)}
-                    disabled={busy}
-                    className="mt-3 w-full py-3.5 px-6 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-xl shadow-soft transition-colors inline-flex items-center justify-center gap-2"
-                >
-                    <CheckCircle2 className="w-5 h-5" /> {t('builder.createFromDraft')}
-                </button>
-            )}
-
-            <div className="flex items-end gap-2 mt-3">
-                <label className={'px-3 py-3 bg-surface border border-surface-border hover:bg-surface-muted text-ink-soft hover:text-ink rounded-xl transition-colors flex items-center shrink-0 ' + (busy ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer')} title={t('builder.attachTitle')}>
-                    <Paperclip className="w-4 h-4" />
-                    <input
-                        type="file"
-                        multiple
-                        accept="image/*,.pdf,.doc,.docx,.txt,.md,.csv,.xlsx,.ppt,.pptx"
-                        className="hidden"
-                        disabled={busy}
-                        onChange={e => {
-                            addFiles(e.target.files);
-                            e.target.value = '';
-                        }}
-                    />
-                </label>
-                <textarea
+                <ChatComposer
                     value={input}
-                    onChange={e => setInput(e.target.value)}
-                    onKeyDown={e => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                            e.preventDefault();
-                            send();
-                        }
-                    }}
+                    onValueChange={setInput}
+                    onSend={send}
+                    aria-label={t('builder.composerLabel')}
                     placeholder={t('builder.inputPlaceholder')}
-                    rows={1}
-                    disabled={busy}
-                    className="flex-1 px-4 py-3 bg-surface border border-surface-border rounded-xl text-sm focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none placeholder:text-ink-faint resize-none disabled:opacity-60"
+                    sendLabel={t('builder.sendLabel')}
+                    // Only text, or files the assistant hasn't been told about yet, can be sent.
+                    canSend={!busy && (input.trim() !== '' || hasUnannounced)}
+                    sending={sending}
+                    disabled={handedOff || saving}
+                    attach={
+                        <FileButton
+                            iconOnly
+                            variant="ghost"
+                            aria-label={t('builder.attachTitle')}
+                            leadingIcon={<Paperclip />}
+                            multiple
+                            accept="image/*,.pdf,.doc,.docx,.txt,.md,.csv,.xlsx,.ppt,.pptx"
+                            disabled={busy}
+                            onFiles={addFiles}
+                        />
+                    }
+                    attachments={attachments.length > 0 && attachments.map(att => (
+                        <ComposerAttachment
+                            key={att.id}
+                            kind={att.kind === 'image' ? 'image' : 'file'}
+                            previewSrc={att.previewUrl}
+                            name={att.file.name}
+                            removeLabel={t('builder.removeAttachment', { name: att.file.name })}
+                            onRemove={() => { if (!busy) removeAttachment(att.id); }}
+                        >
+                            {att.kind === 'image' && (
+                                <Input
+                                    size="sm"
+                                    className="mt-1.5"
+                                    value={att.caption}
+                                    onChange={e => setCaption(att.id, e.target.value)}
+                                    aria-label={t('builder.captionLabel')}
+                                    placeholder={t('builder.captionPlaceholder')}
+                                />
+                            )}
+                        </ComposerAttachment>
+                    ))}
+                    hint={t(INTEGRATIONS_ENABLED ? 'builder.hintIntegrations' : 'builder.hint')}
                 />
-                <button
-                    onClick={send}
-                    disabled={busy || (!input.trim() && attachments.every(a => announcedIds.includes(a.id)))}
-                    className="px-4 py-3 bg-brand-500 hover:bg-brand-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-xl shadow-soft transition-colors inline-flex items-center"
-                >
-                    <Send className="w-4 h-4" />
-                </button>
-            </div>
-            <p className="text-[11px] text-ink-soft mt-2">
-                {t.rich(INTEGRATIONS_ENABLED ? 'builder.hintIntegrations' : 'builder.hint', {
-                    b: chunks => <span className="font-semibold">{chunks}</span>,
-                })}
-            </p>
 
-            <div className="flex justify-between items-center border-t border-surface-border -mx-8 sm:-mx-10 px-8 sm:px-10 pt-6 mt-6">
-                <button onClick={onBack} disabled={busy} className="text-sm font-medium text-ink-soft hover:text-ink inline-flex items-center gap-1 disabled:opacity-50">
-                    <ArrowLeft className="w-4 h-4" /> {tc('actions.back')}
-                </button>
-            </div>
-        </div>
+                <section aria-labelledby="onboarding-draft" className="space-y-2 border-t pt-4">
+                    <h2 id="onboarding-draft" className="text-sm font-medium text-ink">
+                        {t('builder.draftLabel')}
+                    </h2>
+                    {readyDraft ? (
+                        <div className="space-y-1 rounded-card bg-surface-muted p-4">
+                            <p className="text-sm font-semibold text-ink">{readyDraft.name || t('builder.defaultAgentName')}</p>
+                            {readyDraft.description && <p className="text-sm text-ink-muted">{readyDraft.description}</p>}
+                            <details className="pt-1">
+                                <summary className={cn('w-fit cursor-pointer rounded-badge text-sm font-medium text-brand', focusRing)}>
+                                    {t('builder.showInstructions')}
+                                </summary>
+                                <div className="mt-2 max-h-60 overflow-y-auto whitespace-pre-wrap text-sm text-ink-muted [overflow-wrap:anywhere]">
+                                    {readyDraft.system_prompt}
+                                </div>
+                            </details>
+                        </div>
+                    ) : (
+                        <p className="text-sm text-ink-soft">{t('builder.draftPending')}</p>
+                    )}
+                </section>
+            </CardBody>
+            <CardFooter className="sm:justify-between">
+                <BackButton onClick={onBack} disabled={busy} />
+                <Button
+                    variant="primary"
+                    loading={saving}
+                    disabled={!readyDraft || (busy && !saving)}
+                    onClick={() => readyDraft && onDraft(readyDraft, attachments)}
+                >
+                    {saving ? t('builder.creating') : t('builder.createFromDraft')}
+                </Button>
+            </CardFooter>
+        </Card>
     );
 }
 
@@ -908,32 +945,27 @@ function TemplatePicker({
     onNext: () => void;
 }) {
     const t = useT('onboarding');
+    const tc = useT('common');
     return (
-        <div>
-            <h2 className="text-xl font-bold text-ink tracking-tight mb-1">{t('picker.title')}</h2>
-            <p className="text-sm text-ink-soft mb-6">{t('picker.subtitle')}</p>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-8">
-                {AGENT_TEMPLATES.map(tpl => (
-                    <button
-                        key={tpl.id}
-                        onClick={() => onSelect(tpl.id)}
-                        className={
-                            'text-left p-4 rounded-xl border-2 transition-all ' +
-                            (selectedId === tpl.id
-                                ? 'border-brand-500 bg-brand-50'
-                                : 'border-surface-border bg-surface hover:border-brand-300 hover:bg-surface-muted')
-                        }
-                    >
-                        <div className="text-2xl mb-2">{tpl.emoji}</div>
-                        <div className="text-sm font-semibold text-ink">{tpl.name}</div>
-                        <div className="text-xs text-ink-soft mt-1 leading-relaxed">{tpl.description}</div>
-                    </button>
-                ))}
-            </div>
-
-            <Footer onBack={onBack} onNext={onNext} nextDisabled={!selectedId} />
-        </div>
+        <Card>
+            <StepHeader title={t('picker.title')} description={t('picker.subtitle')} />
+            <CardBody>
+                <div className="grid gap-4 sm:grid-cols-2">
+                    {AGENT_TEMPLATES.map(tpl => (
+                        <CardButton key={tpl.id} selected={selectedId === tpl.id} onClick={() => onSelect(tpl.id)}>
+                            <span className="text-sm font-semibold text-ink">{tpl.name}</span>
+                            <span className="mt-1 text-sm text-ink-soft">{tpl.description}</span>
+                        </CardButton>
+                    ))}
+                </div>
+            </CardBody>
+            <CardFooter className="sm:justify-between">
+                <BackButton onClick={onBack} />
+                <Button variant="primary" disabled={!selectedId} onClick={onNext}>
+                    {tc('actions.continue')}
+                </Button>
+            </CardFooter>
+        </Card>
     );
 }
 
@@ -950,66 +982,61 @@ function Questions({
     const t = useT('onboarding');
     const roleKey = ROLE_KEYS[template.id];
     return (
-        <div>
-            <h2 className="text-xl font-bold text-ink tracking-tight mb-1">
-                {t('questions.title', { role: roleKey ? t(roleKey) : template.name.toLowerCase() })}
-            </h2>
-            <p className="text-sm text-ink-soft mb-6">
-                {t('questions.subtitle')}
-            </p>
-
-            <div className="space-y-4 mb-8">
-                {template.questions.map(q => {
-                    const placeholder = q.placeholder;
-                    return (
-                        <div key={q.key}>
-                            <label className="block text-sm font-medium text-ink mb-1.5">{q.label}</label>
-                            {q.type === 'choice' ? (
-                                <div className="flex flex-wrap gap-2">
-                                    {q.choices?.map(c => (
-                                        <button
-                                            key={c}
-                                            onClick={() => onChange(q.key, c)}
-                                            className={
-                                                'px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ' +
-                                                ((answers[q.key] || '') === c
-                                                    ? 'border-brand-500 bg-brand-50 text-brand-700'
-                                                    : 'border-surface-border bg-surface text-ink-muted hover:bg-surface-muted')
-                                            }
-                                        >
-                                            {choiceLabel(c)}
-                                        </button>
-                                    ))}
-                                </div>
-                            ) : q.type === 'textarea' ? (
-                                <textarea
+        <Card>
+            <StepHeader
+                title={t('questions.title', { role: roleKey ? t(roleKey) : template.name.toLowerCase() })}
+                description={t('questions.subtitle')}
+            />
+            <CardBody className="space-y-4">
+                {template.questions.map(q =>
+                    q.type === 'choice' ? (
+                        <Field key={q.key} label={q.label} hint={q.helper} group>
+                            <SegmentedControl
+                                aria-label={q.label}
+                                className={SEGMENTED_GRID}
+                                value={answers[q.key] || ''}
+                                onValueChange={v => onChange(q.key, v)}
+                                options={(q.choices ?? []).map(c => ({ value: c, label: choiceLabel(c) }))}
+                            />
+                        </Field>
+                    ) : (
+                        <Field key={q.key} label={q.label} hint={q.helper}>
+                            {q.type === 'textarea' ? (
+                                <Textarea
                                     rows={3}
                                     value={answers[q.key] || ''}
                                     onChange={e => onChange(q.key, e.target.value)}
-                                    placeholder={placeholder}
-                                    className="w-full px-3 py-2 bg-surface border border-surface-border rounded-lg text-sm focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none placeholder:text-ink-faint resize-none"
+                                    placeholder={q.placeholder}
                                 />
                             ) : (
-                                <input
-                                    type="text"
+                                <Input
                                     value={answers[q.key] || ''}
                                     onChange={e => onChange(q.key, e.target.value)}
-                                    placeholder={placeholder}
-                                    className="w-full px-3 py-2 bg-surface border border-surface-border rounded-lg text-sm focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none placeholder:text-ink-faint"
+                                    placeholder={q.placeholder}
                                 />
                             )}
-                            {q.helper && (
-                                <p className="text-xs text-ink-soft mt-1">{q.helper}</p>
-                            )}
-                        </div>
-                    );
-                })}
-            </div>
-
-            <Footer onBack={onBack} onNext={onNext} saving={saving} nextLabel={t('questions.submit')} />
-        </div>
+                        </Field>
+                    ),
+                )}
+            </CardBody>
+            <CardFooter className="sm:justify-between">
+                <BackButton onClick={onBack} />
+                <Button variant="primary" loading={saving} onClick={onNext}>
+                    {saving ? t('questions.submitting') : t('questions.submit')}
+                </Button>
+            </CardFooter>
+        </Card>
     );
 }
+
+// What Relay does with a linked number, shown before the QR. Each line is a
+// fact about the backend (see the comment on connect.facts in the dictionary).
+const CONNECT_FACTS: { label: TKey<'onboarding'>; text: TKey<'onboarding'> }[] = [
+    { label: 'connect.facts.copiedLabel', text: 'connect.facts.copiedText' },
+    { label: 'connect.facts.ignoredLabel', text: 'connect.facts.ignoredText' },
+    { label: 'connect.facts.repliesLabel', text: 'connect.facts.repliesText' },
+    { label: 'connect.facts.disconnectLabel', text: 'connect.facts.disconnectText' },
+];
 
 function ConnectWA({
     qr, connected, phone, onStart, onBack, onNext, onGoLiveDirect, testNumber, setTestNumber, fallbackNumber, setFallbackNumber,
@@ -1017,7 +1044,7 @@ function ConnectWA({
     qr: string | null;
     connected: boolean;
     phone: string;
-    onStart: () => void;
+    onStart: () => Promise<void>;
     onBack: () => void;
     onNext: () => void;
     onGoLiveDirect: () => void;
@@ -1027,126 +1054,125 @@ function ConnectWA({
     setFallbackNumber: (s: string) => void;
 }) {
     const t = useT('onboarding');
-    const tc = useT('common');
+    const [requesting, setRequesting] = useState(false);
+    // The fallback field shows its error only after the user has left it (or tried to go live), never on arrival.
+    const [fallbackTouched, setFallbackTouched] = useState(false);
+
+    const requestQr = async () => {
+        setRequesting(true);
+        try { await onStart(); } finally { setRequesting(false); }
+    };
+
     // Connected form takes priority — after a refresh we may know the channel is
     // connected before a QR has been (re)requested.
     if (connected) {
+        const fallbackError = fallbackTouched && !fallbackNumber.trim() ? t('connect.fallbackError') : undefined;
+        const canContinue = !!testNumber.trim() && !!fallbackNumber.trim();
         return (
-            <div>
-                <div className="flex items-center gap-3 mb-4">
-                    <div className="w-10 h-10 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center ring-1 ring-emerald-200">
-                        <CheckCircle2 className="w-5 h-5" />
+            <Card>
+                <StepHeader title={t('connect.testTitle')} description={t('connect.testText')} />
+                <CardBody className="space-y-4">
+                    <Notice tone="success" role="status" title={phone ? t('connect.connectedWithPhone', { phone }) : t('connect.connected')}>
+                        {t('connect.syncing')}
+                    </Notice>
+                    <Field label={t('connect.testLabel')} hint={t('connect.testHint')}>
+                        <Input
+                            prefixText="+"
+                            inputMode="tel"
+                            autoComplete="off"
+                            value={testNumber}
+                            onChange={e => setTestNumber(e.target.value)}
+                            placeholder={t('connect.phonePlaceholder')}
+                        />
+                    </Field>
+                    <Field label={t('connect.fallbackLabel')} hint={t('connect.fallbackHelp')} error={fallbackError} required>
+                        <Input
+                            prefixText="+"
+                            inputMode="tel"
+                            autoComplete="off"
+                            value={fallbackNumber}
+                            onChange={e => setFallbackNumber(e.target.value)}
+                            onBlur={() => setFallbackTouched(true)}
+                            placeholder={t('connect.phonePlaceholder')}
+                        />
+                    </Field>
+                    {/* Why the main action is disabled, said next to it rather than only by its look. */}
+                    {!canContinue && <p className="text-sm text-ink-soft">{t('connect.continueHint')}</p>}
+                </CardBody>
+                <CardFooter className="sm:justify-between">
+                    <BackButton onClick={onBack} />
+                    <div className="flex flex-col-reverse gap-2 sm:flex-row">
+                        <Button onClick={() => { setFallbackTouched(true); onGoLiveDirect(); }}>
+                            {t('connect.goLiveNow')}
+                        </Button>
+                        <Button variant="primary" disabled={!canContinue} onClick={onNext}>
+                            {t('connect.continueToTest')}
+                        </Button>
                     </div>
-                    <div>
-                        <div className="text-sm font-semibold text-ink">{phone ? t('connect.connectedWithPhone', { phone }) : t('connect.connected')}</div>
-                        <div className="text-xs text-ink-soft">{t('connect.syncing')}</div>
-                    </div>
-                </div>
-
-                <h2 className="text-xl font-bold text-ink tracking-tight mb-2">{t('connect.testTitle')}</h2>
-                <p className="text-sm text-ink-muted mb-4 leading-relaxed">
-                    {t.rich('connect.testText', { strong: chunks => <strong>{chunks}</strong> })}
-                </p>
-
-                <input
-                    type="text"
-                    inputMode="tel"
-                    value={testNumber}
-                    onChange={e => setTestNumber(e.target.value)}
-                    placeholder={t('connect.phonePlaceholder')}
-                    className="w-full px-4 py-3 bg-surface border border-surface-border rounded-xl text-base focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none placeholder:text-ink-faint"
-                />
-
-                <div className="mt-5">
-                    <label className="block text-sm font-semibold text-ink mb-1.5">
-                        {t('connect.fallbackLabel')} <span className="text-red-500">*</span>
-                    </label>
-                    <p className="text-xs text-ink-soft mb-2 leading-relaxed">
-                        {t('connect.fallbackHelp')}
-                    </p>
-                    <input
-                        type="text"
-                        inputMode="tel"
-                        value={fallbackNumber}
-                        onChange={e => setFallbackNumber(e.target.value)}
-                        placeholder={t('connect.phonePlaceholder')}
-                        className={
-                            'w-full px-4 py-3 bg-surface border rounded-xl text-base focus:ring-2 focus:ring-brand-200 focus:border-brand-500 focus:outline-none placeholder:text-ink-faint ' +
-                            (fallbackNumber.trim() ? 'border-surface-border' : 'border-red-300')
-                        }
-                    />
-                </div>
-
-                <div className="mt-6">
-                    <Footer onBack={onBack} onNext={onNext} nextDisabled={!testNumber.trim() || !fallbackNumber.trim()} nextLabel={t('connect.continueToTest')} />
-                </div>
-                <div className="text-center mt-4">
-                    <button
-                        onClick={onGoLiveDirect}
-                        className="text-sm font-medium text-ink-soft hover:text-ink underline underline-offset-2"
-                    >
-                        {t('connect.goLiveNow')}
-                    </button>
-                </div>
-            </div>
+                </CardFooter>
+            </Card>
         );
     }
 
     if (!qr) {
         return (
-            <div className="text-center">
-                <div className="w-12 h-12 rounded-xl bg-wa/10 text-wa mx-auto mb-4 flex items-center justify-center ring-1 ring-wa/20">
-                    <Phone className="w-6 h-6" />
-                </div>
-                <h2 className="text-xl font-bold text-ink tracking-tight mb-2">{t('connect.title')}</h2>
-                <p className="text-sm text-ink-muted mb-6 max-w-md mx-auto leading-relaxed">
-                    {t.rich('connect.intro', { b: chunks => <span className="font-semibold">{chunks}</span> })}
-                </p>
-                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-left mb-6 text-sm text-amber-800">
-                    <div className="flex gap-2">
-                        <ShieldCheck className="w-5 h-5 flex-shrink-0 mt-0.5 text-amber-600" />
-                        <div>
-                            <div className="font-semibold mb-1">{t('connect.safeTitle')}</div>
-                            <div className="text-amber-700">{t.rich('connect.safeText', { strong: chunks => <strong>{chunks}</strong> })}</div>
-                        </div>
-                    </div>
-                </div>
-                <button
-                    onClick={onStart}
-                    className="px-6 py-3 bg-wa hover:bg-[#128C7E] text-white font-semibold rounded-xl shadow-soft transition-colors inline-flex items-center gap-2"
-                >
-                    <QrCode className="w-4 h-4" />
-                    {t('connect.showQr')}
-                </button>
-                <div className="mt-6">
-                    <button onClick={onBack} className="text-sm text-ink-soft hover:text-ink inline-flex items-center gap-1">
-                        <ArrowLeft className="w-4 h-4" /> {tc('actions.back')}
-                    </button>
-                </div>
-            </div>
+            <Card>
+                <StepHeader title={t('connect.title')} description={t('connect.intro')} />
+                <CardBody className="space-y-4">
+                    <dl className="divide-y rounded-card bg-surface-muted px-4">
+                        {CONNECT_FACTS.map(f => (
+                            <div key={f.label} className="py-3 sm:grid sm:grid-cols-[10rem,1fr] sm:gap-4">
+                                <dt className="text-sm font-medium text-ink">{t(f.label)}</dt>
+                                <dd className="mt-0.5 text-sm text-ink-muted sm:mt-0">{t(f.text)}</dd>
+                            </div>
+                        ))}
+                    </dl>
+                    <Notice tone="warning" title={t('connect.unofficialTitle')}>
+                        {t.rich('connect.unofficialText', {
+                            terms: chunks => (
+                                <Link href="/terms" target="_blank" rel="noopener noreferrer" className="rounded-badge focus-ring">
+                                    {chunks}
+                                </Link>
+                            ),
+                        })}
+                    </Notice>
+                </CardBody>
+                <CardFooter className="sm:justify-between">
+                    <BackButton onClick={onBack} />
+                    <Button variant="primary" leadingIcon={<QrCode />} loading={requesting} onClick={requestQr}>
+                        {t('connect.showQr')}
+                    </Button>
+                </CardFooter>
+            </Card>
         );
     }
 
     // Not connected yet and a QR is available → show the scan screen.
     return (
-        <div className="text-center">
-            <h2 className="text-xl font-bold text-ink tracking-tight mb-2">{t('connect.scanTitle')}</h2>
-            <p className="text-sm text-ink-muted mb-6">
-                {t('connect.scanSteps')}
-            </p>
-            <div className="bg-white p-4 rounded-2xl mx-auto w-56 h-56 ring-2 ring-wa/20 flex items-center justify-center mb-4">
-                <img src={qr} alt={t('connect.qrAlt')} className="w-full h-full object-contain" />
-            </div>
-            <div className="inline-flex items-center gap-2 text-sm text-ink-soft">
-                <Loader2 className="w-4 h-4 animate-spin" />
-                {t('connect.waiting')}
-            </div>
-            <div className="mt-6">
-                <button onClick={onBack} className="text-sm text-ink-soft hover:text-ink inline-flex items-center gap-1">
-                    <ArrowLeft className="w-4 h-4" /> {tc('actions.back')}
-                </button>
-            </div>
-        </div>
+        <Card>
+            <StepHeader title={t('connect.scanTitle')} description={t('connect.scanIntro')} />
+            <CardBody>
+                {/* Phones only, above the code: a phone can't scan the screen it is showing the code on.
+                    (mb-4 rather than space-y on the body, so no gap is left above the code where it's hidden.) */}
+                <Notice tone="info" className="mb-4 sm:hidden">{t('connect.sameDeviceHint')}</Notice>
+                <div className="flex flex-col items-center gap-6 sm:flex-row sm:items-start">
+                    <div className={'shrink-0 rounded-card border bg-white p-3' /* design-exception: a QR code needs a white quiet zone in dark mode too */}>
+                        <img src={qr} alt={t('connect.qrAlt')} className="size-52 object-contain" />
+                    </div>
+                    <div className="w-full min-w-0 space-y-4 sm:pt-1">
+                        <ol className="list-decimal space-y-2 pl-5 text-sm text-ink marker:text-ink-soft">
+                            <li>{t('connect.scanSteps.open')}</li>
+                            <li>{t('connect.scanSteps.menu')}</li>
+                            <li>{t('connect.scanSteps.link')}</li>
+                        </ol>
+                        <Spinner label={t('connect.waiting')} />
+                    </div>
+                </div>
+            </CardBody>
+            <CardFooter className="sm:justify-between">
+                <BackButton onClick={onBack} />
+            </CardFooter>
+        </Card>
     );
 }
 
@@ -1162,41 +1188,43 @@ function SelfTest({
     const t = useT('onboarding');
     const bold = (chunks: ReactNode) => <span className="font-semibold text-ink">{chunks}</span>;
     return (
-        <div>
-            <h2 className="text-xl font-bold text-ink tracking-tight mb-1">{t('test.title')}</h2>
-            <p className="text-sm text-ink-muted mb-6 leading-relaxed">
-                {phone
+        <Card>
+            <StepHeader
+                title={t('test.title')}
+                description={phone
                     ? t.rich('test.instructionsWithPhone', { from: testNumber, to: phone, b: bold })
                     : t.rich('test.instructions', { from: testNumber, b: bold })}
-            </p>
-
-            {!detected ? (
-                <div className="border-2 border-dashed border-surface-border rounded-xl p-8 text-center">
-                    <Loader2 className="w-8 h-8 text-brand-500 animate-spin mx-auto mb-3" />
-                    <div className="text-sm font-semibold text-ink mb-1">{t('test.waitingTitle')}</div>
-                    <div className="text-xs text-ink-soft">{t('test.waitingText')}</div>
-                </div>
-            ) : (
-                <div className="border border-emerald-200 bg-emerald-50 rounded-xl p-6 text-center">
-                    <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto mb-2" />
-                    <div className="text-base font-semibold text-emerald-800 mb-1">{t('test.success')}</div>
-                    {lastMessage && (
-                        <div className="text-xs text-emerald-700 italic">"{lastMessage.slice(0, 120)}{lastMessage.length > 120 ? '…' : ''}"</div>
-                    )}
-                    <div className="text-xs text-emerald-700 mt-2">{t('test.successText')}</div>
-                </div>
-            )}
-
-            <div className="mt-6 flex justify-end">
-                <button
-                    onClick={onContinue}
-                    className="px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white font-semibold rounded-xl shadow-soft transition-colors inline-flex items-center gap-2"
-                >
+            />
+            <CardBody className="space-y-4">
+                {!detected ? (
+                    <div role="status" className="flex items-start gap-3 rounded-card bg-surface-muted p-4">
+                        <span className="mt-0.5 shrink-0 text-ink-soft"><Spinner /></span>
+                        <div className="min-w-0">
+                            <p className="text-sm font-medium text-ink">{t('test.waitingTitle')}</p>
+                            <p className="mt-0.5 text-sm text-ink-soft">{t('test.waitingText')}</p>
+                        </div>
+                    </div>
+                ) : (
+                    <>
+                        <Notice tone="success" role="status" title={t('test.success')}>
+                            {t('test.successText')}
+                        </Notice>
+                        {lastMessage && (
+                            <div className="rounded-card bg-surface-muted p-4">
+                                <ChatBubble direction="in" sender={{ kind: 'contact', label: `+${testNumber}` }}>
+                                    {lastMessage.slice(0, 120)}{lastMessage.length > 120 ? '…' : ''}
+                                </ChatBubble>
+                            </div>
+                        )}
+                    </>
+                )}
+            </CardBody>
+            <CardFooter>
+                <Button variant={detected ? 'primary' : 'secondary'} onClick={onContinue}>
                     {detected ? t('test.continue') : t('test.skip')}
-                    <ArrowRight className="w-4 h-4" />
-                </button>
-            </div>
-        </div>
+                </Button>
+            </CardFooter>
+        </Card>
     );
 }
 
@@ -1208,73 +1236,20 @@ function Done({
 }) {
     const t = useT('onboarding');
     return (
-        <div className="text-center">
-            <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 mx-auto mb-4 flex items-center justify-center ring-1 ring-emerald-200">
-                <CheckCircle2 className="w-7 h-7" />
-            </div>
-            <h2 className="text-xl font-bold text-ink tracking-tight mb-2">{t('done.title')}</h2>
-            <p className="text-sm text-ink-muted mb-8 max-w-md mx-auto leading-relaxed">
-                {t.rich('done.text', { strong: chunks => <strong>{chunks}</strong> })}
-            </p>
-
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-left mb-6 text-sm text-amber-800 max-w-md mx-auto">
-                <div className="flex gap-2">
-                    <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-amber-600" />
-                    <div>
-                        <div className="font-semibold mb-1">{t('done.warningTitle')}</div>
-                        <div className="text-amber-700">{t('done.warningText')}</div>
-                    </div>
-                </div>
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-3 justify-center">
-                <button
-                    onClick={onStayInTest}
-                    className="px-5 py-2.5 bg-surface border border-surface-border hover:bg-surface-muted text-ink font-semibold rounded-xl transition-colors"
-                >
-                    {t('done.stayInTest')}
-                </button>
-                <button
-                    onClick={onGoLive}
-                    className="px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white font-semibold rounded-xl shadow-soft transition-colors inline-flex items-center justify-center gap-2"
-                >
-                    {t('done.goLive')}
-                    <ArrowRight className="w-4 h-4" />
-                </button>
-            </div>
-        </div>
-    );
-}
-
-function Footer({
-    onBack, onNext, nextDisabled, nextLabel, saving = false,
-}: {
-    onBack?: () => void;
-    onNext: () => void;
-    nextDisabled?: boolean;
-    nextLabel?: string;
-    saving?: boolean;
-}) {
-    const tc = useT('common');
-    return (
-        <div className="flex justify-between items-center border-t border-surface-border -mx-8 sm:-mx-10 px-8 sm:px-10 pt-6">
-            {onBack ? (
-                <button
-                    onClick={onBack}
-                    className="text-sm font-medium text-ink-soft hover:text-ink inline-flex items-center gap-1"
-                >
-                    <ArrowLeft className="w-4 h-4" /> {tc('actions.back')}
-                </button>
-            ) : <span />}
-            <button
-                onClick={onNext}
-                disabled={nextDisabled || saving}
-                className="px-5 py-2.5 bg-brand-500 hover:bg-brand-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-xl shadow-soft transition-colors inline-flex items-center gap-2"
-            >
-                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                {nextLabel ?? tc('actions.continue')}
-                {!saving && <ArrowRight className="w-4 h-4" />}
-            </button>
-        </div>
+        <Card>
+            <StepHeader
+                title={t('done.title')}
+                description={t.rich('done.text', { strong: chunks => <span className="font-semibold text-ink">{chunks}</span> })}
+            />
+            <CardBody>
+                <Notice tone="warning" title={t('done.warningTitle')}>
+                    {t('done.warningText')}
+                </Notice>
+            </CardBody>
+            <CardFooter>
+                <Button onClick={onStayInTest}>{t('done.stayInTest')}</Button>
+                <Button variant="primary" onClick={onGoLive}>{t('done.goLive')}</Button>
+            </CardFooter>
+        </Card>
     );
 }

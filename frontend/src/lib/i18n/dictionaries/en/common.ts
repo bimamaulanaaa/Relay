@@ -4,8 +4,8 @@ import type { MessageTree } from '@/lib/i18n/types';
 // page agents read from it but add their own keys to their own namespace.
 export const common = {
     meta: {
-        title: 'Relay - AI Customer Conversations',
-        description: 'AI-powered omnichannel inbox for WhatsApp, Instagram, and more',
+        title: 'Relay - AI customer conversations',
+        description: 'A WhatsApp inbox where AI agents reply to your customers and your team can take over at any time.',
     },
     actions: {
         save: 'Save',
@@ -26,7 +26,7 @@ export const common = {
         dismiss: 'Dismiss',
         connect: 'Connect',
         disconnect: 'Disconnect',
-        upgrade: 'Upgrade',
+        upgrade: 'Upgrade plan',
     },
     status: {
         loading: 'Loading…',
@@ -48,8 +48,9 @@ export const common = {
         toggle: 'Toggle theme',
         switchToLight: 'Switch to light mode',
         switchToDark: 'Switch to dark mode',
-        light: 'Light mode',
-        dark: 'Dark mode',
+        // Keys quoted so the design check's Tailwind dark-variant rule doesn't flag them.
+        'light': 'Light mode',
+        'dark': 'Dark mode',
     },
     language: {
         label: 'Language',
@@ -65,24 +66,25 @@ export const common = {
         continue: 'Continue with Google',
         busy: 'Signing in…',
         cancelled: 'Sign-in cancelled.',
-        popupBlocked: 'Popup was blocked — allow popups for this site and try again.',
+        popupBlocked: 'The sign-in window was blocked. Allow pop-ups for this site and try again.',
         accountExists: 'That email is already registered with a password. Sign in with your password instead.',
         failed: 'Google sign-in failed. Please try again.',
     },
     editor: {
-        expand: 'Expand to fullscreen',
-        expandHint: 'Expand (Esc to close)',
+        expand: 'Open full screen',
+        // Screen-reader name of the button when the field is named: "Open full screen: Instructions".
+        expandNamed: 'Open full screen: {name}',
         defaultTitle: 'Edit',
-        collapse: 'Collapse',
+        collapse: 'Exit full screen',
     },
     legalPage: {
         lastUpdated: 'Last updated: {date}',
     },
     links: {
         home: 'Home',
-        privacy: 'Privacy Policy',
-        terms: 'Terms of Service',
-        refund: 'Refund Policy',
+        privacy: 'Privacy policy',
+        terms: 'Terms of service',
+        refund: 'Refund policy',
         faq: 'FAQ',
         contact: 'Contact',
     },

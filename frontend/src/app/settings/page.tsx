@@ -1,11 +1,27 @@
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { sendPasswordResetEmail, signOut } from 'firebase/auth';
-import { User, Building2, ShieldAlert, Trash2, PowerOff, KeyRound, LogOut, Save, Loader2 } from 'lucide-react';
 import Sidebar from '@/components/Sidebar';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
+import {
+    Button,
+    Card,
+    CardBody,
+    CardFooter,
+    CardHeader,
+    Field,
+    Input,
+    Notice,
+    PageHeader,
+    Select,
+    Spinner,
+    Tab,
+    TabList,
+    TabPanel,
+    Tabs,
+} from '@/components/ui';
 import api from '@/lib/api';
 import { auth } from '@/lib/firebase';
 import { useT } from '@/lib/i18n/client';
@@ -49,6 +65,7 @@ export default function SettingsPage() {
 
 function Settings() {
     const t = useT('settings');
+    const tc = useT('common');
     const router = useRouter();
     const searchParams = useSearchParams();
     const requestedTab = searchParams.get('tab');
@@ -82,54 +99,53 @@ function Settings() {
             .finally(() => setLoading(false));
     }, [legacyBilling]);
 
-    if (loading || !me) {
-        return (
-            <div className="flex min-h-screen bg-surface-muted">
-                <Sidebar />
-                <main className="flex-1 flex items-center justify-center text-ink-soft">
-                    <Loader2 className="w-5 h-5 animate-spin mr-2" /> {t('loading')}
-                </main>
+    let content: ReactNode;
+    if (loading || legacyBilling) {
+        content = (
+            <div className="flex justify-center py-12">
+                <Spinner size="md" label={t('loading')} />
             </div>
+        );
+    } else if (!me) {
+        // The fetch failed (the toast already said so). Keep the reason on the
+        // page instead of an endless spinner; a reload runs the same fetch.
+        content = (
+            <Notice
+                tone="danger"
+                role="alert"
+                action={<Button size="sm" onClick={() => window.location.reload()}>{tc('actions.retry')}</Button>}
+            >
+                {t('toast.loadFailed')}
+            </Notice>
+        );
+    } else {
+        content = (
+            <Tabs value={tab} onValueChange={setTab}>
+                <TabList aria-label={t('tabs.label')}>
+                    <Tab value="profile">{t('tabs.profile')}</Tab>
+                    <Tab value="workspace">{t('tabs.workspace')}</Tab>
+                    <Tab value="security">{t('tabs.security')}</Tab>
+                </TabList>
+                <TabPanel value="profile">
+                    <ProfileTab me={me} onUpdate={setMe} onSignOut={() => handleSignOut(router)} />
+                </TabPanel>
+                <TabPanel value="workspace">
+                    <WorkspaceTab me={me} onUpdate={setMe} />
+                </TabPanel>
+                <TabPanel value="security">
+                    <SecurityTab onDeleteWorkspace={() => handleSignOut(router)} />
+                </TabPanel>
+            </Tabs>
         );
     }
 
-    const TABS: { id: Tab; icon: typeof User }[] = [
-        { id: 'profile', icon: User },
-        { id: 'workspace', icon: Building2 },
-        { id: 'security', icon: ShieldAlert },
-    ];
-
     return (
-        <div className="flex min-h-screen bg-surface-muted">
+        <div className="flex h-screen bg-surface-muted">
             <Sidebar />
-            <main className="flex-1 p-8 overflow-y-auto">
-                <div className="max-w-3xl mx-auto">
-                    <header className="mb-6">
-                        <h1 className="text-3xl font-bold tracking-tight text-ink">{t('header.title')}</h1>
-                        <p className="text-sm text-ink-soft mt-1 font-medium">{t('header.subtitle')}</p>
-                    </header>
-
-                    <div className="flex gap-1 bg-surface border border-surface-border rounded-xl p-1 mb-6 w-fit">
-                        {TABS.map(item => (
-                            <button
-                                key={item.id}
-                                onClick={() => setTab(item.id)}
-                                className={
-                                    'px-4 py-2 text-sm font-semibold rounded-lg transition-all inline-flex items-center gap-2 ' +
-                                    (tab === item.id
-                                        ? 'bg-brand-500 text-white shadow-sm'
-                                        : 'text-ink-soft hover:text-ink hover:bg-surface-muted')
-                                }
-                            >
-                                <item.icon className="w-4 h-4" />
-                                {t(`tabs.${item.id}`)}
-                            </button>
-                        ))}
-                    </div>
-
-                    {tab === 'profile' && <ProfileTab me={me} onUpdate={setMe} onSignOut={() => handleSignOut(router)} />}
-                    {tab === 'workspace' && <WorkspaceTab me={me} onUpdate={setMe} />}
-                    {tab === 'security' && <SecurityTab onDeleteWorkspace={() => handleSignOut(router)} />}
+            <main className="min-w-0 flex-1 overflow-y-auto">
+                <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
+                    <PageHeader title={t('header.title')} description={t('header.subtitle')} />
+                    {content}
                 </div>
             </main>
         </div>
@@ -139,6 +155,20 @@ function Settings() {
 async function handleSignOut(router: ReturnType<typeof useRouter>) {
     try { await signOut(auth); } catch { /* ignore */ }
     router.push('/login');
+}
+
+// One line in a card: what it is on the left, its action on the right
+// (stacked on phones).
+function SettingRow({ title, description, action }: { title: string; description: string; action: ReactNode }) {
+    return (
+        <li className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+            <div className="min-w-0">
+                <p className="text-sm font-medium text-ink">{title}</p>
+                <p className="mt-0.5 text-sm text-ink-soft">{description}</p>
+            </div>
+            <div className="shrink-0">{action}</div>
+        </li>
+    );
 }
 
 // ─── Profile ────────────────────────────────────────────────────────────────
@@ -174,72 +204,72 @@ function ProfileTab({ me, onUpdate, onSignOut }: { me: Me; onUpdate: (m: Me) => 
         }
     };
 
+    const empty = !name.trim();
+    const unchanged = name.trim() === me.agent.name;
+
     return (
         <div className="space-y-6">
-            <Card title={t('profile.title')} subtitle={t('profile.subtitle')}>
-                <Field label={t('profile.nameLabel')}>
-                    <input
-                        value={name}
-                        onChange={e => setName(e.target.value)}
-                        className="w-full px-3.5 py-2.5 bg-surface border border-surface-border rounded-lg text-ink focus:ring-2 focus:ring-brand-200 focus:border-brand-400 focus:outline-none"
-                    />
-                </Field>
-                <Field label={t('profile.emailLabel')}>
-                    <input
-                        value={me.agent.email}
-                        disabled
-                        className="w-full px-3.5 py-2.5 bg-surface-muted border border-surface-border rounded-lg text-ink-soft cursor-not-allowed"
-                    />
-                    <p className="text-[11px] text-ink-soft mt-1">{t('profile.emailHint')}</p>
-                </Field>
-                <div className="flex justify-end pt-2">
-                    <button
+            <Card>
+                <CardHeader title={t('profile.title')} description={t('profile.subtitle')} />
+                <CardBody className="space-y-4">
+                    <Field label={t('profile.nameLabel')}>
+                        <Input
+                            value={name}
+                            onChange={e => setName(e.target.value)}
+                            autoComplete="name"
+                            placeholder={t('profile.namePlaceholder')}
+                        />
+                    </Field>
+                    <Field label={t('profile.emailLabel')} hint={t('profile.emailHint')} disabled>
+                        <Input type="email" value={me.agent.email} readOnly />
+                    </Field>
+                </CardBody>
+                <CardFooter>
+                    {/* Why Save is disabled, next to it. */}
+                    {!saving && (empty || unchanged) && (
+                        <p className="text-sm text-ink-soft sm:mr-auto">
+                            {empty ? t('profile.nameRequired') : t('actions.noChanges')}
+                        </p>
+                    )}
+                    <Button
+                        variant="primary"
+                        loading={saving}
+                        disabled={!saving && (empty || unchanged)}
                         onClick={saveName}
-                        disabled={saving || name.trim() === me.agent.name || !name.trim()}
-                        className="px-4 py-2 bg-brand-500 hover:bg-brand-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg text-sm inline-flex items-center gap-2"
                     >
-                        {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                        {t('actions.saveChanges')}
-                    </button>
-                </div>
+                        {saving ? t('actions.saving') : t('actions.saveChanges')}
+                    </Button>
+                </CardFooter>
             </Card>
 
             {/* A per-browser preference (the relay_lang cookie), so it lives with
                 the personal settings and is never sent to the backend. */}
-            <Card title={t('appLanguage.title')} subtitle={t('appLanguage.subtitle')}>
-                <div>
+            <Card>
+                <CardHeader title={t('appLanguage.title')} description={t('appLanguage.subtitle')} />
+                <CardBody className="space-y-2">
                     <LanguageSwitcher variant="labelled" hideLabel />
-                    <p className="text-[11px] text-ink-soft mt-1">{t('appLanguage.hint')}</p>
-                </div>
+                    <p className="text-sm text-ink-soft">{t('appLanguage.hint')}</p>
+                </CardBody>
             </Card>
 
-            <Card title={t('account.title')} subtitle={t('account.subtitle')}>
-                <div className="flex items-center justify-between py-2">
-                    <div>
-                        <div className="text-sm font-semibold text-ink">{t('account.passwordTitle')}</div>
-                        <div className="text-xs text-ink-soft mt-0.5">{t('account.passwordHint')}</div>
-                    </div>
-                    <button
-                        onClick={sendReset}
-                        disabled={resetSent}
-                        className="px-4 py-2 bg-surface border border-surface-border hover:bg-surface-muted text-ink font-medium rounded-lg text-sm inline-flex items-center gap-2 disabled:opacity-60"
-                    >
-                        <KeyRound className="w-4 h-4" />
-                        {resetSent ? t('account.resetSent') : t('account.sendReset')}
-                    </button>
-                </div>
-                <div className="flex items-center justify-between py-2 border-t border-surface-border">
-                    <div>
-                        <div className="text-sm font-semibold text-ink">{t('account.signOutTitle')}</div>
-                        <div className="text-xs text-ink-soft mt-0.5">{t('account.signOutHint')}</div>
-                    </div>
-                    <button
-                        onClick={onSignOut}
-                        className="px-4 py-2 bg-surface border border-surface-border hover:bg-red-50 hover:border-red-200 hover:text-red-600 text-ink-soft font-medium rounded-lg text-sm inline-flex items-center gap-2"
-                    >
-                        <LogOut className="w-4 h-4" /> {t('account.signOut')}
-                    </button>
-                </div>
+            <Card className="overflow-hidden">
+                <CardHeader title={t('account.title')} description={t('account.subtitle')} />
+                <ul className="mt-5 divide-y border-t">
+                    <SettingRow
+                        title={t('account.passwordTitle')}
+                        description={t('account.passwordHint')}
+                        action={
+                            <Button onClick={sendReset} disabled={resetSent}>
+                                {resetSent ? t('account.resetSent') : t('account.sendReset')}
+                            </Button>
+                        }
+                    />
+                    <SettingRow
+                        title={t('account.signOutTitle')}
+                        description={t('account.signOutHint')}
+                        action={<Button onClick={onSignOut}>{t('account.signOut')}</Button>}
+                    />
+                </ul>
             </Card>
         </div>
     );
@@ -258,6 +288,7 @@ function WorkspaceTab({ me, onUpdate }: { me: Me; onUpdate: (m: Me) => void }) {
         name.trim() !== me.workspace.name ||
         language !== (me.workspace.language || 'en') ||
         timezone !== (me.workspace.timezone || 'Asia/Jakarta');
+    const empty = !name.trim();
 
     const save = async () => {
         setSaving(true);
@@ -277,46 +308,44 @@ function WorkspaceTab({ me, onUpdate }: { me: Me; onUpdate: (m: Me) => void }) {
     };
 
     return (
-        <Card title={t('workspace.title')} subtitle={t('workspace.subtitle')}>
-            <Field label={t('workspace.nameLabel')}>
-                <input
-                    value={name}
-                    onChange={e => setName(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-surface border border-surface-border rounded-lg text-ink focus:ring-2 focus:ring-brand-200 focus:border-brand-400 focus:outline-none"
-                />
-            </Field>
-            <Field label={t('workspace.aiLanguageLabel')}>
-                <select
-                    value={language}
-                    onChange={e => setLanguage(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-surface border border-surface-border rounded-lg text-ink focus:ring-2 focus:ring-brand-200 focus:border-brand-400 focus:outline-none"
-                >
-                    {LANGUAGES.map(value => (
-                        <option key={value} value={value}>{t(`workspace.aiLanguages.${value}`)}</option>
-                    ))}
-                </select>
-                <p className="text-[11px] text-ink-soft mt-1">{t('workspace.aiLanguageHint')}</p>
-            </Field>
-            <Field label={t('workspace.timezoneLabel')}>
-                <select
-                    value={timezone}
-                    onChange={e => setTimezone(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-surface border border-surface-border rounded-lg text-ink focus:ring-2 focus:ring-brand-200 focus:border-brand-400 focus:outline-none"
-                >
-                    {TIMEZONES.map(tz => <option key={tz.value} value={tz.value}>{t(`workspace.timezones.${tz.key}`)}</option>)}
-                </select>
-                <p className="text-[11px] text-ink-soft mt-1">{t('workspace.timezoneHint')}</p>
-            </Field>
-            <div className="flex justify-end pt-2">
-                <button
-                    onClick={save}
-                    disabled={saving || !dirty || !name.trim()}
-                    className="px-4 py-2 bg-brand-500 hover:bg-brand-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg text-sm inline-flex items-center gap-2"
-                >
-                    {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                    {t('actions.saveChanges')}
-                </button>
-            </div>
+        <Card>
+            <CardHeader title={t('workspace.title')} description={t('workspace.subtitle')} />
+            <CardBody className="space-y-4">
+                <Field label={t('workspace.nameLabel')}>
+                    <Input
+                        value={name}
+                        onChange={e => setName(e.target.value)}
+                        autoComplete="organization"
+                        placeholder={t('workspace.namePlaceholder')}
+                    />
+                </Field>
+                <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label={t('workspace.aiLanguageLabel')} hint={t('workspace.aiLanguageHint')}>
+                        <Select value={language} onChange={e => setLanguage(e.target.value)}>
+                            {LANGUAGES.map(value => (
+                                <option key={value} value={value}>{t(`workspace.aiLanguages.${value}`)}</option>
+                            ))}
+                        </Select>
+                    </Field>
+                    <Field label={t('workspace.timezoneLabel')} hint={t('workspace.timezoneHint')}>
+                        <Select value={timezone} onChange={e => setTimezone(e.target.value)}>
+                            {TIMEZONES.map(tz => (
+                                <option key={tz.value} value={tz.value}>{t(`workspace.timezones.${tz.key}`)}</option>
+                            ))}
+                        </Select>
+                    </Field>
+                </div>
+            </CardBody>
+            <CardFooter>
+                {!saving && (empty || !dirty) && (
+                    <p className="text-sm text-ink-soft sm:mr-auto">
+                        {empty ? t('workspace.nameRequired') : t('actions.noChanges')}
+                    </p>
+                )}
+                <Button variant="primary" loading={saving} disabled={!saving && (!dirty || empty)} onClick={save}>
+                    {saving ? t('actions.saving') : t('actions.saveChanges')}
+                </Button>
+            </CardFooter>
         </Card>
     );
 }
@@ -378,92 +407,58 @@ function SecurityTab({ onDeleteWorkspace }: { onDeleteWorkspace: () => void }) {
 
     return (
         <div className="space-y-6">
-            <Card title={t('data.title')} subtitle={t('data.subtitle')}>
-                <div className="grid sm:grid-cols-2 gap-4 text-sm">
-                    <div>
-                        <div className="font-semibold text-ink mb-2">{t('data.weStore')}</div>
-                        <ul className="space-y-1.5 text-ink-soft">
-                            <li>• {t('data.stored.messages')}</li>
-                            <li>• {t('data.stored.contacts')}</li>
-                            <li>• {t('data.stored.replies')}</li>
-                            <li>• {t('data.stored.documents')}</li>
-                        </ul>
+            <Card>
+                <CardHeader title={t('data.title')} description={t('data.subtitle')} />
+                <CardBody className="space-y-5">
+                    <div className="grid gap-5 sm:grid-cols-2 sm:gap-6">
+                        <div>
+                            <h3 className="text-sm font-semibold text-ink">{t('data.weStore')}</h3>
+                            <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm text-ink-muted">
+                                <li>{t('data.stored.messages')}</li>
+                                <li>{t('data.stored.contacts')}</li>
+                                <li>{t('data.stored.replies')}</li>
+                                <li>{t('data.stored.documents')}</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <h3 className="text-sm font-semibold text-ink">{t('data.weDontStore')}</h3>
+                            <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm text-ink-muted">
+                                <li>{t('data.notStored.otherNumbers')}</li>
+                                <li>{t('data.notStored.groups')}</li>
+                                <li>{t('data.notStored.credentials')}</li>
+                            </ul>
+                        </div>
                     </div>
-                    <div>
-                        <div className="font-semibold text-ink mb-2">{t('data.weDontStore')}</div>
-                        <ul className="space-y-1.5 text-ink-soft">
-                            <li>• {t('data.notStored.personalChats')}</li>
-                            <li>• {t('data.notStored.profilePhotos')}</li>
-                            <li>• {t('data.notStored.oldHistory')}</li>
-                            <li>• {t('data.notStored.credentials')}</li>
-                        </ul>
-                    </div>
-                </div>
-                <p className="text-xs text-ink-soft mt-4 pt-4 border-t border-surface-border">
-                    {t('data.isolation')}
-                </p>
+                    <Notice tone="neutral">{t('data.isolation')}</Notice>
+                </CardBody>
             </Card>
 
-            <Card title={t('reset.title')} subtitle={t('reset.subtitle')}>
-                <div className="flex items-center justify-between">
-                    <div className="text-sm text-ink-soft">
-                        {t('reset.description')}
-                    </div>
-                    <button
-                        onClick={wipe}
-                        disabled={wiping}
-                        className="ml-4 shrink-0 px-4 py-2 bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 font-semibold rounded-lg text-sm inline-flex items-center gap-2 disabled:opacity-50"
-                    >
-                        {wiping ? <Loader2 className="w-4 h-4 animate-spin" /> : <PowerOff className="w-4 h-4" />}
-                        {t('reset.deleteAll')}
-                    </button>
-                </div>
+            <Card className="overflow-hidden">
+                <CardHeader title={t('danger.title')} />
+                <CardBody>
+                    <Notice tone="danger">{t('danger.notice')}</Notice>
+                </CardBody>
+                <ul className="divide-y border-t">
+                    <SettingRow
+                        title={t('reset.title')}
+                        description={t('reset.description')}
+                        action={
+                            <Button loading={wiping} onClick={wipe}>
+                                {wiping ? t('reset.deleting') : t('reset.deleteAll')}
+                            </Button>
+                        }
+                    />
+                    <SettingRow
+                        title={t('danger.workspaceTitle')}
+                        description={t('danger.description')}
+                        action={
+                            <Button loading={deleting} onClick={remove}>
+                                {deleting ? t('danger.deleting') : t('danger.deleteWorkspace')}
+                            </Button>
+                        }
+                    />
+                </ul>
             </Card>
-
-            <div className="bg-red-50 border-2 border-red-200 rounded-2xl p-6">
-                <div className="flex items-start gap-3 mb-4">
-                    <ShieldAlert className="w-5 h-5 text-red-600 mt-0.5 shrink-0" />
-                    <div>
-                        <div className="font-bold text-red-900">{t('danger.title')}</div>
-                        <p className="text-sm text-red-800 mt-0.5">
-                            {t('danger.description')}
-                        </p>
-                    </div>
-                </div>
-                <div className="flex justify-end">
-                    <button
-                        onClick={remove}
-                        disabled={deleting}
-                        className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-semibold rounded-lg text-sm inline-flex items-center gap-2"
-                    >
-                        {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                        {t('danger.deleteWorkspace')}
-                    </button>
-                </div>
-            </div>
-        </div>
-    );
-}
-
-// ─── UI primitives ──────────────────────────────────────────────────────────
-
-function Card({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
-    return (
-        <div className="bg-surface border border-surface-border rounded-2xl shadow-sm p-6">
-            <div className="mb-4">
-                <h2 className="text-lg font-bold text-ink tracking-tight">{title}</h2>
-                {subtitle && <p className="text-xs text-ink-soft mt-0.5">{subtitle}</p>}
-            </div>
-            <div className="space-y-4">{children}</div>
-        </div>
-    );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-    return (
-        <div>
-            <label className="block text-sm font-medium text-ink-muted mb-1.5">{label}</label>
-            {children}
         </div>
     );
 }

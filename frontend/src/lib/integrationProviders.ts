@@ -5,8 +5,8 @@
 // the JSON-schema parameters the LLM must extract.
 //
 // Two layers of templating are used:
-//   • {{cred.NAME}}   — substituted at save time from credentialFields below.
-//   • {{NAME}}        — left intact for the backend to fill at runtime from
+//   - {{cred.NAME}}   — substituted at save time from credentialFields below.
+//   - {{NAME}}        — left intact for the backend to fill at runtime from
 //                       the LLM-generated arguments (executeHTTPTool).
 
 export type ParamType = 'string' | 'number' | 'boolean';
@@ -63,8 +63,6 @@ export interface ProviderAction {
 export interface ProviderDef {
     id: string;
     name: string;
-    color: string; // tailwind text color class, e.g. "text-red-600"
-    bgColor: string; // tailwind bg class, e.g. "bg-red-50"
     description: string;
     docsUrl?: string;
     credentialFields: CredentialField[];
@@ -99,8 +97,6 @@ export const PROVIDERS: ProviderDef[] = [
     {
         id: 'GMAIL',
         name: 'Gmail',
-        color: 'text-red-600',
-        bgColor: 'bg-red-50',
         description: 'Send and read email through the workspace Google account.',
         docsUrl: 'https://developers.google.com/gmail/api/reference/rest',
         oauthProvider: 'google',
@@ -155,8 +151,6 @@ export const PROVIDERS: ProviderDef[] = [
     {
         id: 'GOOGLE_SHEETS',
         name: 'Google Sheets',
-        color: 'text-emerald-600',
-        bgColor: 'bg-emerald-50',
         description: 'Read, append, and update rows in spreadsheets.',
         docsUrl: 'https://developers.google.com/sheets/api/reference/rest',
         oauthProvider: 'google',
@@ -206,8 +200,6 @@ export const PROVIDERS: ProviderDef[] = [
     {
         id: 'GOOGLE_DOCS',
         name: 'Google Docs',
-        color: 'text-blue-600',
-        bgColor: 'bg-blue-50',
         description: 'Read documents, create new ones, insert text.',
         docsUrl: 'https://developers.google.com/docs/api/reference/rest',
         oauthProvider: 'google',

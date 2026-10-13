@@ -6,10 +6,20 @@ export const billing: Messages<typeof en> = {
     page: {
         subtitle: 'Paket Anda saat ini, batas pemakaian, dan pilihan untuk meningkatkan paket.',
         loading: 'Memuat paket…',
+        loadError: 'Paket Anda dan daftar paket belum bisa dimuat.',
     },
     current: {
         plan: 'Paket saat ini',
+        planLabel: 'Paket',
+        priceLabel: 'Biaya',
+        endLabel: 'Berlaku hingga',
         activeUntil: 'Berlaku hingga {date}',
+        // Notice in the current-plan card while the status is past_due. The
+        // backend then serves Starter ({plan}), and nothing is owed.
+        pastDue: {
+            title: 'Pembayaran terakhir tidak berhasil',
+            body: 'Anda tetap di paket {plan} dan tidak punya tagihan. Untuk meningkatkan paket, pilih paket di bawah lalu bayar lagi.',
+        },
         status: {
             pastDue: 'Pembayaran terakhir gagal',
             cancelled: 'Dibatalkan',
@@ -17,8 +27,8 @@ export const billing: Messages<typeof en> = {
         },
     },
     plans: {
+        heading: 'Bandingkan paket',
         free: 'Gratis',
-        mostPopular: 'Paling populer',
         starter: { tagline: 'Coba Relay dengan WhatsApp pribadi Anda.' },
         pro: { tagline: 'Untuk usaha kecil yang memakai 1–3 nomor WhatsApp.' },
         business: { tagline: 'Untuk tim dan usaha dengan banyak cabang.' },
@@ -33,11 +43,17 @@ export const billing: Messages<typeof en> = {
         customTools: 'Integrasi kustom',
         googleIntegrations: 'Integrasi Google Workspace',
         routing: 'Pembagian ke agen',
-        comingSoon: 'segera hadir',
+        notIncluded: 'tidak termasuk',
+        comingSoon: {
+            both: 'Segera hadir: integrasi kustom dan Google Workspace',
+            customTools: 'Segera hadir: integrasi kustom',
+            google: 'Segera hadir: integrasi Google Workspace',
+        },
     },
     actions: {
         downgrade: 'Turunkan paket',
-        downgradeLater: 'Penurunan paket belum tersedia',
+        downgradeLater: 'Pindah ke paket yang lebih rendah belum tersedia.',
+        currentNote: 'Ini paket Anda saat ini.',
         redirecting: 'Mengalihkan…',
         upgradeTo: 'Tingkatkan ke {plan}',
     },
@@ -56,8 +72,11 @@ export const billing: Messages<typeof en> = {
     success: {
         title: 'Pembayaran berhasil',
         confirming: 'Mengonfirmasi pembayaran…',
-        unlocked: 'Anda sekarang memakai paket <b>{plan}</b>. Semua fitur paket ini sudah bisa digunakan.',
+        unlocked: 'Paket <b>{plan}</b> Anda sudah aktif.',
         waiting: 'Menunggu konfirmasi pembayaran dari iPaymu. Biasanya hanya perlu beberapa detik.',
+        checking: 'Memeriksa status pembayaran…',
+        slow: 'iPaymu belum mengonfirmasi pembayaran. Jika Anda sudah membayar, periksa lagi sebentar lagi.',
+        checkAgain: 'Periksa lagi',
         goToInbox: 'Buka Kotak Masuk',
     },
     failed: {
@@ -65,5 +84,8 @@ export const billing: Messages<typeof en> = {
         body: 'Pembayaran dibatalkan atau tidak berhasil. Anda tidak dikenai biaya apa pun.',
         tryAgain: 'Coba lagi',
         backToInbox: 'Kembali ke Kotak Masuk',
+    },
+    result: {
+        homeLink: 'Beranda Relay',
     },
 };

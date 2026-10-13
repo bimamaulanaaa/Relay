@@ -4,14 +4,16 @@
 // the ?checkout=<plan> deep link the public pricing section sends visitors
 // through (via /login?next=…) so they land straight in payment.
 
-import { useEffect, useRef, useState } from 'react';
-import { CreditCard, Check, ExternalLink, Loader2 } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import Link from 'next/link';
+import { Check, Clock, ExternalLink, Minus } from 'lucide-react';
 import api from '@/lib/api';
 import { INTEGRATIONS_ENABLED } from '@/lib/features';
 import { toast } from '@/lib/toast';
 import { useI18n, useT } from '@/lib/i18n/client';
 import { translate } from '@/lib/i18n/translate';
 import type { TKey } from '@/lib/i18n/types';
+import { Badge, Button, Card, CardBody, CardFooter, CardHeader, Notice, Spinner, buttonClasses, type Tone } from '@/components/ui';
 
 type Plan = {
     id: 'starter' | 'pro' | 'business';
@@ -51,6 +53,12 @@ const STATUS_KEY: Record<string, TKey<'billing'>> = {
     cancelled: 'current.status.cancelled',
 };
 
+// A failed last payment is worth a look; cancelled or unknown is just a fact.
+const STATUS_TONE: Record<string, Tone> = {
+    active: 'success',
+    past_due: 'warning',
+};
+
 const CHECKOUT_ERROR_KEY: Record<string, TKey<'billing'>> = {
     billing_unconfigured: 'checkoutErrors.unconfigured',
     // 502 from our API: iPaymu rejected the request (bad creds,
@@ -63,6 +71,7 @@ export default function BillingPanel({ autoCheckout }: { autoCheckout?: string |
     const t = useT('billing');
     const tc = useT('common');
     const { formatDate, formatNumber, formatCurrency } = useI18n();
+    const plansHeadingId = useId();
     const [plans, setPlans] = useState<Plan[]>([]);
     const [sub, setSub] = useState<Sub | null>(null);
     const [loading, setLoading] = useState(true);
@@ -123,10 +132,26 @@ export default function BillingPanel({ autoCheckout }: { autoCheckout?: string |
     };
 
     if (loading) {
-        return <div className="text-ink-soft flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> {t('page.loading')}</div>;
+        return <Spinner label={t('page.loading')} />;
+    }
+
+    // Both requests failed together (the toast already said so); without data
+    // there is nothing to compare, so say it in place and offer a reload.
+    if (!sub && plans.length === 0) {
+        return (
+            <Notice
+                tone="danger"
+                action={<Button size="sm" onClick={() => window.location.reload()}>{tc('actions.retry')}</Button>}
+            >
+                {t('page.loadError')}
+            </Notice>
+        );
     }
 
     const currentPlanId = sub?.plan.id || 'starter';
+    const currentPrice = plans.find(p => p.id === currentPlanId)?.price_idr ?? 0;
+    // One primary per screen: the first paid plan above the one the tenant is on.
+    const nextPlanId = plans.find(p => p.price_idr > currentPrice && p.id !== currentPlanId)?.id;
 
     const formatPrice = (n: number) => (n === 0 ? t('plans.free') : formatCurrency(n));
     // Unlimited (-1) gets its own sentence: Indonesian puts "tanpa batas" after
@@ -134,105 +159,157 @@ export default function BillingPanel({ autoCheckout }: { autoCheckout?: string |
     const formatLimit = (n: number, key: TKey<'billing'>, unlimitedKey: TKey<'billing'>) =>
         n < 0 ? t(unlimitedKey) : t(key, { count: n, shown: formatNumber(n) });
 
+    // While integrations are switched off the plan flags are aspirational: they
+    // go on one muted "coming soon" line instead of the feature list.
+    const comingSoonKey = (p: Plan): TKey<'billing'> | null => {
+        if (INTEGRATIONS_ENABLED) return null;
+        if (p.http_tools && p.google_integrations) return 'features.comingSoon.both';
+        if (p.http_tools) return 'features.comingSoon.customTools';
+        if (p.google_integrations) return 'features.comingSoon.google';
+        return null;
+    };
+
     return (
         <div className="space-y-6">
-            {/* Current subscription banner */}
             {sub && (
-                <div className="bg-surface border border-surface-border rounded-2xl shadow-sm p-6 flex items-center justify-between">
-                    <div>
-                        <div className="text-xs font-bold text-ink-soft uppercase tracking-widest">{t('current.plan')}</div>
-                        <div className="text-2xl font-bold text-ink mt-1">{sub.plan.name}</div>
-                        {sub.status !== 'active' && (
-                            <div className="text-xs text-amber-600 font-semibold mt-1">
-                                {t(STATUS_KEY[sub.status] ?? 'current.status.inactive')}
-                            </div>
+                <Card>
+                    <CardHeader title={t('current.plan')} />
+                    <CardBody className="space-y-4">
+                        {/* A failed payment never creates a debt (plans are one-off 30-day
+                            periods), so the notice says where that leaves the owner and
+                            what to do: pay again from a plan below, or ask us. */}
+                        {sub.status === 'past_due' && (
+                            <Notice
+                                tone="warning"
+                                title={t('current.pastDue.title')}
+                                action={
+                                    <Link href="/contact" className={buttonClasses({ size: 'sm' })}>
+                                        {tc('links.contact')}
+                                    </Link>
+                                }
+                            >
+                                {t('current.pastDue.body', { plan: sub.plan.name })}
+                            </Notice>
                         )}
-                        {sub.current_period_end && sub.plan.id !== 'starter' && (
-                            <div className="text-xs text-ink-soft mt-1">
-                                {t('current.activeUntil', { date: formatDate(sub.current_period_end) })}
+                        <dl className="grid gap-4 sm:grid-cols-3">
+                            <div>
+                                <dt className="text-xs text-ink-soft">{t('current.planLabel')}</dt>
+                                <dd className="mt-1 flex flex-wrap items-center gap-2">
+                                    <span className="text-base font-semibold text-ink">{sub.plan.name}</span>
+                                    <Badge tone={STATUS_TONE[sub.status] ?? 'neutral'}>
+                                        {sub.status === 'active'
+                                            ? tc('status.active')
+                                            : t(STATUS_KEY[sub.status] ?? 'current.status.inactive')}
+                                    </Badge>
+                                </dd>
                             </div>
-                        )}
-                    </div>
-                    <CreditCard className="w-8 h-8 text-brand-500" />
-                </div>
+                            <div>
+                                <dt className="text-xs text-ink-soft">{t('current.priceLabel')}</dt>
+                                <dd className="mt-1 flex items-baseline gap-1 text-base text-ink tabular-nums">
+                                    <span>{formatPrice(sub.plan.price_idr)}</span>
+                                    {sub.plan.price_idr > 0 && <span className="text-sm text-ink-soft">{tc('units.perMonth')}</span>}
+                                </dd>
+                            </div>
+                            {sub.current_period_end && sub.plan.id !== 'starter' && (
+                                <div>
+                                    <dt className="text-xs text-ink-soft">{t('current.endLabel')}</dt>
+                                    <dd className="mt-1 text-base text-ink tabular-nums">{formatDate(sub.current_period_end)}</dd>
+                                </div>
+                            )}
+                        </dl>
+                    </CardBody>
+                </Card>
             )}
 
-            {/* Plan cards */}
-            <div className="grid gap-4 md:grid-cols-3">
-                {plans.map(p => {
-                    const isCurrent = p.id === currentPlanId;
-                    return (
-                        <div
-                            key={p.id}
-                            className={
-                                'relative bg-surface border-2 rounded-2xl p-6 flex flex-col transition-all ' +
-                                (p.featured
-                                    ? 'border-brand-500 shadow-lg shadow-brand-500/10'
-                                    : 'border-surface-border')
-                            }
-                        >
-                            {p.featured && (
-                                <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 bg-brand-500 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-widest">
-                                    {t('plans.mostPopular')}
-                                </span>
-                            )}
-                            <div className="mb-4">
-                                <h3 className="text-lg font-bold text-ink">{p.name}</h3>
-                                <p className="text-xs text-ink-soft mt-1 leading-relaxed">{TAGLINE_KEY[p.id] ? t(TAGLINE_KEY[p.id]) : p.tagline}</p>
-                            </div>
-                            <div className="mb-5">
-                                <div className="text-3xl font-bold text-ink tracking-tight">{formatPrice(p.price_idr)}</div>
-                                {p.price_idr > 0 && <div className="text-xs text-ink-soft">{tc('units.perMonth')}</div>}
-                            </div>
-                            <ul className="space-y-2 text-xs text-ink flex-1 mb-5">
-                                <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0" /> {formatLimit(p.max_wa_numbers, 'features.waNumbers', 'features.waNumbersUnlimited')}</li>
-                                <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0" /> {formatLimit(p.max_agents, 'features.agents', 'features.agentsUnlimited')}</li>
-                                <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0" /> {formatLimit(p.max_conversations_monthly, 'features.conversations', 'features.conversationsUnlimited')}</li>
-                                {/* While integrations are switched off the plan flags are aspirational: show
-                                    them as coming soon rather than a green check on the page people pay from. */}
-                                <li className="flex items-start gap-2"><Check className={'w-3.5 h-3.5 mt-0.5 shrink-0 ' + (INTEGRATIONS_ENABLED && p.http_tools ? 'text-emerald-500' : 'text-ink-faint')} /> {t('features.customTools')}{!INTEGRATIONS_ENABLED && p.http_tools && <span className="text-ink-soft"> · {t('features.comingSoon')}</span>}</li>
-                                <li className="flex items-start gap-2"><Check className={'w-3.5 h-3.5 mt-0.5 shrink-0 ' + (INTEGRATIONS_ENABLED && p.google_integrations ? 'text-emerald-500' : 'text-ink-faint')} /> {t('features.googleIntegrations')}{!INTEGRATIONS_ENABLED && p.google_integrations && <span className="text-ink-soft"> · {t('features.comingSoon')}</span>}</li>
-                                <li className="flex items-start gap-2"><Check className={'w-3.5 h-3.5 mt-0.5 shrink-0 ' + (p.orchestration ? 'text-emerald-500' : 'text-ink-faint')} /> {t('features.routing')}</li>
-                            </ul>
-                            {isCurrent ? (
-                                <button
-                                    disabled
-                                    className="w-full py-2.5 px-4 bg-surface-muted border border-surface-border text-ink-soft font-semibold rounded-lg text-sm cursor-not-allowed"
-                                >
-                                    {t('current.plan')}
-                                </button>
-                            ) : p.price_idr === 0 ? (
-                                <button
-                                    disabled
-                                    className="w-full py-2.5 px-4 bg-surface-muted border border-surface-border text-ink-soft font-semibold rounded-lg text-sm cursor-not-allowed"
-                                    title={t('actions.downgradeLater')}
-                                >
-                                    {t('actions.downgrade')}
-                                </button>
-                            ) : (
-                                <button
-                                    onClick={() => checkout(p.id)}
-                                    disabled={checkingOut !== null}
-                                    className={
-                                        'w-full py-2.5 px-4 font-semibold rounded-lg text-sm inline-flex items-center justify-center gap-2 transition-colors ' +
-                                        (p.featured
-                                            ? 'bg-brand-500 hover:bg-brand-600 text-white'
-                                            : 'bg-surface border border-surface-border hover:bg-surface-muted text-ink')
-                                    }
-                                >
-                                    {checkingOut === p.id
-                                        ? <><Loader2 className="w-4 h-4 animate-spin" /> {t('actions.redirecting')}</>
-                                        : <>{t('actions.upgradeTo', { plan: p.name })} <ExternalLink className="w-3.5 h-3.5" /></>}
-                                </button>
-                            )}
-                        </div>
-                    );
-                })}
-            </div>
-
-            <p className="text-xs text-ink-soft text-center pt-2">
-                {t('footer.processedBy')}
-            </p>
+            <section aria-labelledby={plansHeadingId}>
+                <h2 id={plansHeadingId} className="text-base font-semibold text-ink">{t('plans.heading')}</h2>
+                <ul className="mt-3 grid gap-4 lg:grid-cols-3">
+                    {plans.map(p => {
+                        const isCurrent = p.id === currentPlanId;
+                        const soon = comingSoonKey(p);
+                        // Shown in the list only when integrations are live; otherwise on the "coming soon" line.
+                        const integrationRows: { key: TKey<'billing'>; on: boolean }[] = INTEGRATIONS_ENABLED
+                            ? [
+                                { key: 'features.customTools', on: p.http_tools },
+                                { key: 'features.googleIntegrations', on: p.google_integrations },
+                            ]
+                            : [];
+                        return (
+                            <li key={p.id} className="flex">
+                                <Card className="flex w-full flex-col">
+                                    <CardBody className="flex flex-1 flex-col">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <h3 className="text-lg font-semibold text-ink">{p.name}</h3>
+                                            {isCurrent && <Badge tone="primary">{t('current.plan')}</Badge>}
+                                        </div>
+                                        {/* Two lines reserved side by side, so the prices line up across plans. */}
+                                        <p className="mt-1 text-sm text-ink-soft lg:min-h-10">
+                                            {TAGLINE_KEY[p.id] ? t(TAGLINE_KEY[p.id]) : p.tagline}
+                                        </p>
+                                        <p className="mt-4 flex items-baseline gap-1">
+                                            <span className="text-2xl font-semibold text-ink tabular-nums">{formatPrice(p.price_idr)}</span>
+                                            {p.price_idr > 0 && <span className="text-sm text-ink-soft">{tc('units.perMonth')}</span>}
+                                        </p>
+                                        <ul className="mt-4 flex-1 space-y-2 border-t pt-4 text-sm">
+                                            <Feature on>{formatLimit(p.max_wa_numbers, 'features.waNumbers', 'features.waNumbersUnlimited')}</Feature>
+                                            <Feature on>{formatLimit(p.max_agents, 'features.agents', 'features.agentsUnlimited')}</Feature>
+                                            <Feature on>{formatLimit(p.max_conversations_monthly, 'features.conversations', 'features.conversationsUnlimited')}</Feature>
+                                            <Feature on={p.orchestration} offLabel={t('features.notIncluded')}>{t('features.routing')}</Feature>
+                                            {integrationRows.map(r => (
+                                                <Feature key={r.key} on={r.on} offLabel={t('features.notIncluded')}>{t(r.key)}</Feature>
+                                            ))}
+                                        </ul>
+                                        {soon && (
+                                            <p className="mt-4 flex items-start gap-2 text-sm text-ink-soft">
+                                                <Clock aria-hidden className="mt-0.5 size-4 shrink-0" />
+                                                <span>{t(soon)}</span>
+                                            </p>
+                                        )}
+                                    </CardBody>
+                                    <CardFooter>
+                                        {isCurrent ? (
+                                            <p className="w-full text-sm text-ink-soft">{t('actions.currentNote')}</p>
+                                        ) : p.price_idr === 0 ? (
+                                            <div className="w-full space-y-2">
+                                                <Button fullWidth disabled>{t('actions.downgrade')}</Button>
+                                                <p className="text-sm text-ink-soft">{t('actions.downgradeLater')}</p>
+                                            </div>
+                                        ) : (
+                                            <Button
+                                                variant={p.id === nextPlanId ? 'primary' : 'secondary'}
+                                                fullWidth
+                                                loading={checkingOut === p.id}
+                                                disabled={checkingOut !== null && checkingOut !== p.id}
+                                                trailingIcon={checkingOut === p.id ? undefined : <ExternalLink />}
+                                                onClick={() => checkout(p.id)}
+                                            >
+                                                {checkingOut === p.id ? t('actions.redirecting') : t('actions.upgradeTo', { plan: p.name })}
+                                            </Button>
+                                        )}
+                                    </CardFooter>
+                                </Card>
+                            </li>
+                        );
+                    })}
+                </ul>
+                <p className="mt-4 text-sm text-ink-soft">{t('footer.processedBy')}</p>
+            </section>
         </div>
+    );
+}
+
+// One row of a plan's feature list. A feature the plan lacks stays in the list
+// (so plans compare line by line) but is muted and named as missing for screen readers.
+function Feature({ on, offLabel, children }: { on: boolean; offLabel?: string; children: ReactNode }) {
+    return (
+        <li className={on ? 'flex items-start gap-2 text-ink' : 'flex items-start gap-2 text-ink-soft'}>
+            {on
+                ? <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-ink-soft" />
+                : <Minus aria-hidden className="mt-0.5 size-4 shrink-0 text-ink-faint" />}
+            <span>
+                {children}
+                {!on && offLabel && <span className="sr-only"> ({offLabel})</span>}
+            </span>
+        </li>
     );
 }

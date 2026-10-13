@@ -18,7 +18,12 @@ export interface TemplateQuestion {
 export interface AgentTemplate {
     id: string;
     name: string;
-    emoji: string;
+    /**
+     * @deprecated Templates no longer carry an emoji (DESIGN.md: no emoji as
+     * icons). Always undefined; kept optional only so callers that still read
+     * it compile until they drop it.
+     */
+    emoji?: string;
     description: string;
     questions: TemplateQuestion[];
     systemPrompt: (answers: Record<string, string>) => string;
@@ -71,7 +76,6 @@ export const AGENT_TEMPLATES: AgentTemplate[] = [
     {
         id: 'support',
         get name() { return tr('templates.support.name'); },
-        emoji: '🎧',
         get description() { return tr('templates.support.description'); },
         questions: [
             question({ key: 'business_name', label: 'templates.support.businessName.label', placeholder: 'templates.support.businessName.placeholder' }),
@@ -94,7 +98,6 @@ ${a.common_questions ? `Common questions to handle:\n${a.common_questions}\n` : 
     {
         id: 'sales',
         get name() { return tr('templates.sales.name'); },
-        emoji: '🛒',
         get description() { return tr('templates.sales.description'); },
         questions: [
             question({ key: 'business_name', label: 'templates.sales.businessName.label', placeholder: 'templates.sales.businessName.placeholder' }),
@@ -118,7 +121,6 @@ If the lead asks for specific pricing, technical details, or anything you don't 
     {
         id: 'receptionist',
         get name() { return tr('templates.receptionist.name'); },
-        emoji: '🛎️',
         get description() { return tr('templates.receptionist.description'); },
         questions: [
             question({ key: 'business_name', label: 'templates.receptionist.businessName.label', placeholder: 'templates.receptionist.businessName.placeholder' }),
@@ -143,7 +145,6 @@ If the visitor asks something detailed (specific prices, medical/legal advice, e
     {
         id: 'custom',
         get name() { return tr('templates.custom.name'); },
-        emoji: '✨',
         get description() { return tr('templates.custom.description'); },
         questions: [
             question({ key: 'name', label: 'templates.custom.agentName.label', placeholder: 'templates.custom.agentName.placeholder' }),

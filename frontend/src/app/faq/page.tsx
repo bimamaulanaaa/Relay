@@ -1,11 +1,11 @@
 import type { Metadata } from 'next';
-import { Fragment, type ReactNode } from 'react';
-import LegalPage from '@/components/LegalPage';
-import { getFormatters, getT } from '@/lib/i18n/server';
+import type { ReactNode } from 'react';
+import LegalPage, { TextLink } from '@/components/LegalPage';
+import { getT } from '@/lib/i18n/server';
 
+// TODO(owner): a monitored domain contact address is pending the owner's
+// decision (DESIGN.md §8.6).
 const CONTACT_EMAIL = 'bimamaulana063@gmail.com';
-// Local midnight, so the date never shows as the day before west of UTC.
-const LAST_UPDATED = new Date(2026, 6, 24);
 
 // Display order of the questions; the text lives under legal.faq.items.<id>.
 const QUESTIONS = [
@@ -15,7 +15,7 @@ const QUESTIONS = [
     'humanTakeover',
     'dataSafety',
     'pricing',
-    'cancel',
+    'renewal',
     'connectWhatsapp',
     'languages',
     'help',
@@ -32,26 +32,30 @@ export async function generateMetadata(): Promise<Metadata> {
 // Every answer gets the same tag set; a message ignores the tags it doesn't use.
 const richValues = {
     email: CONTACT_EMAIL,
-    mail: (chunks: ReactNode) => <a href={`mailto:${CONTACT_EMAIL}`}>{chunks}</a>,
-    terms: (chunks: ReactNode) => <a href="/terms">{chunks}</a>,
-    privacy: (chunks: ReactNode) => <a href="/privacy">{chunks}</a>,
-    refund: (chunks: ReactNode) => <a href="/refund">{chunks}</a>,
+    mail: (chunks: ReactNode) => <TextLink href={`mailto:${CONTACT_EMAIL}`}>{chunks}</TextLink>,
+    terms: (chunks: ReactNode) => <TextLink href="/terms">{chunks}</TextLink>,
+    privacy: (chunks: ReactNode) => <TextLink href="/privacy">{chunks}</TextLink>,
+    refund: (chunks: ReactNode) => <TextLink href="/refund">{chunks}</TextLink>,
+    pricing: (chunks: ReactNode) => <TextLink href="/#pricing">{chunks}</TextLink>,
 };
 
+// Not a versioned legal document, so no "Last updated" line: a question list
+// separated by hairlines, each question an h2 with its answer under it.
 export default async function FAQ() {
     const t = await getT('legal');
-    const { formatDate } = await getFormatters();
 
     return (
-        <LegalPage title={t('faq.title')} lastUpdated={formatDate(LAST_UPDATED)}>
+        <LegalPage title={t('faq.title')} current="faq">
             <p>{t.rich('faq.intro', richValues)}</p>
 
-            {QUESTIONS.map(id => (
-                <Fragment key={id}>
-                    <h2>{t(`faq.items.${id}.question`)}</h2>
-                    <p>{t.rich(`faq.items.${id}.answer`, richValues)}</p>
-                </Fragment>
-            ))}
+            <div className="divide-y">
+                {QUESTIONS.map(id => (
+                    <section key={id} className="py-6 first:pt-0 last:pb-0">
+                        <h2 className="text-lg font-semibold text-ink">{t(`faq.items.${id}.question`)}</h2>
+                        <p className="mt-2">{t.rich(`faq.items.${id}.answer`, richValues)}</p>
+                    </section>
+                ))}
+            </div>
         </LegalPage>
     );
 }

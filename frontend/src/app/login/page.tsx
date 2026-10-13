@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -13,8 +13,11 @@ import { auth } from '@/lib/firebase';
 import ThemeToggle from '@/components/ThemeToggle';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
+import { Logo } from '@/components/Logo';
+import { Button, Card, CardBody, CardFooter, Field, Input, Notice, linkClasses } from '@/components/ui';
 import { safeNext, withNext } from '@/lib/nextPath';
 import { useT } from '@/lib/i18n/client';
+import { cn } from '@/lib/utils';
 import type { TKey } from '@/lib/i18n/types';
 
 // useSearchParams() forces this page out of static generation into
@@ -41,8 +44,15 @@ function LoginBody() {
     // Info notices are always our own copy, so keep the key and translate at
     // render; the ?verified=1 notice then follows a language switch.
     const [info, setInfo] = useState<TKey<'auth'> | ''>('');
-    const [loading, setLoading] = useState(false);
+    // Which Firebase call is in flight. Any of them blocks the others (as one
+    // `loading` flag did); only the button that started it shows progress, so
+    // "Sedang masuk…" never appears while a reset or verification email is sent.
+    const [busy, setBusy] = useState<'signIn' | 'resend' | 'forgot' | null>(null);
     const [needsVerify, setNeedsVerify] = useState(false);
+    // "Forgot password" with an empty email is a problem with that one field,
+    // so it is shown under the field rather than in the banner.
+    const [emailError, setEmailError] = useState('');
+    const emailRef = useRef<HTMLInputElement>(null);
 
     // "?verified=1" is set by Firebase's email verification link redirect.
     useEffect(() => {
@@ -55,8 +65,9 @@ function LoginBody() {
         e.preventDefault();
         setError('');
         setInfo('');
+        setEmailError('');
         setNeedsVerify(false);
-        setLoading(true);
+        setBusy('signIn');
 
         try {
             const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
@@ -79,141 +90,213 @@ function LoginBody() {
                 t('login.errors.failed');
             setError(msg);
         } finally {
-            setLoading(false);
+            setBusy(null);
         }
     };
 
     // "Resend" clicks after a failed unverified login — sign in silently just
     // to grab the user object, ship a new verification email, then sign out.
+    // The error stays set while this runs: it keeps the danger Notice, and the
+    // resend Button inside it, mounted, so the button shows "Mengirim ulang…"
+    // and keeps keyboard focus. Only success clears it.
     const handleResend = async () => {
-        setError('');
         setInfo('');
+        setEmailError('');
         if (!email || !password) {
             setError(t('login.errors.resendNeedsCredentials'));
             return;
         }
-        setLoading(true);
+        setBusy('resend');
         try {
             const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
             await sendEmailVerification(cred.user, {
                 url: `${window.location.origin}/login?verified=1`,
             });
             await signOut(auth);
-            setInfo('login.info.verificationSent');
+            setError('');
             setNeedsVerify(false);
+            setInfo('login.info.verificationSent');
         } catch {
             setError(t('login.errors.resendFailed'));
         } finally {
-            setLoading(false);
+            setBusy(null);
         }
     };
 
     const handleForgot = async () => {
         setError('');
         setInfo('');
-        if (!email) {
-            setError(t('login.errors.forgotNeedsEmail'));
+        setEmailError('');
+        // The banner is about to hold a reset message, never the resend button.
+        setNeedsVerify(false);
+        if (!email.trim()) {
+            setEmailError(t('login.errors.forgotNeedsEmail'));
+            emailRef.current?.focus();
             return;
         }
-        setLoading(true);
+        setBusy('forgot');
         try {
             await sendPasswordResetEmail(auth, email.trim());
-            setInfo('login.info.resetSent');
-        } catch {
-            // Firebase deliberately doesn't tell us if the email exists (to
-            // avoid enumeration), so show the same success message either
-            // way for security.
+            // Resolving doesn't prove an email went out: with Firebase's email
+            // enumeration protection on, unknown addresses resolve too. So say
+            // only what we know, in a neutral tone.
             setInfo('login.info.resetMaybeSent');
+        } catch (err: any) {
+            const code: string = err?.code || '';
+            if (code === 'auth/user-not-found') {
+                // Projects without enumeration protection reject unknown
+                // addresses. Answer exactly as above so the page doesn't
+                // reveal who has an account.
+                setInfo('login.info.resetMaybeSent');
+            } else if (code === 'auth/invalid-email' || code === 'auth/missing-email') {
+                setEmailError(t('shared.invalidEmail'));
+                emailRef.current?.focus();
+            } else {
+                // Nothing was sent, so don't suggest it was.
+                setError(
+                    code === 'auth/network-request-failed' ? t('shared.networkError') :
+                    code === 'auth/too-many-requests' ? t('login.errors.tooManyRequests') :
+                    t('login.errors.resetFailed'),
+                );
+            }
         } finally {
-            setLoading(false);
+            setBusy(null);
         }
     };
 
+    // Info notices: confirmations of what Firebase actually did are success;
+    // the enumeration-safe "if that email is registered" line is neutral.
+    const infoTone = info === 'login.info.resetMaybeSent' ? 'neutral' : 'success';
+
     return (
-        <div className="min-h-screen flex items-center justify-center p-4 bg-surface-muted relative">
-            <div className="absolute top-4 right-4 flex items-center gap-2">
-                <LanguageSwitcher />
-                <ThemeToggle />
-            </div>
-            <div className="max-w-md w-full bg-surface rounded-2xl shadow-soft p-8 border border-surface-border">
-                <div className="text-center mb-8">
-                    <div className="w-12 h-12 rounded-xl bg-white mx-auto mb-4 flex items-center justify-center shadow-soft overflow-hidden">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src="/logo.png" alt="Relay" className="w-full h-full object-cover scale-150" />
-                    </div>
-                    <h2 className="text-2xl font-semibold text-ink">{t('login.title')}</h2>
-                    <p className="text-ink-soft mt-1 text-sm">{t('login.subtitle')}</p>
+        <div className="flex min-h-screen flex-col bg-surface-muted">
+            <header className="flex h-14 items-center justify-between gap-3 px-4 sm:px-6">
+                <Link href="/" aria-label={t('shared.homeLink')} className="flex h-11 items-center rounded-badge focus-ring">
+                    <Logo variant="lockup" size={28} decorative />
+                </Link>
+                <div className="flex items-center gap-2">
+                    <LanguageSwitcher />
+                    <ThemeToggle />
                 </div>
+            </header>
 
-                {info && (
-                    <div className="bg-emerald-50 text-emerald-700 p-3 rounded-lg mb-6 text-sm border border-emerald-100 text-center">
-                        {t(info)}
+            <main className="flex flex-1 items-start justify-center px-4 py-8 sm:items-center">
+                <Card className="w-full max-w-md">
+                    {/* CardHeader only renders h2/h3; this page's one h1 uses the same layout. */}
+                    <div className="px-5 pt-5">
+                        <h1 className="text-lg font-semibold text-ink">{t('login.title')}</h1>
+                        <p className="mt-1 text-sm text-ink-soft">{t('login.subtitle')}</p>
                     </div>
-                )}
-                {error && (
-                    <div className="bg-red-50 text-red-600 p-3 rounded-lg mb-6 text-sm border border-red-100 text-center">
-                        {error}
-                        {needsVerify && (
-                            <button
-                                type="button"
-                                onClick={handleResend}
-                                className="block mx-auto mt-2 text-red-700 font-semibold underline hover:no-underline"
-                            >
-                                {t('login.resendVerification')}
-                            </button>
+
+                    <CardBody className="space-y-4">
+                        {info && (
+                            <Notice tone={infoTone} role="status">
+                                {t(info)}
+                            </Notice>
                         )}
-                    </div>
-                )}
+                        {error && (
+                            <Notice
+                                tone="danger"
+                                role="alert"
+                                action={needsVerify && (
+                                    <Button
+                                        size="sm"
+                                        onClick={handleResend}
+                                        loading={busy === 'resend'}
+                                        disabled={busy !== null && busy !== 'resend'}
+                                    >
+                                        {busy === 'resend' ? t('login.resending') : t('login.resendVerification')}
+                                    </Button>
+                                )}
+                            >
+                                {error}
+                            </Notice>
+                        )}
 
-                <form onSubmit={handleSubmit} className="space-y-5">
-                    <div>
-                        <label className="block text-sm font-medium text-ink-muted mb-1.5">{t('shared.emailLabel')}</label>
-                        <input
-                            type="email"
-                            required
-                            className="w-full px-4 py-2.5 bg-surface border border-surface-border rounded-lg focus:ring-2 focus:ring-brand-200 focus:border-brand-400 focus:outline-none text-ink transition-colors"
-                            value={email}
-                            onChange={e => setEmail(e.target.value)}
-                        />
-                    </div>
-                    <div>
-                        <div className="flex items-center justify-between mb-1.5">
-                            <label className="block text-sm font-medium text-ink-muted">{t('shared.passwordLabel')}</label>
-                            <button type="button" onClick={handleForgot} className="text-xs text-brand-600 hover:text-brand-700 hover:underline">
-                                {t('login.forgotPassword')}
-                            </button>
+                        <form onSubmit={handleSubmit} className="space-y-4">
+                            <Field label={t('shared.emailLabel')} required error={emailError || undefined}>
+                                <Input
+                                    ref={emailRef}
+                                    type="email"
+                                    autoComplete="email"
+                                    value={email}
+                                    onChange={e => {
+                                        setEmail(e.target.value);
+                                        if (emailError) setEmailError('');
+                                    }}
+                                />
+                            </Field>
+                            <Field
+                                label={t('shared.passwordLabel')}
+                                required
+                                labelAction={
+                                    <button
+                                        type="button"
+                                        onClick={handleForgot}
+                                        disabled={busy !== null}
+                                        aria-busy={busy === 'forgot' || undefined}
+                                        className={cn(linkClasses, 'text-sm disabled:cursor-not-allowed')}
+                                    >
+                                        {busy === 'forgot' ? t('login.forgotSending') : t('login.forgotPassword')}
+                                    </button>
+                                }
+                            >
+                                <Input
+                                    type="password"
+                                    autoComplete="current-password"
+                                    value={password}
+                                    onChange={e => setPassword(e.target.value)}
+                                />
+                            </Field>
+                            <Button
+                                type="submit"
+                                variant="primary"
+                                fullWidth
+                                loading={busy === 'signIn'}
+                                disabled={busy !== null && busy !== 'signIn'}
+                            >
+                                {busy === 'signIn' ? t('login.submitting') : t('login.submit')}
+                            </Button>
+                        </form>
+
+                        <div className="flex items-center gap-3">
+                            <span aria-hidden className="flex-1 border-t" />
+                            <span className="text-xs text-ink-soft">{t('shared.or')}</span>
+                            <span aria-hidden className="flex-1 border-t" />
                         </div>
-                        <input
-                            type="password"
-                            required
-                            className="w-full px-4 py-2.5 bg-surface border border-surface-border rounded-lg focus:ring-2 focus:ring-brand-200 focus:border-brand-400 focus:outline-none text-ink transition-colors"
-                            value={password}
-                            onChange={e => setPassword(e.target.value)}
-                        />
-                    </div>
-                    <button
-                        type="submit"
-                        disabled={loading}
-                        className="w-full py-2.5 px-4 bg-brand-500 hover:bg-brand-600 text-white font-semibold rounded-lg shadow-soft transition-colors disabled:opacity-50"
-                    >
-                        {loading ? t('login.submitting') : t('login.submit')}
-                    </button>
-                </form>
 
-                <div className="my-6 flex items-center gap-3">
-                    <div className="flex-1 h-px bg-surface-border" />
-                    <span className="text-xs text-ink-soft uppercase tracking-wide">{t('shared.or')}</span>
-                    <div className="flex-1 h-px bg-surface-border" />
-                </div>
+                        <GoogleSignInButton redirectTo={next} onError={setError} />
+                    </CardBody>
 
-                <GoogleSignInButton redirectTo={next} onError={setError} />
+                    <CardFooter className="sm:justify-center">
+                        <p className="text-center text-sm text-ink-soft">
+                            {t.rich('login.noAccount', {
+                                link: chunks => (
+                                    <Link href={withNext('/register', searchParams.get('next'))} className={linkClasses}>
+                                        {chunks}
+                                    </Link>
+                                ),
+                            })}
+                        </p>
+                    </CardFooter>
+                </Card>
+            </main>
 
-                <p className="mt-8 text-center text-sm text-ink-soft">
-                    {t.rich('login.noAccount', {
-                        link: chunks => <Link href={withNext('/register', searchParams.get('next'))} className="text-brand-600 hover:text-brand-700 font-medium hover:underline">{chunks}</Link>,
-                    })}
-                </p>
-            </div>
+            <AuthFooter />
         </div>
+    );
+}
+
+// Same footer as the other standalone pages (register, verify email): only
+// links to pages that exist, no invented company details.
+function AuthFooter() {
+    const tc = useT('common');
+    const linkClass = 'rounded-badge py-1 text-ink-soft underline-offset-2 transition-colors hover:text-ink hover:underline focus-ring';
+    return (
+        <footer className="flex flex-wrap justify-center gap-x-4 gap-y-1 px-4 py-5 text-sm">
+            <Link href="/privacy" className={linkClass}>{tc('links.privacy')}</Link>
+            <Link href="/terms" className={linkClass}>{tc('links.terms')}</Link>
+            <Link href="/contact" className={linkClass}>{tc('links.contact')}</Link>
+        </footer>
     );
 }

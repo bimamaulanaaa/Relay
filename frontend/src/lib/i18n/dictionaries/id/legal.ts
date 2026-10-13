@@ -5,8 +5,11 @@ import type { legal as en } from '../en/legal';
 // Legal text is a faithful translation of the English: defined terms
 // ("Layanan", "Ketentuan", "Kebijakan Privasi") stay capitalised as in the
 // source, and no obligation is added, dropped or softened. The FAQ is not a
-// legal document, so its links use the sentence-case page titles instead.
+// legal document, so its links name the pages in lower case, mid-sentence.
 export const legal: Messages<typeof en> = {
+    footer: {
+        label: 'Informasi',
+    },
     privacy: {
         meta: {
             title: 'Kebijakan privasi · Relay',
@@ -14,6 +17,7 @@ export const legal: Messages<typeof en> = {
         },
         title: 'Kebijakan privasi',
         intro: 'Kebijakan Privasi ini menjelaskan cara {company} (“Relay” atau “kami”) mengumpulkan, menggunakan, membagikan, dan melindungi informasi ketika Anda menggunakan aplikasi Relay dan layanan terkait (“Layanan”). Relay adalah CRM WhatsApp yang menggunakan AI untuk membantu bisnis membalas pelanggan mereka.',
+        introWithoutOperator: 'Kebijakan Privasi ini menjelaskan cara Relay (“kami”) mengumpulkan, menggunakan, membagikan, dan melindungi informasi ketika Anda menggunakan aplikasi Relay dan layanan terkait (“Layanan”). Relay adalah CRM WhatsApp yang menggunakan AI untuk membantu bisnis membalas pelanggan mereka.',
         collect: {
             heading: 'Informasi yang kami kumpulkan',
             account: '<strong>Informasi akun.</strong> Nama dan alamat email Anda, yang diberikan melalui Firebase Authentication ketika Anda mendaftar atau masuk dengan Google.',
@@ -73,6 +77,7 @@ export const legal: Messages<typeof en> = {
         },
         title: 'Syarat dan ketentuan',
         intro: 'Syarat dan Ketentuan Layanan ini (“Ketentuan”) mengatur akses dan penggunaan Anda atas aplikasi Relay dan layanan terkait (“Layanan”) yang disediakan oleh {company} (“Relay” atau “kami”). Dengan membuat ruang kerja atau menggunakan Layanan, Anda menyetujui Ketentuan ini.',
+        introWithoutOperator: 'Syarat dan Ketentuan Layanan ini (“Ketentuan”) mengatur akses dan penggunaan Anda atas aplikasi Relay dan layanan terkait (“Layanan”) yang disediakan oleh Relay (“kami”). Dengan membuat ruang kerja atau menggunakan Layanan, Anda menyetujui Ketentuan ini.',
         service: {
             heading: 'Layanan',
             body: 'Relay adalah CRM WhatsApp yang menggunakan AI untuk membantu Anda membalas pelanggan, menghubungkan nomor WhatsApp, menyusun pengetahuan bisnis, dan secara opsional menghubungkan integrasi pihak ketiga. Fitur dan batasan bergantung pada paket langganan Anda.',
@@ -128,6 +133,7 @@ export const legal: Messages<typeof en> = {
         },
         title: 'Kebijakan pengembalian dana',
         intro: 'Kebijakan Pengembalian Dana ini menjelaskan cara kerja penagihan, pembatalan, dan pengembalian dana untuk langganan berbayar Relay, yang dioperasikan oleh {company}. Kebijakan ini harus dibaca bersama dengan <terms>Syarat dan Ketentuan</terms> kami.',
+        introWithoutOperator: 'Kebijakan Pengembalian Dana ini menjelaskan cara kerja penagihan, pembatalan, dan pengembalian dana untuk langganan berbayar Relay. Kebijakan ini harus dibaca bersama dengan <terms>Syarat dan Ketentuan</terms> kami.',
         billing: {
             heading: 'Langganan & penagihan',
             body: 'Relay menyediakan paket Starter gratis dan paket berbayar (Pro dan Business) yang ditagihkan secara berulang melalui penyedia pembayaran kami, iPaymu. Dengan berlangganan paket berbayar, Anda mengizinkan penagihan berulang hingga Anda membatalkannya.',
@@ -178,27 +184,27 @@ export const legal: Messages<typeof en> = {
             },
             officialApi: {
                 question: 'Apakah saya memerlukan WhatsApp Business API resmi?',
-                answer: 'Tidak. Relay menghubungkan nomor WhatsApp biasa Anda melalui gateway multi-perangkat tidak resmi — Anda cukup memindai kode QR. Perlu diketahui bahwa akses tidak resmi dapat menyebabkan nomor Anda dibatasi atau diblokir; Anda menghubungkannya atas risiko Anda sendiri (lihat <terms>Syarat dan ketentuan</terms> kami).',
+                answer: 'Tidak. Relay menautkan nomor WhatsApp biasa Anda sebagai perangkat tertaut, sama seperti WhatsApp Web, melalui koneksi tidak resmi. Anda cukup memindai kode QR. Perlu diketahui bahwa akses tidak resmi dapat menyebabkan nomor Anda dibatasi atau diblokir; Anda menghubungkannya atas risiko Anda sendiri (lihat <terms>syarat dan ketentuan</terms> kami).',
             },
             aiKnowledge: {
                 question: 'Bagaimana AI tahu harus menjawab apa?',
-                answer: 'Anda memberikan pengetahuan bisnis kepada agen Anda — dokumen, daftar harga, FAQ — dan mengatur gaya bicaranya. AI menjawab berdasarkan materi tersebut, bukan mengarang jawaban, sehingga balasan tetap berpegang pada informasi nyata bisnis Anda.',
+                answer: 'Anda memberikan pengetahuan bisnis kepada agen Anda — dokumen, daftar harga, FAQ — dan mengatur gaya bicaranya. AI menjawab berdasarkan materi tersebut, sehingga balasannya bersumber dari informasi nyata bisnis Anda. AI tetap bisa keliru, jadi periksa balasannya sesekali.',
             },
             humanTakeover: {
-                question: 'Bisakah tim saya mengambil alih percakapan?',
-                answer: 'Bisa. AI menangani pesan rutin dan dapat mengalihkan percakapan ke tim Anda kapan saja. Seluruh tim Anda bekerja dari satu Kotak Masuk WhatsApp bersama yang diperbarui secara langsung.',
+                question: 'Bisakah saya mengambil alih percakapan dari AI?',
+                answer: 'Bisa. AI menangani pesan rutin dan berhenti membalas saat pelanggan perlu dilayani orang. Relay mengirim pemberitahuan ke nomor cadangan Anda, lalu Anda membalas dari Kotak Masuk Relay.',
             },
             dataSafety: {
                 question: 'Apakah data saya aman?',
-                answer: 'Kami menggunakan enkripsi saat data dikirimkan, menyimpan token OAuth dalam bentuk terenkripsi, dan hanya membagikan data kepada penyedia layanan yang diperlukan untuk menjalankan Relay. Baca <privacy>Kebijakan privasi</privacy> kami untuk penjelasan lengkapnya, termasuk cara menghapus ruang kerja dan data Anda.',
+                answer: 'Kami mengenkripsi data saat dikirimkan dan hanya membagikannya kepada penyedia layanan yang diperlukan untuk menjalankan Relay. Baca <privacy>kebijakan privasi</privacy> kami untuk penjelasan lengkapnya, termasuk cara menghapus ruang kerja dan data Anda.',
             },
             pricing: {
                 question: 'Berapa biayanya?',
-                answer: 'Tersedia paket Starter gratis (tanpa perlu kartu kredit), serta paket berbayar Pro dan Business dengan batas lebih tinggi dan pembagian percakapan ke beberapa agen. Integrasi alat segera hadir. Anda dapat melihat harga terbaru dan meningkatkan paket di dalam aplikasi.',
+                answer: 'Tersedia paket Starter gratis (tanpa perlu kartu kredit), serta paket berbayar Pro dan Business dengan batas lebih tinggi dan pembagian percakapan ke beberapa agen. Integrasi segera hadir. Harga terbaru tercantum di <pricing>beranda</pricing> kami, dan Anda dapat meningkatkan paket dari dalam aplikasi.',
             },
-            cancel: {
-                question: 'Bisakah saya membatalkan langganan kapan saja?',
-                answer: 'Bisa. Pembatalan menghentikan penagihan berikutnya; paket Anda tetap aktif hingga akhir periode yang sedang berjalan, lalu kembali ke paket Starter. Lihat <refund>Kebijakan pengembalian dana</refund> untuk detailnya.',
+            renewal: {
+                question: 'Apakah paket berbayar diperpanjang otomatis?',
+                answer: 'Tidak. Paket berbayar berlaku 30 hari sejak pembayaran dan tidak diperpanjang otomatis, jadi Anda tidak perlu membatalkan apa pun. Setelah masa berlakunya habis, ruang kerja Anda kembali ke paket Starter. Soal pengembalian dana, lihat <refund>kebijakan pengembalian dana</refund>.',
             },
             connectWhatsapp: {
                 question: 'Bagaimana cara menghubungkan WhatsApp?',
@@ -226,7 +232,7 @@ export const legal: Messages<typeof en> = {
         },
         phone: {
             heading: 'Telepon / WhatsApp',
-            line: '<tel>{phone}</tel> (<chat>chat lewat WhatsApp</chat>)',
+            chat: 'Chat lewat WhatsApp',
         },
         address: {
             heading: 'Alamat usaha',

@@ -1,105 +1,213 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+/* Variants (hover:, focus:, sm:, …) are placed here explicitly, so the plain
+   CSS below (.focus-ring) comes after them in the stylesheet. */
+@tailwind variants;
+
+/*
+ * Relay design tokens: direction "Panel Kerja". Reference: frontend/DESIGN.md.
+ *
+ * Every colour is an "R G B" triplet so Tailwind can add alpha
+ * (bg-primary/10). Light values live on :root and dark values on .dark. The
+ * theme script in layout.tsx sets the .dark class.
+ *
+ * Rule: dark mode re-values the SEMANTIC tokens only. Nothing is inverted.
+ * --brand-50..900 is a raw, mode-independent ramp kept so legacy classes
+ * still compile. 50 is always the lightest step and 900 the darkest, so
+ * `bg-brand-600 text-white` passes contrast in both modes. Legacy TEXT
+ * (text-brand-500..900) and TINT (bg-brand-50..200) classes read the
+ * --legacy-* variables instead, which dark mode re-values, so unmigrated
+ * pages stay readable there (tailwind.config.js). Pages should not use the
+ * ramp; see the migration map in DESIGN.md.
+ *
+ * Contrast for every text/background pair is in DESIGN.md. Edit values here
+ * and in scratchpad contrast.py together.
+ */
 
 @layer base {
     :root {
-        --brand-50:  239 248 255;
-        --brand-100: 219 238 254;
-        --brand-200: 191 226 254;
-        --brand-300: 147 207 253;
-        --brand-400:  96 178 250;
-        --brand-500:  59 148 246;
-        --brand-600:  37 119 235;
-        --brand-700:  29  98 216;
-        --brand-800:  30  81 175;
-        --brand-900:  30  70 138;
+        color-scheme: light;
 
-        --surface:        255 255 255;
-        --surface-muted:  247 249 252;
-        --surface-sunken: 238 242 247;
-        --surface-border: 229 233 240;
+        /* Action colour. Use it only for things that can be clicked or are active. */
+        --primary:        36  69 184;   /* #2445B8  white on it 8.02:1 */
+        --primary-hover:  29  55 148;   /* #1D3794 */
+        --primary-subtle: 238 242 253;  /* #EEF2FD  selected rows, outgoing bubbles */
+        --on-primary:     255 255 255;  /* label on primary / danger-solid */
+        --focus:          47  85 212;   /* #2F55D4  focus ring */
+        --brand:          36  69 184;   /* #2445B8  links and brand-coloured text */
 
-        --ink:        15  23  42;
-        --ink-muted:  71  85 105;
-        --ink-soft:  100 116 139;
-        --ink-faint: 148 163 184;
+        /* Surfaces: warm stone neutrals */
+        --surface:        255 255 255;  /* #FFFFFF  cards, panels, inputs */
+        --surface-muted:  247 246 243;  /* #F7F6F3  page background */
+        --surface-sunken: 239 237 232;  /* #EFEDE8  wells, neutral badge, skeleton */
+        --border:         227 224 217;  /* #E3E0D9  card edges, dividers */
+        --border-strong:  143 138 128;  /* #8F8A80  input/select/checkbox edges (3:1) */
 
-        --scrollbar-thumb: 203 213 225;
-        --scrollbar-thumb-hover: 148 163 184;
+        /* Text */
+        --ink:        28  27  24;       /* #1C1B18  primary text */
+        --ink-muted:  74  71  65;       /* #4A4741  secondary text */
+        --ink-soft:  107 103  95;       /* #6B675F  hints and meta, the lightest colour allowed for text */
+        --ink-faint: 143 138 128;       /* #8F8A80  placeholders and icons only, never text */
+
+        /* Status: text/icon colour + subtle background */
+        --success:         21 128  61;  /* #15803D */
+        --success-subtle: 238 247 240;  /* #EEF7F0 */
+        --warning:        180  83   9;  /* #B45309 */
+        --warning-subtle: 253 245 232;  /* #FDF5E8 */
+        --danger:         185  28  28;  /* #B91C1C */
+        --danger-subtle:  251 237 236;  /* #FBEDEC */
+        --danger-solid:       185  28  28;  /* #B91C1C  danger button */
+        --danger-solid-hover: 153  27  27;  /* #991B1B */
+        --on-danger:          255 255 255;
+
+        /* Raw cobalt ramp: legacy compatibility only, the same in both modes */
+        --brand-50:  238 242 253;  /* #EEF2FD */
+        --brand-100: 221 229 251;  /* #DDE5FB */
+        --brand-200: 191 205 246;  /* #BFCDF6 */
+        --brand-300: 138 165 238;  /* #8AA5EE */
+        --brand-400: 110 139 234;  /* #6E8BEA */
+        --brand-500:  58  91 217;  /* #3A5BD9 */
+        --brand-600:  36  69 184;  /* #2445B8 */
+        --brand-700:  29  55 148;  /* #1D3794 */
+        --brand-800:  26  44 112;  /* #1A2C70 */
+        --brand-900:  30  42  85;  /* #1E2A55 */
+
+        /* Legacy text-brand-500..900 and bg-brand-50..200 (see header). */
+        --legacy-text-brand-500:  58  91 217;
+        --legacy-text-brand-600:  36  69 184;
+        --legacy-text-brand-700:  29  55 148;
+        --legacy-text-brand-800:  26  44 112;
+        --legacy-text-brand-900:  30  42  85;
+        --legacy-bg-brand-50:    238 242 253;
+        --legacy-bg-brand-100:   221 229 251;
+        --legacy-bg-brand-200:   191 205 246;
+
+        /* The only shadow. Overlays only: modal, dropdown, toast. */
+        --shadow-overlay: 0 8px 24px rgb(28 27 24 / 0.12);
+
+        --scrollbar-thumb:       211 207 199;
+        --scrollbar-thumb-hover: 143 138 128;
     }
 
     .dark {
-        --brand-50:   30  44  74;
-        --brand-100:  30  56  98;
-        --brand-200:  30  70 130;
-        --brand-300:  37 100 184;
-        --brand-400:  59 134 230;
-        --brand-500:  96 178 250;
-        --brand-600: 147 207 253;
-        --brand-700: 191 226 254;
-        --brand-800: 219 238 254;
-        --brand-900: 239 248 255;
+        color-scheme: dark;
 
-        --surface:        15  23  42;
-        --surface-muted:  10  15  28;
-        --surface-sunken: 30  41  59;
-        --surface-border: 51  65  85;
+        --primary:        58  91 217;   /* #3A5BD9  white on it 5.71:1 */
+        --primary-hover:  68 103 224;   /* #4467E0 */
+        --primary-subtle: 30  42  85;   /* #1E2A55 */
+        --on-primary:    255 255 255;
+        --focus:         110 139 234;   /* #6E8BEA */
+        --brand:         138 165 238;   /* #8AA5EE */
 
-        --ink:        241 245 249;
-        --ink-muted:  203 213 225;
-        --ink-soft:   148 163 184;
-        --ink-faint:  100 116 139;
+        --surface:        26  25  23;   /* #1A1917 */
+        --surface-muted:  18  17  16;   /* #121110 */
+        --surface-sunken: 36  34  31;   /* #24221F */
+        --border:         52  49  44;   /* #34312C */
+        --border-strong: 125 120 111;   /* #7D786F */
 
-        --scrollbar-thumb:        51  65  85;
-        --scrollbar-thumb-hover:  71  85 105;
+        --ink:        242 240 235;      /* #F2F0EB */
+        --ink-muted:  201 197 188;      /* #C9C5BC */
+        --ink-soft:   163 158 148;      /* #A39E94 */
+        --ink-faint:  125 120 111;      /* #7D786F */
+
+        --success:         74 222 128;  /* #4ADE80 */
+        --success-subtle:  21  40  28;  /* #15281C */
+        --warning:        251 191  36;  /* #FBBF24 */
+        --warning-subtle:  46  36  18;  /* #2E2412 */
+        --danger:         248 113 113;  /* #F87171 */
+        --danger-subtle:   58  29  28;  /* #3A1D1C */
+        --danger-solid:       197  48  48;  /* #C53030  white on it 5.47:1 */
+        --danger-solid-hover: 209  60  60;  /* #D13C3C */
+        --on-danger:          255 255 255;
+
+        /* --brand-50..900: intentionally NOT redefined (no inversion).
+           Legacy text reads as the dark brand (#8AA5EE, 7.28:1 on surface)
+           and legacy tints become dark blue wells (brand text on them
+           >= 4.85:1) instead of near-white patches. */
+        --legacy-text-brand-500: 138 165 238;
+        --legacy-text-brand-600: 138 165 238;
+        --legacy-text-brand-700: 138 165 238;
+        --legacy-text-brand-800: 138 165 238;
+        --legacy-text-brand-900: 138 165 238;
+        --legacy-bg-brand-50:     30  42  85;   /* #1E2A55 = primary-subtle */
+        --legacy-bg-brand-100:    34  48  97;   /* #223061 */
+        --legacy-bg-brand-200:    38  53 104;   /* #263568 */
+
+        --shadow-overlay: 0 8px 24px rgb(0 0 0 / 0.5);
+
+        --scrollbar-thumb:        52  49  44;
+        --scrollbar-thumb-hover: 125 120 111;
     }
 
     body {
         @apply bg-surface-muted text-ink antialiased;
     }
+
+    /* One focus style everywhere, including markup that hasn't been migrated
+       yet. Components may restate it with the `focus-ring` class. */
+    :focus-visible {
+        outline: 2px solid rgb(var(--focus));
+        outline-offset: 2px;
+    }
+
+    ::selection {
+        background: rgb(var(--primary-subtle));
+        color: rgb(var(--ink));
+    }
+
+    ::placeholder {
+        color: rgb(var(--ink-faint));
+        opacity: 1;
+    }
+
+    /* An open Modal (components/ui/Modal renders aria-modal="true") locks
+       page scroll without JS. */
+    html:has([aria-modal="true"]) {
+        overflow: hidden;
+    }
 }
 
+/* Focus outline for custom interactive elements (clickable rows, cards, links
+   styled by hand). Primitives in components/ui already include it.
+   Deliberately plain CSS after the Tailwind layers, not @layer components: a
+   leftover `focus:outline-none` / `outline-none` (a utility, emitted later
+   with the same specificity) would otherwise switch the ring off silently. */
+.focus-ring:focus-visible {
+    outline: 2px solid rgb(var(--focus));
+    outline-offset: 2px;
+}
+/* Inside scroll containers (list rows, tabs) an outer outline is clipped. */
+.focus-ring-inset:focus-visible {
+    outline: 2px solid rgb(var(--focus));
+    outline-offset: -2px;
+}
+
+/* Scrollbars (WebKit/Blink). Applied globally, so no class is needed. */
 ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 8px;
+    height: 8px;
 }
 ::-webkit-scrollbar-track {
     background: transparent;
 }
 ::-webkit-scrollbar-thumb {
     background: rgb(var(--scrollbar-thumb));
-    border-radius: 10px;
+    border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
     background: rgb(var(--scrollbar-thumb-hover));
 }
 
-@keyframes slideInRight {
-    from {
-        transform: translateX(100%);
-        opacity: 0;
-    }
-    to {
-        transform: translateX(0);
-        opacity: 1;
-    }
-}
-
-.animate-slide-in-right {
-    animation: slideInRight 0.2s ease-out;
-}
-
-/* Marketing homepage: staggered page-load reveal. Elements set their own
-   animation-delay inline so the hero unfolds top-to-bottom. */
-@keyframes relayRise {
-    from { opacity: 0; transform: translateY(14px); }
-    to   { opacity: 1; transform: none; }
-}
-.relay-rise {
-    opacity: 0;
-    animation: relayRise 0.7s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
-}
+/* Motion: only colour and opacity change, at 150ms (see tailwind.config.js).
+   Users who ask for reduced motion get none, except the spinner. */
 @media (prefers-reduced-motion: reduce) {
-    .relay-rise { animation: none; opacity: 1; }
+    *,
+    ::before,
+    ::after {
+        transition-duration: 0.01ms !important;
+    }
+    .animate-pulse {
+        animation: none !important;
+    }
 }

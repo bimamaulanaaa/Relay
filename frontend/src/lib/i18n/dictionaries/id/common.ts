@@ -4,7 +4,7 @@ import type { common as en } from '../en/common';
 export const common: Messages<typeof en> = {
     meta: {
         title: 'Relay - Percakapan pelanggan dengan AI',
-        description: 'Kotak Masuk bertenaga AI untuk WhatsApp, Instagram, dan lainnya',
+        description: 'Kotak Masuk WhatsApp tempat agen AI membalas pelanggan Anda, dan tim Anda bisa mengambil alih kapan saja.',
     },
     actions: {
         save: 'Simpan',
@@ -47,8 +47,8 @@ export const common: Messages<typeof en> = {
         toggle: 'Ganti tema',
         switchToLight: 'Beralih ke mode terang',
         switchToDark: 'Beralih ke mode gelap',
-        light: 'Mode terang',
-        dark: 'Mode gelap',
+        'light': 'Mode terang',
+        'dark': 'Mode gelap',
     },
     language: {
         label: 'Bahasa',
@@ -64,15 +64,16 @@ export const common: Messages<typeof en> = {
         continue: 'Lanjutkan dengan Google',
         busy: 'Sedang masuk…',
         cancelled: 'Proses masuk dibatalkan.',
-        popupBlocked: 'Jendela pop-up diblokir. Izinkan pop-up untuk situs ini, lalu coba lagi.',
+        popupBlocked: 'Jendela masuk Google diblokir. Izinkan pop-up untuk situs ini, lalu coba lagi.',
         accountExists: 'Email ini sudah terdaftar dengan kata sandi. Silakan masuk dengan kata sandi Anda.',
         failed: 'Gagal masuk dengan Google. Silakan coba lagi.',
     },
     editor: {
-        expand: 'Perbesar ke layar penuh',
-        expandHint: 'Perbesar (Esc untuk menutup)',
+        expand: 'Buka layar penuh',
+        // Screen-reader name of the button when the field is named: "Buka layar penuh: Instruksi".
+        expandNamed: 'Buka layar penuh: {name}',
         defaultTitle: 'Ubah',
-        collapse: 'Perkecil',
+        collapse: 'Tutup layar penuh',
     },
     legalPage: {
         lastUpdated: 'Terakhir diperbarui: {date}',

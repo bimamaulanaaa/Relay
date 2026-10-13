@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Relay</title>
+  <rect width="512" height="512" rx="112" fill="#2445B8"/>
+  <g fill="#FFFFFF" transform="translate(96 96) scale(5)">
+    <path fill-rule="evenodd" d="M24 4H40A8 8 0 0 1 48 12V24H16V12A8 8 0 0 1 24 4ZM32 8A4 4 0 1 0 32 16A4 4 0 1 0 32 8Z"/>
+    <rect x="8" y="28" width="48" height="12" rx="4"/>
+    <path d="M16 44H48V48A4 4 0 0 1 44 52H20A4 4 0 0 1 16 48Z"/>
+    <path d="M24 52H28V58A2 2 0 0 1 24 58ZM36 52H40V58A2 2 0 0 1 36 58Z"/>
+  </g>
+</svg>

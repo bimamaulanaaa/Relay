@@ -1,11 +1,16 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
-import LegalPage from '@/components/LegalPage';
+import LegalPage, { LegalList, LegalSection, TextLink } from '@/components/LegalPage';
 import { getFormatters, getT } from '@/lib/i18n/server';
 
-// ⚠️ Fill these in before relying on this page publicly. Replace the bracketed
-// placeholders with your real legal entity, jurisdiction, and contact address.
+// TODO(owner): the legal entity, jurisdiction and a monitored domain contact
+// address are pending the owner's decision (DESIGN.md §8.6). Fill them in
+// before relying on this page publicly.
 const COMPANY = 'Relay';
+// While the operator's name is still just the product name, the intro names
+// Relay once (introWithoutOperator) instead of reading "Relay (“Relay,” …)".
+// Putting the real operator in COMPANY switches back to the full intro.
+const PRODUCT = 'Relay';
 const CONTACT_EMAIL = 'bimamaulana063@gmail.com';
 const JURISDICTION = 'Indonesia';
 const REQUEST_WINDOW_DAYS = 14;
@@ -21,48 +26,55 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 const strong = (chunks: ReactNode) => <strong>{chunks}</strong>;
-const termsLink = (chunks: ReactNode) => <a href="/terms">{chunks}</a>;
-const mailLink = (chunks: ReactNode) => <a href={`mailto:${CONTACT_EMAIL}`}>{chunks}</a>;
+const termsLink = (chunks: ReactNode) => <TextLink href="/terms">{chunks}</TextLink>;
+const mailLink = (chunks: ReactNode) => <TextLink href={`mailto:${CONTACT_EMAIL}`}>{chunks}</TextLink>;
 
 export default async function RefundPolicy() {
     const t = await getT('legal');
     const { formatDate } = await getFormatters();
 
     return (
-        <LegalPage title={t('refund.title')} lastUpdated={formatDate(LAST_UPDATED)}>
-            <p>{t.rich('refund.intro', { company: COMPANY, terms: termsLink })}</p>
+        <LegalPage title={t('refund.title')} lastUpdated={formatDate(LAST_UPDATED)} current="refund">
+            <p>{t.rich(COMPANY === PRODUCT ? 'refund.introWithoutOperator' : 'refund.intro', { company: COMPANY, terms: termsLink })}</p>
 
-            <h2>{t('refund.billing.heading')}</h2>
-            <p>{t('refund.billing.body')}</p>
+            <LegalSection title={t('refund.billing.heading')}>
+                <p>{t('refund.billing.body')}</p>
+            </LegalSection>
 
-            <h2>{t('refund.general.heading')}</h2>
-            <ul>
-                <li>{t.rich('refund.general.nonRefundable', { strong })}</li>
-                <li>{t('refund.general.cancel')}</li>
-                <li>{t('refund.general.free')}</li>
-            </ul>
+            <LegalSection title={t('refund.general.heading')}>
+                <LegalList>
+                    <li>{t.rich('refund.general.nonRefundable', { strong })}</li>
+                    <li>{t('refund.general.cancel')}</li>
+                    <li>{t('refund.general.free')}</li>
+                </LegalList>
+            </LegalSection>
 
-            <h2>{t('refund.eligible.heading')}</h2>
-            <p>{t('refund.eligible.intro')}</p>
-            <ul>
-                <li>{t.rich('refund.eligible.duplicate', { strong })}</li>
-                <li>{t.rich('refund.eligible.billingError', { strong })}</li>
-                <li>{t.rich('refund.eligible.serviceFailure', { strong })}</li>
-                <li>{t.rich('refund.eligible.requiredByLaw', { strong })}</li>
-            </ul>
-            <p>{t.rich('refund.eligible.exclusions', { terms: termsLink })}</p>
+            <LegalSection title={t('refund.eligible.heading')}>
+                <p>{t('refund.eligible.intro')}</p>
+                <LegalList>
+                    <li>{t.rich('refund.eligible.duplicate', { strong })}</li>
+                    <li>{t.rich('refund.eligible.billingError', { strong })}</li>
+                    <li>{t.rich('refund.eligible.serviceFailure', { strong })}</li>
+                    <li>{t.rich('refund.eligible.requiredByLaw', { strong })}</li>
+                </LegalList>
+                <p>{t.rich('refund.eligible.exclusions', { terms: termsLink })}</p>
+            </LegalSection>
 
-            <h2>{t('refund.request.heading')}</h2>
-            <p>{t.rich('refund.request.body', { email: CONTACT_EMAIL, days: REQUEST_WINDOW_DAYS, mail: mailLink })}</p>
+            <LegalSection title={t('refund.request.heading')}>
+                <p>{t.rich('refund.request.body', { email: CONTACT_EMAIL, days: REQUEST_WINDOW_DAYS, mail: mailLink })}</p>
+            </LegalSection>
 
-            <h2>{t('refund.processing.heading')}</h2>
-            <p>{t('refund.processing.body')}</p>
+            <LegalSection title={t('refund.processing.heading')}>
+                <p>{t('refund.processing.body')}</p>
+            </LegalSection>
 
-            <h2>{t('refund.changes.heading')}</h2>
-            <p>{t('refund.changes.body')}</p>
+            <LegalSection title={t('refund.changes.heading')}>
+                <p>{t('refund.changes.body')}</p>
+            </LegalSection>
 
-            <h2>{t('refund.contact.heading')}</h2>
-            <p>{t.rich('refund.contact.body', { email: CONTACT_EMAIL, jurisdiction: JURISDICTION, mail: mailLink })}</p>
+            <LegalSection title={t('refund.contact.heading')}>
+                <p>{t.rich('refund.contact.body', { email: CONTACT_EMAIL, jurisdiction: JURISDICTION, mail: mailLink })}</p>
+            </LegalSection>
         </LegalPage>
     );
 }

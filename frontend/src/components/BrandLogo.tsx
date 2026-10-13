@@ -2,16 +2,17 @@
 
 import { Globe } from 'lucide-react';
 
-// Inline SVG brand marks. Vendored locally so we don't depend on an external
-// CDN. Each icon is a simple, recognizable rendering of the brand mark in its
-// canonical colors.
+// Inline SVG marks of other companies' products (Gmail, Google Sheets, Google
+// Docs), vendored so nothing loads from a CDN. They keep their own colours:
+// this is the one place other brands' colours are allowed (DESIGN.md, Icons).
+// Unknown providers get a neutral Globe icon. 16px by default, like every icon.
 
 interface Props {
     providerId: string;
     className?: string;
 }
 
-const Wrapper = ({ children, className = 'w-5 h-5' }: { children: React.ReactNode; className?: string }) => (
+const Wrapper = ({ children, className = 'size-4' }: { children: React.ReactNode; className?: string }) => (
     <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" className={className} aria-hidden>
         {children}
     </svg>
@@ -44,10 +45,10 @@ const ICONS: Record<string, (className?: string) => React.ReactElement> = {
     ),
 };
 
-export default function BrandLogo({ providerId, className = 'w-5 h-5' }: Props) {
+export default function BrandLogo({ providerId, className = 'size-4' }: Props) {
     const render = ICONS[providerId];
     if (!render) {
-        return <Globe className={className} />;
+        return <Globe aria-hidden className={className} />;
     }
     return render(className);
 }

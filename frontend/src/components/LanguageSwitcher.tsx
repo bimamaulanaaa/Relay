@@ -5,11 +5,12 @@ import { Check, Languages } from 'lucide-react';
 import { LOCALES, LOCALE_LABELS, LOCALE_SHORT_LABELS, type Locale } from '@/lib/i18n/config';
 import { useI18n, useT } from '@/lib/i18n/client';
 import { cn } from '@/lib/utils';
+import { SegmentedControl, buttonClasses, focusRingInset } from '@/components/ui';
 
 interface CompactProps {
     variant?: 'compact';
     className?: string;
-    /** Replaces the default trigger look (a bordered icon button like ThemeToggle). */
+    /** Replaces the default trigger look (a secondary Button, like ThemeToggle). The sidebar passes its nav-item classes. */
     triggerClassName?: string;
     /** When set, the trigger shows the full language name with these classes instead of the short code. */
     nameClassName?: string;
@@ -30,8 +31,9 @@ export default function LanguageSwitcher(props: CompactProps | LabelledProps) {
     return props.variant === 'labelled' ? <LabelledSwitcher {...props} /> : <CompactSwitcher {...props} />;
 }
 
-const DEFAULT_TRIGGER =
-    'inline-flex items-center gap-1.5 p-2.5 rounded-xl bg-surface border border-surface-border text-ink-soft hover:text-ink hover:bg-surface-muted transition-colors shadow-soft';
+// Same height and look as ThemeToggle next to it: a secondary Button with the
+// icon and the short code ("ID"/"EN").
+const DEFAULT_TRIGGER = buttonClasses({ variant: 'secondary' });
 
 function CompactSwitcher({ className, triggerClassName, nameClassName, placement = 'bottom-end' }: CompactProps) {
     const { locale: shown, pendingLocale, setLocale } = useI18n();
@@ -104,11 +106,11 @@ function CompactSwitcher({ className, triggerClassName, nameClassName, placement
                 title={t('language.change')}
                 className={triggerClassName ?? DEFAULT_TRIGGER}
             >
-                <Languages className="w-5 h-5 flex-shrink-0" aria-hidden />
+                <Languages aria-hidden />
                 {nameClassName ? (
                     <span className={nameClassName}>{LOCALE_LABELS[locale]}</span>
                 ) : (
-                    <span className="text-xs font-semibold leading-5">{LOCALE_SHORT_LABELS[locale]}</span>
+                    <span>{LOCALE_SHORT_LABELS[locale]}</span>
                 )}
             </button>
 
@@ -119,7 +121,8 @@ function CompactSwitcher({ className, triggerClassName, nameClassName, placement
                     aria-label={t('language.label')}
                     onKeyDown={onMenuKeyDown}
                     className={cn(
-                        'absolute z-50 min-w-[11rem] p-1 bg-surface border border-surface-border rounded-xl shadow-soft',
+                        // w-max: on the 64px sidebar rail the menu is wider than its trigger.
+                        'absolute z-40 w-max min-w-44 rounded-card border bg-surface p-1 shadow-overlay',
                         placement === 'top-start' ? 'bottom-full left-0 mb-2' : 'top-full right-0 mt-2',
                     )}
                 >
@@ -136,14 +139,13 @@ function CompactSwitcher({ className, triggerClassName, nameClassName, placement
                                 lang={l}
                                 onClick={() => choose(l)}
                                 className={cn(
-                                    'w-full flex items-center justify-between gap-3 px-3 py-2 text-sm text-left rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200',
-                                    selected
-                                        ? 'bg-brand-50 text-brand-700 font-semibold'
-                                        : 'text-ink hover:bg-surface-muted focus:bg-surface-muted',
+                                    'flex h-11 w-full items-center justify-between gap-3 whitespace-nowrap rounded-control px-3 text-left text-sm transition-colors sm:h-9',
+                                    selected ? 'bg-primary-subtle font-medium text-brand' : 'text-ink hover:bg-surface-muted',
+                                    focusRingInset,
                                 )}
                             >
                                 {LOCALE_LABELS[l]}
-                                {selected && <Check className="w-4 h-4 flex-shrink-0" aria-hidden />}
+                                {selected && <Check className="size-4 shrink-0" aria-hidden />}
                             </button>
                         );
                     })}
@@ -159,57 +161,20 @@ function LabelledSwitcher({ className, hideLabel = false }: LabelledProps) {
     const locale = pendingLocale ?? shown;
     const t = useT('common');
     const labelId = useId();
-    const radioRefs = useRef<(HTMLButtonElement | null)[]>([]);
-
-    // Radio-group keyboard model: arrows move focus and select in one step.
-    const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
-        let next = -1;
-        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (index + 1) % LOCALES.length;
-        else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (index - 1 + LOCALES.length) % LOCALES.length;
-        else if (e.key === 'Home') next = 0;
-        else if (e.key === 'End') next = LOCALES.length - 1;
-        if (next < 0) return;
-        e.preventDefault();
-        radioRefs.current[next]?.focus();
-        if (LOCALES[next] !== locale) setLocale(LOCALES[next]);
-    };
 
     return (
-        <div className={className}>
-            <p id={labelId} className={hideLabel ? 'sr-only' : 'block text-sm font-medium text-ink-muted mb-1.5'}>
+        // Busy until the new language's strings arrive from the server.
+        <div className={className} aria-busy={pendingLocale !== null}>
+            <p id={labelId} className={hideLabel ? 'sr-only' : 'mb-1.5 block text-sm font-medium text-ink'}>
                 {t('language.label')}
             </p>
-            <div
-                role="radiogroup"
+            <SegmentedControl
                 aria-labelledby={labelId}
-                aria-busy={pendingLocale !== null}
-                className="flex gap-1 bg-surface-muted border border-surface-border rounded-xl p-1 w-fit"
-            >
-                {LOCALES.map((l, i) => {
-                    const selected = l === locale;
-                    return (
-                        <button
-                            key={l}
-                            ref={el => { radioRefs.current[i] = el; }}
-                            type="button"
-                            role="radio"
-                            aria-checked={selected}
-                            tabIndex={selected ? 0 : -1}
-                            lang={l}
-                            onClick={() => { if (!selected) setLocale(l); }}
-                            onKeyDown={e => onKeyDown(e, i)}
-                            className={cn(
-                                'px-4 py-2 text-sm font-semibold rounded-lg transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200',
-                                selected
-                                    ? 'bg-brand-500 text-white shadow-sm'
-                                    : 'text-ink-soft hover:text-ink hover:bg-surface',
-                            )}
-                        >
-                            {LOCALE_LABELS[l]}
-                        </button>
-                    );
-                })}
-            </div>
+                value={locale}
+                onValueChange={next => { if (next !== locale) setLocale(next); }}
+                // Each language name is written in its own language.
+                options={LOCALES.map(l => ({ value: l, label: <span lang={l}>{LOCALE_LABELS[l]}</span> }))}
+            />
         </div>
     );
 }

@@ -1,33 +1,60 @@
 import Link from 'next/link';
+import type { ComponentPropsWithoutRef, ReactNode } from 'react';
 import ThemeToggle from '@/components/ThemeToggle';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
+import { Logo } from '@/components/Logo';
+import { focusRing, linkClasses } from '@/components/ui';
 import { getT } from '@/lib/i18n/server';
+import { cn } from '@/lib/utils';
 
-// Shared chrome for the static legal pages (/privacy, /terms). Keeps the two
-// pages visually identical and matched to the rest of the app's surface/ink/
-// brand tokens. Content is passed as children and styled via the descendant
-// selectors below so each page can author plain <h2>/<p>/<ul> markup.
-// `title` and `lastUpdated` arrive already translated/formatted by the page.
+// Shared chrome for the public info pages (/privacy, /terms, /refund, /faq,
+// /contact): the standalone-page header and footer from DESIGN.md §6 around a
+// single reading column. Pages compose their body from the pieces exported
+// below (LegalSection, LegalList, TextLink), so every page gets the same
+// type scale: h1 28/36, section h2 18/26, body 16/24 in a ~70 character
+// measure. `title` and `lastUpdated` arrive already translated/formatted.
+
+type InfoPage = 'privacy' | 'terms' | 'refund' | 'faq' | 'contact';
+
+// One reading column for the header, title and body, so the logo lines up
+// with the text. 39rem minus the page padding leaves 576px of 16px text:
+// about 70 characters a line (measured in the browser, Indonesian and English).
+const COLUMN = 'mx-auto w-full max-w-[39rem] px-4 sm:px-6';
+
+// Footer entries look like the homepage footer's (quiet ink-soft text, ink on
+// hover) and are 44px tall on phones so each one is a full touch target.
+const FOOTER_ITEM = 'inline-flex min-h-11 items-center rounded-badge sm:min-h-0';
+
+const FOOTER_LINKS = [
+    { page: 'privacy', href: '/privacy' },
+    { page: 'terms', href: '/terms' },
+    { page: 'refund', href: '/refund' },
+    { page: 'faq', href: '/faq' },
+    { page: 'contact', href: '/contact' },
+    { page: 'home', href: '/' },
+] as const;
+
 export default async function LegalPage({
     title,
     lastUpdated,
+    current,
     children,
 }: {
     title: string;
-    lastUpdated: string;
-    children: React.ReactNode;
+    /** Legal documents only. The FAQ and contact page are not versioned documents, so they leave it out. */
+    lastUpdated?: string;
+    /** The page being shown: its footer entry is plain text with aria-current instead of a link to itself. */
+    current: InfoPage;
+    children: ReactNode;
 }) {
     const t = await getT('common');
+    const tl = await getT('legal');
     return (
-        <div className="min-h-screen bg-surface-muted">
-            <header className="border-b border-surface-border bg-surface">
-                <div className="max-w-3xl mx-auto px-6 py-4 flex items-center justify-between">
-                    <Link href="/" className="flex items-center gap-2.5 group">
-                        <span className="w-8 h-8 rounded-lg overflow-hidden bg-surface-muted flex items-center justify-center">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src="/logo.png" alt="Relay" className="w-full h-full object-cover scale-150" />
-                        </span>
-                        <span className="font-bold text-ink tracking-tight group-hover:text-brand-600 transition-colors">Relay</span>
+        <div className="flex min-h-screen flex-col bg-surface">
+            <header className="border-b">
+                <div className={cn(COLUMN, 'flex h-14 items-center justify-between gap-4')}>
+                    <Link href="/" aria-label="Relay" className="flex rounded-badge focus-ring">
+                        <Logo variant="lockup" size={28} decorative />
                     </Link>
                     <div className="flex items-center gap-2">
                         <LanguageSwitcher />
@@ -36,37 +63,59 @@ export default async function LegalPage({
                 </div>
             </header>
 
-            <main className="max-w-3xl mx-auto px-6 py-10">
-                <div className="bg-surface border border-surface-border rounded-2xl shadow-soft p-8 sm:p-10">
-                    <h1 className="text-3xl font-bold text-ink tracking-tight mb-1">{title}</h1>
-                    <p className="text-sm text-ink-faint mb-8">{t('legalPage.lastUpdated', { date: lastUpdated })}</p>
-
-                    <div
-                        className="text-ink-muted leading-relaxed
-                            [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:text-ink [&_h2]:mt-8 [&_h2]:mb-2
-                            [&_p]:mb-3
-                            [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:space-y-1 [&_ul]:mb-3
-                            [&_a]:text-brand-600 [&_a]:underline [&_a:hover]:text-brand-700
-                            [&_strong]:text-ink [&_strong]:font-semibold"
-                    >
+            <main className="flex-1">
+                <article className={cn(COLUMN, 'pb-12 pt-8 sm:pb-16 sm:pt-12')}>
+                    <header className="border-b pb-6">
+                        <h1 className="text-2xl font-semibold text-ink">{title}</h1>
+                        {lastUpdated && (
+                            <p className="mt-2 text-sm text-ink-soft">{t('legalPage.lastUpdated', { date: lastUpdated })}</p>
+                        )}
+                    </header>
+                    <div className="mt-8 space-y-8 text-base text-ink-muted [&_strong]:font-semibold [&_strong]:text-ink">
                         {children}
                     </div>
-                </div>
-
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-sm text-ink-faint">
-                    <Link href="/privacy" className="hover:text-brand-600 transition-colors">{t('links.privacy')}</Link>
-                    <span aria-hidden>·</span>
-                    <Link href="/terms" className="hover:text-brand-600 transition-colors">{t('links.terms')}</Link>
-                    <span aria-hidden>·</span>
-                    <Link href="/refund" className="hover:text-brand-600 transition-colors">{t('links.refund')}</Link>
-                    <span aria-hidden>·</span>
-                    <Link href="/faq" className="hover:text-brand-600 transition-colors">{t('links.faq')}</Link>
-                    <span aria-hidden>·</span>
-                    <Link href="/contact" className="hover:text-brand-600 transition-colors">{t('links.contact')}</Link>
-                    <span aria-hidden>·</span>
-                    <Link href="/" className="hover:text-brand-600 transition-colors">{t('links.home')}</Link>
-                </div>
+                </article>
             </main>
+
+            <footer className="border-t">
+                <nav aria-label={tl('footer.label')} className="mx-auto w-full max-w-3xl px-4 py-3 sm:px-6 sm:py-6">
+                    <ul className="flex flex-wrap justify-center gap-x-4 text-sm sm:gap-y-2">
+                        {FOOTER_LINKS.map(({ page, href }) => (
+                            <li key={page}>
+                                {page === current ? (
+                                    <span aria-current="page" className={cn(FOOTER_ITEM, 'font-medium text-ink')}>
+                                        {t(`links.${page}`)}
+                                    </span>
+                                ) : (
+                                    <Link href={href} className={cn(FOOTER_ITEM, 'text-ink-soft transition-colors hover:text-ink', focusRing)}>
+                                        {t(`links.${page}`)}
+                                    </Link>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                </nav>
+            </footer>
         </div>
     );
+}
+
+/** One section of a page: an h2 and its paragraphs or lists. */
+export function LegalSection({ title, children }: { title: ReactNode; children: ReactNode }) {
+    return (
+        <section>
+            <h2 className="text-lg font-semibold text-ink">{title}</h2>
+            <div className="mt-3 space-y-4">{children}</div>
+        </section>
+    );
+}
+
+/** Bulleted list inside a section. */
+export function LegalList({ children }: { children: ReactNode }) {
+    return <ul className="list-disc space-y-2 pl-5 marker:text-ink-soft">{children}</ul>;
+}
+
+/** A link inside running text: underlined brand text with the focus outline (linkClasses). */
+export function TextLink({ className, ...rest }: ComponentPropsWithoutRef<'a'>) {
+    return <a className={cn(linkClasses, className)} {...rest} />;
 }
