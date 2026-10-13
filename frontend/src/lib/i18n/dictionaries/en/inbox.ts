@@ -34,6 +34,8 @@ export const inbox = {
         today: 'Today',
         yesterday: 'Yesterday',
         mediaAlt: 'Photo in the chat',
+        photoUnavailable: "Photo couldn't be loaded",
+        videoUnavailable: "Video couldn't be loaded",
         typing: '{name} is typing…',
         delivery: {
             sending: 'Sending',

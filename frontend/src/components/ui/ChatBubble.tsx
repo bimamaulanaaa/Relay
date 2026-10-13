@@ -1,5 +1,7 @@
-import type { ReactNode } from 'react';
-import { AlertCircle, Bot, Check, CheckCheck, Clock } from 'lucide-react';
+'use client';
+
+import { isValidElement, useEffect, useRef, useState, type ReactNode } from 'react';
+import { AlertCircle, Bot, Check, CheckCheck, Clock, ImageOff, VideoOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 /**
@@ -39,8 +41,12 @@ export interface ChatBubbleProps {
      * An image or video at the top of the bubble: pass the bare <img>/<video>
      * (no classes needed). It is shown full bubble width, radius 6, at most
      * 320px tall. A video gets a black letterbox. Caption goes in children.
+     * If the file can't be loaded (an expired WhatsApp link, a removed
+     * upload), it is swapped for a small neutral row with `mediaUnavailableLabel`.
      */
     media?: ReactNode;
+    /** Says why there is no picture, e.g. t('chat.photoUnavailable') → "Foto tidak dapat dimuat". */
+    mediaUnavailableLabel?: string;
     /** The message: <FormattedText syntax="whatsapp" text={…} /> for chats, syntax="markdown" for AI-builder replies. Optional when `media` has no caption. */
     children?: ReactNode;
     /**
@@ -65,6 +71,13 @@ function senderText(sender: ChatSender) {
     return sender.label;
 }
 
+// The file behind `media`, so a load failure is remembered for that file
+// only: a bubble that is reused for another message gets a fresh try.
+function mediaSource(media: ReactNode) {
+    if (!isValidElement<{ src?: unknown }>(media)) return '';
+    return typeof media.props.src === 'string' ? media.props.src : '';
+}
+
 /**
  * One chat message. Outgoing: primary-subtle background with ink text.
  * Incoming: surface with a border. Radius 10, no tail, no shadow. Text is
@@ -72,11 +85,28 @@ function senderText(sender: ChatSender) {
  *
  * Spacing: space-y-1 inside a run from one sender, mt-4 between runs.
  */
-export function ChatBubble({ direction, sender, time, delivery, media, children, action, className }: ChatBubbleProps) {
+export function ChatBubble({ direction, sender, time, delivery, media, mediaUnavailableLabel, children, action, className }: ChatBubbleProps) {
     const out = direction === 'out';
     const statusIcon = delivery ? STATUS_ICON[delivery.status] : null;
     const failed = delivery?.status === 'failed';
     const hasText = children !== undefined && children !== null && children !== false && children !== '';
+
+    const mediaRef = useRef<HTMLDivElement>(null);
+    const src = mediaSource(media);
+    const [failedSrc, setFailedSrc] = useState<string | null>(null);
+    const mediaFailed = !!media && failedSrc === src;
+    const UnavailableIcon = isValidElement(media) && media.type === 'video' ? VideoOff : ImageOff;
+
+    // A server-rendered <img> can fail before React hydrates and attaches
+    // onError, so check once after mount as well (as Avatar does).
+    useEffect(() => {
+        const el = mediaRef.current?.querySelector('img, video');
+        const broken = el instanceof HTMLImageElement
+            ? el.complete && el.naturalWidth === 0
+            : el instanceof HTMLVideoElement && el.error !== null;
+        if (broken) setFailedSrc(src);
+    }, [src]);
+
     return (
         <div className={cn('flex flex-col gap-1', out ? 'items-end' : 'items-start', className)}>
             {sender && (
@@ -100,8 +130,24 @@ export function ChatBubble({ direction, sender, time, delivery, media, children,
                 )}
             >
                 {media && (
-                    <div className="overflow-hidden rounded-control [&_img]:block [&_img]:max-h-80 [&_img]:w-full [&_img]:object-cover [&_video]:block [&_video]:max-h-80 [&_video]:w-full [&_video]:bg-black">
-                        {media}
+                    // A broken <img> shows the browser's broken icon and its alt text,
+                    // which reads like a caption. React passes the child's error up to
+                    // this wrapper (the DOM event doesn't bubble) to swap it out, and
+                    // text-transparent keeps alt text off screen until then; screen
+                    // readers still get it.
+                    <div
+                        ref={mediaRef}
+                        onError={(e) => {
+                            if (e.target instanceof HTMLImageElement || e.target instanceof HTMLVideoElement) setFailedSrc(src);
+                        }}
+                        className="overflow-hidden rounded-control [&_img]:block [&_img]:max-h-80 [&_img]:w-full [&_img]:object-cover [&_img]:text-transparent [&_video]:block [&_video]:max-h-80 [&_video]:w-full [&_video]:bg-black"
+                    >
+                        {mediaFailed ? (
+                            <div className="flex items-center gap-2 bg-surface-sunken px-3 py-3 text-sm text-ink-soft">
+                                <UnavailableIcon aria-hidden className="size-4 shrink-0" />
+                                {mediaUnavailableLabel}
+                            </div>
+                        ) : media}
                     </div>
                 )}
                 {hasText && <div className={cn(media && 'px-2 pb-1 pt-1.5')}>{children}</div>}

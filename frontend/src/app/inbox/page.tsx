@@ -292,7 +292,9 @@ export default function Inbox() {
                                 ...updated[idx],
                                 last_message: data.content,
                                 last_message_at: new Date().toISOString(),
-                                unread_count: isRead ? 0 : (updated[idx].unread_count || 0) + 1
+                                // Only customer messages are unread; our own replies
+                                // (now announced too) must not bump the badge.
+                                unread_count: isRead ? 0 : (updated[idx].unread_count || 0) + (data.direction === 'OUTBOUND' ? 0 : 1)
                             };
                             return updated.sort((a, b) => new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime());
                         } else {
@@ -573,14 +575,18 @@ export default function Inbox() {
                 msgType = media.type;
             }
 
-            await api.post(`/conversations/${conv.id}/messages`, {
+            const sendRes = await api.post<{ message_id?: string }>(`/conversations/${conv.id}/messages`, {
                 content: text,
                 msg_type: msgType,
                 media_url: mediaUrl
             });
 
-            // The backend saves this row as SENT once WhatsApp accepted it.
+            // The backend saves this row as SENT once WhatsApp accepted it, and
+            // also announces it over the websocket. Carry the stored row's id so
+            // whichever of the two arrives second is recognised as the same
+            // message instead of drawing a second bubble.
             const newMsg = {
+                id: sendRes.data?.message_id,
                 direction: 'OUTBOUND',
                 content: text,
                 timestamp: new Date().toISOString(),
@@ -592,7 +598,7 @@ export default function Inbox() {
             // Clear only what was sent: if the user kept typing, keep that.
             setReplyText(prev => (prev === text ? '' : prev));
             setPendingMedia(prev => (prev === media ? null : prev));
-            setMessages(prev => [...prev, newMsg]);
+            setMessages(prev => (newMsg.id && prev.some(m => m.id === newMsg.id) ? prev : [...prev, newMsg]));
             setConversations(prev => prev.map(c =>
                 c.id === conv.id ? { ...c, last_message: text || (msgType === 'IMAGE' ? t('list.photo') : t('list.video')), last_message_at: newMsg.timestamp } : c
             ));
@@ -752,6 +758,7 @@ export default function Inbox() {
                         time={showTime ? time : undefined}
                         delivery={delivery && (showTime || delivery === 'failed') ? { status: delivery, label: t(DELIVERY_KEY[delivery]) } : undefined}
                         media={media}
+                        mediaUnavailableLabel={t(msg.msg_type === 'VIDEO' ? 'chat.videoUnavailable' : 'chat.photoUnavailable')}
                     >
                         {msg.content ? <FormattedText syntax="whatsapp" text={msg.content} /> : undefined}
                     </ChatBubble>

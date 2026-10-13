@@ -34,6 +34,8 @@ export const inbox: Messages<typeof en> = {
         today: 'Hari ini',
         yesterday: 'Kemarin',
         mediaAlt: 'Foto dalam percakapan',
+        photoUnavailable: 'Foto tidak dapat dimuat',
+        videoUnavailable: 'Video tidak dapat dimuat',
         typing: '{name} sedang mengetik…',
         delivery: {
             sending: 'Mengirim',
