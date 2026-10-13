@@ -5,6 +5,7 @@ import type { home as en } from '../en/home';
 export const home: Messages<typeof en> = {
     nav: {
         label: 'Menu utama',
+        howItWorks: 'Cara kerja',
         pricing: 'Harga',
         signIn: 'Masuk',
     },
@@ -15,8 +16,22 @@ export const home: Messages<typeof en> = {
         note: 'Gratis untuk 1 nomor dan 100 percakapan per bulan. Tanpa kartu kredit.',
     },
     demo: {
+        inbox: 'Kotak Masuk',
         today: 'Hari ini',
+        yesterday: 'Kemarin',
         team: 'Tim',
+        handledByTeam: 'Ditangani tim',
+        unread: '{count} belum dibaca',
+        composer: 'Tulis balasan…',
+        previews: {
+            siti: 'Ongkir ke Bandung untuk 2 kemeja berapa, Kak?',
+            dewi: 'Baik, Kak. Saya transfer sekarang, ya.',
+            andi: 'Bisa, Kak. Pembayaran lewat transfer bank atau QRIS.',
+            agus: 'Terima kasih, paketnya sudah sampai.',
+            maya: 'Kemeja motif kawung ada ukuran XL?',
+            rizky: 'Alamat tokonya di mana, Kak?',
+            fitri: 'Kalau beli 3 kemeja ada potongan harga?',
+        },
         messages: {
             question: 'Kak, kemeja batik parang ukuran L masih ada? Harganya berapa?',
             answer: 'Masih ada, Kak. Kemeja batik tulis motif parang ukuran L harganya {price}, dan bisa dikirim ke seluruh Indonesia.',
@@ -24,7 +39,7 @@ export const home: Messages<typeof en> = {
             reply: 'Halo Kak Budi, pesanannya sudah dikirim tadi pagi. Nomor resinya kami kirim sebentar lagi, ya.',
         },
         handoff: 'Dialihkan ke tim. Pemberitahuan dikirim ke nomor cadangan.',
-        caption: 'Contoh percakapan di Kotak Masuk Relay. Pelanggan menerima semua balasan dari nomor WhatsApp bisnis Anda sendiri.',
+        caption: 'Contoh tampilan Kotak Masuk Relay; nama dan pesannya hanya ilustrasi. Pelanggan menerima semua balasan dari nomor WhatsApp bisnis Anda sendiri.',
     },
     steps: {
         heading: 'Cara kerja Relay',
@@ -48,24 +63,102 @@ export const home: Messages<typeof en> = {
             },
         },
     },
-    trust: {
-        heading: 'Sebelum Anda menghubungkan nomor',
-        intro: 'Yang perlu Anda ketahui tentang koneksi WhatsApp, data Anda, dan jawaban AI.',
-        whatsapp: {
-            title: 'Relay memakai koneksi WhatsApp tidak resmi',
-            body: 'Relay menautkan nomor Anda seperti WhatsApp Web, bukan lewat WhatsApp Business API resmi. Cara ini bisa melanggar ketentuan WhatsApp, dan WhatsApp bisa membatasi atau memblokir nomor tersebut. Risikonya Anda tanggung sendiri, jadi pertimbangkan dulu sebelum menghubungkan nomor utama bisnis Anda. Rinciannya ada di <terms>Syarat dan ketentuan</terms>.',
+    features: {
+        heading: 'Yang Anda dapatkan di Relay',
+        intro: 'Anda yang menentukan apa yang diketahui AI dan kapan AI mulai membalas, lalu memantau hasilnya.',
+        knowledge: {
+            title: 'Agen AI yang mengenal bisnis Anda',
+            body: 'Tulis instruksi: siapa agen ini, gaya bicaranya, dan hal apa yang harus dialihkan ke tim Anda. Lalu tambahkan katalog, daftar harga, atau aturan toko. AI membacanya setiap kali membalas pelanggan.',
+            points: {
+                files: 'File PDF, Word, PowerPoint, atau teks',
+                website: 'Halaman dari situs web Anda',
+                images: 'Foto produk yang bisa dikirim agen ke pelanggan',
+            },
+            mock: {
+                description: 'Menjawab pertanyaan soal stok, ongkir, dan pembayaran',
+                instructionsLabel: 'Instruksi',
+                instructions: 'Anda adalah admin WhatsApp Toko Sinar Jaya. Jawab dengan sopan dan singkat. Alihkan ke tim kalau pelanggan menanyakan pesanan yang sudah dibuat atau minta dilayani orang.',
+                documentsLabel: 'Dokumen',
+                documentsHelp: 'AI menjawab berdasarkan isi dokumen ini.',
+                docs: {
+                    catalogue: 'Katalog batik 2026',
+                    prices: 'Daftar harga dan ongkir',
+                    faq: 'Halaman FAQ toko',
+                },
+                types: {
+                    pdf: 'PDF',
+                    word: 'Word',
+                    web: 'Halaman web',
+                },
+                ready: 'Siap',
+            },
+            caption: 'Contoh instruksi dan dokumen sebuah agen.',
         },
-        data: {
-            title: 'Data Anda',
-            body: 'Relay menyimpan pesan, nama kontak, dan nomor telepon dari nomor WhatsApp yang Anda hubungkan, serta dokumen yang Anda unggah, untuk menampilkan percakapan dan menulis balasan. Untuk menulis balasan, isi tersebut diproses oleh penyedia AI yang tercantum di <privacy>Kebijakan privasi</privacy> kami. Kami tidak menjual data Anda. Menghapus ruang kerja di Pengaturan ikut menghapus data ini; salinan cadangan terhapus setelah jangka waktu terbatas.',
+        testMode: {
+            title: 'Anda yang menentukan kapan AI mulai membalas',
+            body: 'Nomor baru dimulai dalam mode uji: AI hanya membalas nomor uji yang Anda tambahkan, misalnya nomor Anda sendiri. Setelah balasannya sesuai, matikan mode uji agar AI membalas semua pelanggan.',
+            points: {
+                anytime: 'Mode uji bisa dinyalakan lagi kapan saja',
+                fallback: 'Saat AI mengalihkan percakapan, Relay mengirim pemberitahuan WhatsApp ke nomor cadangan tim Anda',
+            },
+            mock: {
+                replies: 'Yang membalas',
+                testMode: 'Mode uji',
+                on: 'Nyala',
+                testModeHint: 'AI hanya membalas nomor uji berikut:',
+                fallbackLabel: 'Nomor cadangan',
+            },
+            caption: 'Contoh pengaturan sebuah nomor yang terhubung.',
         },
-        ai: {
-            title: 'Jawaban AI bisa keliru',
-            body: 'AI menjawab dari pengetahuan bisnis yang Anda berikan, tetapi tetap bisa salah. Periksa balasannya di mode uji lebih dulu, dan jaga agar dokumen Anda selalu terbaru.',
+        dashboard: {
+            title: 'Pantau kerja AI di Dasbor',
+            body: 'Dasbor menunjukkan berapa percakapan yang diselesaikan AI sendiri, seberapa sering AI mengalihkan percakapan ke tim dan apa alasannya, serta seberapa cepat AI membalas.',
+            points: {
+                reasons: 'Alasan pengalihan yang paling sering',
+                replyTime: 'Waktu balas AI',
+                devices: 'Status tiap nomor WhatsApp',
+            },
+            mock: {
+                title: 'Tingkat penanganan AI',
+                description: 'Percakapan yang berisi pesan pelanggan, 7 hari terakhir.',
+                caption: '{handled} dari {total} percakapan diselesaikan AI tanpa dialihkan ke tim',
+                handled: 'Diselesaikan AI',
+                escalated: 'Dialihkan ke tim',
+                total: 'Total percakapan',
+                reasonsTitle: 'Alasan paling sering',
+                reasons: {
+                    outsideKnowledge: 'Pertanyaan di luar pengetahuan bisnis',
+                    couldNotAnswer: 'Agen tidak bisa menjawab',
+                },
+            },
+            caption: 'Contoh tampilan Dasbor. Angkanya hanya ilustrasi; hasil Anda bergantung pada dokumen dan instruksi yang Anda berikan.',
         },
-        contact: {
-            title: 'Kontak kami',
-            body: 'Alamat usaha: {address}. Telepon dan WhatsApp: <wa>{phone}</wa>. Semua kontak ada di halaman <contact>Hubungi kami</contact>.',
+    },
+    useCases: {
+        heading: 'Untuk usaha yang melayani pelanggan lewat WhatsApp',
+        intro: 'Beberapa contoh pertanyaan pelanggan, dan dari mana AI menemukan jawabannya.',
+        customer: 'Pelanggan',
+        items: {
+            shop: {
+                title: 'Toko online',
+                question: 'Sepatu hitam ukuran 42 masih ada, Kak?',
+                body: 'AI menjawab soal stok, ukuran, harga, dan ongkir dari katalog Anda. Pertanyaan soal pesanan yang sudah dibuat diteruskan ke tim.',
+            },
+            catering: {
+                title: 'Katering',
+                question: 'Bisa pesan nasi kotak untuk 50 orang hari Sabtu, Bu?',
+                body: 'AI menjawab soal menu, harga paket, dan minimal pesanan dari daftar menu Anda. Lewat instruksi, pesanan untuk tanggal tertentu bisa dialihkan ke tim.',
+            },
+            salon: {
+                title: 'Salon',
+                question: 'Hari Minggu buka, Kak? Creambath berapa?',
+                body: 'AI menjawab soal perawatan, harga, dan jam buka dari daftar harga Anda. Lewat instruksi, permintaan jadwal bisa dialihkan ke tim.',
+            },
+            workshop: {
+                title: 'Bengkel motor dan mobil',
+                question: 'Ganti oli motor matic berapa, Mas?',
+                body: 'AI menjawab soal harga servis, suku cadang, dan jam buka dari daftar harga Anda. Lewat instruksi, keluhan yang perlu dicek montir bisa dialihkan ke tim.',
+            },
         },
     },
     pricing: {
@@ -89,6 +182,12 @@ export const home: Messages<typeof en> = {
             unlimitedConversations: 'Percakapan tanpa batas',
             everythingInPro: 'Semua fitur paket Pro',
         },
+    },
+    cta: {
+        heading: 'Coba dulu di mode uji',
+        body: 'Daftar gratis, hubungkan nomor WhatsApp Anda dengan kode QR, lalu kirim pesan dari nomor uji untuk melihat cara AI membalas. AI mulai membalas semua pelanggan setelah Anda mematikan mode uji.',
+        signUp: 'Daftar gratis',
+        help: 'Ada pertanyaan? Baca <faq>FAQ</faq> atau <contact>hubungi kami</contact>.',
     },
     footer: {
         tagline: 'Agen AI untuk WhatsApp bisnis Anda',
