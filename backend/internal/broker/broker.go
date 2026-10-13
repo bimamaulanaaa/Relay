@@ -610,7 +610,6 @@ type agentInfo struct {
 	Description   string `db:"description"`
 	SystemPrompt  string `db:"system_prompt"`
 	KnowledgeBase string `db:"knowledge_base"`
-	StyleExamples []byte `db:"style_examples"`
 }
 
 // parseOrchestrationAgentIDs extracts the optional orchestration_agent_ids
@@ -645,9 +644,9 @@ func processOrchestration(tenantID, convID, userMessage, channelID, customerPhon
 	var agents []agentInfo
 	var err error
 	if len(allowedAgentIDs) > 0 {
-		err = database.DB.Select(&agents, "SELECT id::text, name, COALESCE(description,'') as description, COALESCE(system_prompt,'') as system_prompt, COALESCE(knowledge_base,'') as knowledge_base, COALESCE(style_examples, '[]'::jsonb) AS style_examples FROM"+tenantSchema+".ai_agents WHERE status = true AND id::text = ANY($1)", pq.Array(allowedAgentIDs))
+		err = database.DB.Select(&agents, "SELECT id::text, name, COALESCE(description,'') as description, COALESCE(system_prompt,'') as system_prompt, COALESCE(knowledge_base,'') as knowledge_base FROM "+tenantSchema+".ai_agents WHERE status = true AND id::text = ANY($1)", pq.Array(allowedAgentIDs))
 	} else {
-		err = database.DB.Select(&agents, "SELECT id::text, name, COALESCE(description,'') as description, COALESCE(system_prompt,'') as system_prompt, COALESCE(knowledge_base,'') as knowledge_base, COALESCE(style_examples, '[]'::jsonb) AS style_examples FROM"+tenantSchema+".ai_agents WHERE status = true")
+		err = database.DB.Select(&agents, "SELECT id::text, name, COALESCE(description,'') as description, COALESCE(system_prompt,'') as system_prompt, COALESCE(knowledge_base,'') as knowledge_base FROM "+tenantSchema+".ai_agents WHERE status = true")
 	}
 	if err != nil || len(agents) == 0 {
 		log.Printf("[Orchestrator:%s] No active agents found: %v", tenantID, err)
