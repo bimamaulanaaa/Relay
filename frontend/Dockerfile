@@ -37,7 +37,10 @@ ENV NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=${NEXT_PUBLIC_FIREBASE_MESSAGING_SE
 ENV NEXT_PUBLIC_FIREBASE_APP_ID=${NEXT_PUBLIC_FIREBASE_APP_ID}
 ENV NEXT_TELEMETRY_DISABLED=1
 
-RUN npm run build
+# public/ can legitimately be empty (all icons now live in src/app), and git
+# does not track empty directories, so it may be missing from the build
+# context. The runtime stage copies it, so make sure it exists.
+RUN mkdir -p public && npm run build
 
 # ---- runtime: minimal image serving `next start` ----
 FROM node:20-alpine AS runtime
