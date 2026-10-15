@@ -68,9 +68,6 @@ export const channels: Messages<typeof en> = {
         history: 'Riwayat chat disalin ke Kotak Masuk, lalu pesan baru ikut tersimpan.',
         testMode: 'Nomor baru dimulai dalam mode uji, jadi AI belum membalas pelanggan.',
         unlink: 'Putuskan kapan saja di sini, atau dari Perangkat tertaut di ponsel.',
-        // Judul sama dengan langkah onboarding (onboarding.unofficialTitle).
-        riskTitle: 'Bukan WhatsApp Business API resmi',
-        risk: 'WhatsApp bisa membatasi atau memblokir nomor yang terhubung dengan cara ini. Baca <terms>Syarat dan ketentuan</terms>.',
     },
     limit: {
         title: 'Batas nomor di paket Anda sudah tercapai',

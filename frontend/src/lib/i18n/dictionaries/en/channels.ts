@@ -70,9 +70,6 @@ export const channels = {
         history: 'Your chat history is copied to the Inbox, and new messages are kept there.',
         testMode: "New numbers start in test mode, so the AI doesn't reply to customers yet.",
         unlink: 'Disconnect at any time here, or from Linked devices on your phone.',
-        // Same title as the onboarding step (onboarding.unofficialTitle), so the risk reads the same everywhere.
-        riskTitle: 'Not the official WhatsApp Business API',
-        risk: 'WhatsApp can restrict or block numbers connected this way. Read the <terms>Terms of Service</terms>.',
     },
     limit: {
         title: "You've reached your plan's number limit",

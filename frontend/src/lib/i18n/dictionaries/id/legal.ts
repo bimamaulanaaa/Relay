@@ -47,7 +47,7 @@ export const legal: Messages<typeof en> = {
             llamacloud: '<strong>LlamaCloud</strong> — mengurai dokumen yang Anda unggah.',
             ipaymu: '<strong>iPaymu</strong> — pemrosesan pembayaran.',
             aws: '<strong>Amazon Web Services</strong> — hosting dan penyimpanan cloud.',
-            whatsapp: 'Koneksi WhatsApp menggunakan gateway WhatsApp tidak resmi; data pesan dengan sendirinya melewati sistem WhatsApp, yang tunduk pada kebijakan WhatsApp sendiri. Kami tidak menjual data pribadi Anda.',
+            whatsapp: 'Data pesan WhatsApp dengan sendirinya melewati sistem WhatsApp, yang tunduk pada kebijakan WhatsApp sendiri. Kami tidak menjual data pribadi Anda.',
         },
         retention: {
             heading: 'Penyimpanan & penghapusan data',
@@ -88,7 +88,7 @@ export const legal: Messages<typeof en> = {
         },
         whatsapp: {
             heading: 'Koneksi WhatsApp',
-            body: 'Relay terhubung ke WhatsApp melalui gateway multi-perangkat yang <strong>tidak resmi</strong>, bukan melalui WhatsApp Business API resmi. Penggunaan akses tidak resmi dapat melanggar ketentuan WhatsApp dan dapat mengakibatkan nomor Anda dibatasi frekuensi pengirimannya, diblokir, atau diblokir secara permanen. Anda menghubungkan nomor WhatsApp atas risiko Anda sendiri, dan Anda bertanggung jawab atas cara Anda mengirim pesan kepada kontak Anda, termasuk memperoleh setiap persetujuan yang diwajibkan oleh hukum.',
+            body: 'Relay terhubung ke nomor WhatsApp Anda sebagai perangkat tertaut. WhatsApp dapat membatasi frekuensi pengiriman, menangguhkan, atau memblokir nomor sesuai kebijakannya sendiri, dan hal itu berada di luar kendali kami. Anda menghubungkan nomor WhatsApp atas risiko Anda sendiri, dan Anda bertanggung jawab atas cara Anda mengirim pesan kepada kontak Anda, termasuk memperoleh setiap persetujuan yang diwajibkan oleh hukum.',
         },
         ai: {
             heading: 'Konten buatan AI',
@@ -151,7 +151,7 @@ export const legal: Messages<typeof en> = {
             billingError: '<strong>Kesalahan penagihan</strong> — Anda ditagih dengan jumlah yang salah karena kekeliruan kami.',
             serviceFailure: '<strong>Gangguan layanan yang disebabkan oleh kami</strong> — fitur berbayar tidak tersedia dalam jangka waktu yang berkepanjangan karena kesalahan di pihak kami dan kami tidak dapat mengatasinya.',
             requiredByLaw: 'Setiap kasus ketika pengembalian dana <strong>diwajibkan oleh hukum yang berlaku</strong>, termasuk peraturan perlindungan konsumen Indonesia.',
-            exclusions: 'Pengembalian dana tidak diberikan untuk masalah di luar kendali kami, termasuk pembatasan frekuensi pengiriman oleh WhatsApp, penangguhan atau pemblokiran nomor Anda (Relay menggunakan gateway WhatsApp tidak resmi — lihat <terms>Ketentuan</terms>), informasi keliru yang diberikan oleh agen AI Anda, atau keputusan Anda untuk berhenti menggunakan Layanan.',
+            exclusions: 'Pengembalian dana tidak diberikan untuk masalah di luar kendali kami, termasuk pembatasan frekuensi pengiriman oleh WhatsApp, penangguhan atau pemblokiran nomor Anda (lihat <terms>Ketentuan</terms>), informasi keliru yang diberikan oleh agen AI Anda, atau keputusan Anda untuk berhenti menggunakan Layanan.',
         },
         request: {
             heading: 'Cara mengajukan pengembalian dana',
@@ -181,10 +181,6 @@ export const legal: Messages<typeof en> = {
             whatIsRelay: {
                 question: 'Apa itu Relay?',
                 answer: 'Relay adalah CRM WhatsApp dengan agen AI. Relay membalas pelanggan Anda di WhatsApp secara otomatis berdasarkan pengetahuan bisnis Anda sendiri, dan mengalihkan percakapan ke tim Anda ketika perlu ditangani langsung oleh manusia.',
-            },
-            officialApi: {
-                question: 'Apakah saya memerlukan WhatsApp Business API resmi?',
-                answer: 'Tidak. Relay menautkan nomor WhatsApp biasa Anda sebagai perangkat tertaut, sama seperti WhatsApp Web, melalui koneksi tidak resmi. Anda cukup memindai kode QR. Perlu diketahui bahwa akses tidak resmi dapat menyebabkan nomor Anda dibatasi atau diblokir; Anda menghubungkannya atas risiko Anda sendiri (lihat <terms>syarat dan ketentuan</terms> kami).',
             },
             aiKnowledge: {
                 question: 'Bagaimana AI tahu harus menjawab apa?',

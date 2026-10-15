@@ -14,7 +14,7 @@ const PRODUCT = 'Relay';
 const CONTACT_EMAIL = 'bimamaulana063@gmail.com';
 const JURISDICTION = 'Indonesia';
 // Local midnight, so the date never shows as the day before west of UTC.
-const LAST_UPDATED = new Date(2026, 6, 23);
+const LAST_UPDATED = new Date(2026, 9, 15);
 
 export async function generateMetadata(): Promise<Metadata> {
     const t = await getT('legal');

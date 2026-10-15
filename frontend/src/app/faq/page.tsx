@@ -10,7 +10,6 @@ const CONTACT_EMAIL = 'bimamaulana063@gmail.com';
 // Display order of the questions; the text lives under legal.faq.items.<id>.
 const QUESTIONS = [
     'whatIsRelay',
-    'officialApi',
     'aiKnowledge',
     'humanTakeover',
     'dataSafety',

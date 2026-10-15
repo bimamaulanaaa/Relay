@@ -111,8 +111,6 @@ export const onboarding = {
             disconnectText:
                 'Any time under Channels, or on your phone under Linked devices. Chats already stored stay in Relay until you delete them in Settings.',
         },
-        unofficialTitle: 'Not the official WhatsApp Business API',
-        unofficialText: 'WhatsApp can restrict or block numbers connected this way. <terms>Read the terms of service</terms>',
         showQr: 'Show QR code',
         scanTitle: 'Scan the QR code with WhatsApp',
         scanIntro: 'Use the phone that has your business number.',

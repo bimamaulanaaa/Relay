@@ -49,7 +49,7 @@ export const legal = {
             llamacloud: '<strong>LlamaCloud</strong> — parsing documents you upload.',
             ipaymu: '<strong>iPaymu</strong> — payment processing.',
             aws: '<strong>Amazon Web Services</strong> — cloud hosting and storage.',
-            whatsapp: "Connecting WhatsApp relies on an unofficial WhatsApp gateway; message data necessarily transits WhatsApp's systems, which are governed by WhatsApp's own policies. We do not sell your personal data.",
+            whatsapp: "WhatsApp message data necessarily transits WhatsApp's systems, which are governed by WhatsApp's own policies. We do not sell your personal data.",
         },
         retention: {
             heading: 'Data retention & deletion',
@@ -91,7 +91,7 @@ export const legal = {
         },
         whatsapp: {
             heading: 'WhatsApp connection',
-            body: "Relay connects to WhatsApp through an <strong>unofficial</strong> multi-device gateway rather than the official WhatsApp Business API. Use of unofficial access may violate WhatsApp's terms and can result in your number being rate-limited, blocked, or banned. You connect a WhatsApp number at your own risk, and you are responsible for how you message your contacts, including obtaining any consent required by law.",
+            body: "Relay connects to your WhatsApp number as a linked device. WhatsApp may rate-limit, suspend, or block numbers under its own policies, which is outside our control. You connect a WhatsApp number at your own risk, and you are responsible for how you message your contacts, including obtaining any consent required by law.",
         },
         ai: {
             heading: 'AI-generated content',
@@ -155,7 +155,7 @@ export const legal = {
             billingError: '<strong>Billing errors</strong> — you were charged an incorrect amount due to our mistake.',
             serviceFailure: '<strong>Service failure attributable to us</strong> — a paid feature was unavailable for a sustained period because of a fault on our side and we could not resolve it.',
             requiredByLaw: 'Any case where a refund is <strong>required by applicable law</strong>, including Indonesian consumer-protection rules.',
-            exclusions: 'Refunds are not provided for issues outside our control, including WhatsApp rate-limiting, suspension or banning of your number (Relay uses an unofficial WhatsApp gateway — see the <terms>Terms</terms>), incorrect information supplied by your AI agent, or your decision to stop using the Service.',
+            exclusions: 'Refunds are not provided for issues outside our control, including WhatsApp rate-limiting, suspension or banning of your number (see the <terms>Terms</terms>), incorrect information supplied by your AI agent, or your decision to stop using the Service.',
         },
         request: {
             heading: 'How to request a refund',
@@ -185,10 +185,6 @@ export const legal = {
             whatIsRelay: {
                 question: 'What is Relay?',
                 answer: 'Relay is a WhatsApp CRM with an AI agent. It replies to your customers on WhatsApp automatically, using your own knowledge base, and hands the conversation to your team when a human is needed.',
-            },
-            officialApi: {
-                question: 'Do I need the official WhatsApp Business API?',
-                answer: 'No. Relay links your regular WhatsApp number as a linked device, the same way WhatsApp Web does, through an unofficial connection. You just scan a QR code. Note that unofficial access can lead to your number being limited or blocked; you connect at your own risk (see our <terms>terms of service</terms>).',
             },
             aiKnowledge: {
                 question: 'How does the AI know what to say?',

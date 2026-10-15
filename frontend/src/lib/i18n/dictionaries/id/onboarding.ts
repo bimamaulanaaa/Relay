@@ -104,8 +104,6 @@ export const onboarding: Messages<typeof en> = {
             disconnectText:
                 'Kapan saja di menu Channel, atau di ponsel lewat Perangkat tertaut. Percakapan yang sudah tersimpan tetap ada di Relay sampai Anda menghapusnya di Pengaturan.',
         },
-        unofficialTitle: 'Bukan WhatsApp Business API resmi',
-        unofficialText: 'WhatsApp dapat membatasi atau memblokir nomor yang terhubung dengan cara ini. <terms>Baca syarat dan ketentuan</terms>',
         showQr: 'Tampilkan kode QR',
         scanTitle: 'Pindai kode QR dengan WhatsApp',
         scanIntro: 'Gunakan ponsel yang memakai nomor bisnis Anda.',

@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Paperclip, QrCode } from 'lucide-react';
 import api from '@/lib/api';
@@ -1127,15 +1126,6 @@ function ConnectWA({
                             </div>
                         ))}
                     </dl>
-                    <Notice tone="warning" title={t('connect.unofficialTitle')}>
-                        {t.rich('connect.unofficialText', {
-                            terms: chunks => (
-                                <Link href="/terms" target="_blank" rel="noopener noreferrer" className="rounded-badge focus-ring">
-                                    {chunks}
-                                </Link>
-                            ),
-                        })}
-                    </Notice>
                 </CardBody>
                 <CardFooter className="sm:justify-between">
                     <BackButton onClick={onBack} />

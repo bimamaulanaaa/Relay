@@ -23,7 +23,6 @@ import {
     StatusDot,
     Switch,
     buttonClasses,
-    linkClasses,
 } from '@/components/ui';
 import api from '@/lib/api';
 import { toast, confirmDialog } from '@/lib/toast';
@@ -503,12 +502,6 @@ export default function Channels() {
                                     <li>{t('privacy.testMode')}</li>
                                     <li>{t('privacy.unlink')}</li>
                                 </ul>
-                            </Notice>
-                            {/* A real risk to weigh, so it is not folded into the reassurance list above. */}
-                            <Notice tone="warning" title={t('privacy.riskTitle')}>
-                                {t.rich('privacy.risk', {
-                                    terms: chunks => <Link href="/terms" className={linkClasses}>{chunks}</Link>,
-                                })}
                             </Notice>
                         </>
                     )}
