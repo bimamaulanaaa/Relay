@@ -22,6 +22,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
+	"github.com/bimamaulanaaa/WHY/backend/internal/metrics"
 )
 
 type Handler struct {
@@ -29,7 +30,26 @@ type Handler struct {
 }
 
 func NewHandler() *Handler {
+	// Start every plan's checkout counters at zero, so the billing-errors
+	// alert's increase() sees the first gateway error after a restart.
+	for _, p := range Catalog {
+		metrics.BillingCheckoutInit(string(p.ID))
+	}
 	return &Handler{Client: NewClient()}
+}
+
+// unknownPlanLabel stands in for the plan label when the request named no
+// plan Relay sells, or was not read at all.
+const unknownPlanLabel = "unknown"
+
+// planLabel is the metric label for a requested plan: its id when it is one
+// of ours, else unknownPlanLabel. The raw value comes from the request body
+// and must never become a label itself.
+func planLabel(requested string) string {
+	if p, ok := PlanByID(PlanID(requested)); ok {
+		return string(p.ID)
+	}
+	return unknownPlanLabel
 }
 
 // ListPlans returns the static catalog. Public so unauthenticated visitors
@@ -68,6 +88,8 @@ type checkoutReq struct {
 // checkout; users cancel their subscription via a separate flow later.
 func (h *Handler) Checkout(c *gin.Context) {
 	if h.Client == nil {
+		// The body is not read here, so the plan is not known.
+		metrics.BillingCheckout(unknownPlanLabel, metrics.CheckoutUnconfigured)
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "billing_unconfigured"})
 		return
 	}
@@ -76,11 +98,13 @@ func (h *Handler) Checkout(c *gin.Context) {
 
 	var req checkoutReq
 	if err := c.ShouldBindJSON(&req); err != nil {
+		metrics.BillingCheckout(unknownPlanLabel, metrics.CheckoutBadRequest)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
 		return
 	}
 	plan, ok := PlanByID(PlanID(req.Plan))
 	if !ok || plan.PriceIDR == 0 {
+		metrics.BillingCheckout(planLabel(req.Plan), metrics.CheckoutBadRequest)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "plan_not_purchasable"})
 		return
 	}
@@ -115,9 +139,11 @@ func (h *Handler) Checkout(c *gin.Context) {
 	})
 	if err != nil {
 		log.Printf("billing: iPaymu create-payment failed for tenant=%s plan=%s: %v", tenantID, plan.ID, err)
+		metrics.BillingCheckout(string(plan.ID), metrics.CheckoutGatewayError)
 		c.JSON(http.StatusBadGateway, gin.H{"error": "payment_gateway_unavailable"})
 		return
 	}
+	metrics.BillingCheckout(string(plan.ID), metrics.CheckoutCreated)
 	c.JSON(http.StatusOK, gin.H{
 		"redirect_url": resp.Data.URL,
 		"session_id":   resp.Data.SessionID,
@@ -164,6 +190,7 @@ func (h *Handler) Notify(c *gin.Context) {
 	if !ok {
 		// Not ours (or malformed) — respond 200 so iPaymu stops retrying but
 		// don't touch our DB.
+		metrics.BillingNotify(metrics.NotifyIgnored)
 		c.JSON(http.StatusOK, gin.H{"ok": true, "note": "unknown_reference"})
 		return
 	}
@@ -175,10 +202,14 @@ func (h *Handler) Notify(c *gin.Context) {
 	// never happened.
 	if transactionID == "" {
 		log.Printf("billing: notify without trx_id (ref=%s) — ignoring", refID)
+		metrics.BillingNotify(metrics.NotifyIgnored)
 		c.JSON(http.StatusOK, gin.H{"ok": true, "note": "no_trx"})
 		return
 	}
 	if h.Client == nil {
+		// A payment for one of our references that Relay cannot check: as
+		// much a verify error as iPaymu being unreachable, and as urgent.
+		metrics.BillingNotify(metrics.NotifyVerifyError)
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "billing_unconfigured"})
 		return
 	}
@@ -186,6 +217,7 @@ func (h *Handler) Notify(c *gin.Context) {
 	if err != nil {
 		// Can't confirm right now — do NOT activate. 500 so iPaymu retries later.
 		log.Printf("billing: CheckTransaction failed trx=%s: %v", transactionID, err)
+		metrics.BillingNotify(metrics.NotifyVerifyError)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "verify_failed"})
 		return
 	}
@@ -197,16 +229,23 @@ func (h *Handler) Notify(c *gin.Context) {
 	case vStatus == 1 || statusIsSuccess(vDesc):
 		if err := ActivatePlan(c.Request.Context(), tenantID, PlanID(planID), transactionID); err != nil {
 			log.Printf("billing: ActivatePlan failed: %v", err)
+			// Paid but not activated: the customer is owed a plan, so this
+			// counts with the errors that page someone.
+			metrics.BillingNotify(metrics.NotifyVerifyError)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "activation_failed"})
 			return
 		}
+		metrics.BillingNotify(metrics.NotifyActivated)
 		log.Printf("billing: activated tenant=%s plan=%s trx=%s", tenantID, planID, transactionID)
 	case vStatus < 0 || statusIsFailed(vDesc):
 		_ = MarkFailed(c.Request.Context(), tenantID)
+		metrics.BillingNotify(metrics.NotifyFailed)
 		log.Printf("billing: marked past_due tenant=%s trx=%s desc=%q", tenantID, transactionID, vDesc)
 	case vStatus == 0 || statusIsPending(vDesc):
+		metrics.BillingNotify(metrics.NotifyPending)
 		log.Printf("billing: pending payment tenant=%s trx=%s — waiting for settlement", tenantID, transactionID)
 	default:
+		metrics.BillingNotify(metrics.NotifyUnknown)
 		log.Printf("billing: unknown verified status %d/%q for tenant=%s — ignoring", vStatus, vDesc, tenantID)
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})

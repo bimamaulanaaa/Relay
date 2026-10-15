@@ -27,6 +27,7 @@ import (
 	"github.com/bimamaulanaaa/WHY/backend/internal/integrations"
 	"github.com/bimamaulanaaa/WHY/backend/internal/knowledge"
 	"github.com/bimamaulanaaa/WHY/backend/internal/llm"
+	"github.com/bimamaulanaaa/WHY/backend/internal/metrics"
 	"github.com/bimamaulanaaa/WHY/backend/internal/tenant"
 )
 
@@ -54,7 +55,12 @@ func main() {
 
 	// Setup Router
 	r := gin.Default()
-	
+	// Ahead of every other middleware but gin's own logger and recovery, so
+	// the request metrics see every request, preflights CORS answers itself
+	// and 404s included. /metrics is NOT on this router: it has a listener of
+	// its own (metrics.StartServer below).
+	r.Use(metrics.GinMiddleware())
+
 	// CORS — explicit allowlist driven by ALLOWED_ORIGINS env var.
 	r.Use(cors.New(cors.Config{
 		AllowOrigins:     auth.AllowedOrigins(),
@@ -212,6 +218,20 @@ func main() {
 		}
 	}()
 
+	// Prometheus metrics on their own port (METRICS_ADDR, default :9091),
+	// reachable only over the compose network.
+	metricsSrv := metrics.StartServer()
+
+	// WhatsApp connection and tenant gauges, refreshed in the background
+	// every minute so a scrape never waits on GoWA or the database. It runs
+	// its first pass on its own goroutine, so a slow GoWA cannot hold up boot.
+	stateCtx, stopState := context.WithCancel(context.Background())
+	defer stopState()
+	go metrics.RunStateRefresher(stateCtx, time.Minute, metrics.StateSource{
+		WADevices: gateway_wa.CountDevices,
+		Tenants:   tenant.Count,
+	})
+
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 
@@ -228,6 +248,10 @@ func main() {
 	// Stop accepting new HTTP requests and let in-flight ones finish.
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("HTTP shutdown error: %v", err)
+	}
+	stopState()
+	if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("Metrics server shutdown error: %v", err)
 	}
 
 	// Fire any AI replies whose debounce window hadn't elapsed yet. Run with

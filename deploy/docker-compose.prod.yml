@@ -141,3 +141,84 @@ services:
       - "127.0.0.1:8081:3000"
     depends_on:
       - api
+
+  # Metrics agent: scrapes the host, every container, postgres, redis, the
+  # api's internal /metrics and uptime probes, then ships them to Grafana
+  # Cloud. Config and keep-lists: deploy/alloy/config.alloy.
+  #
+  # Opt-in via the "observability" profile: it only starts when the box's .env
+  # sets COMPOSE_PROFILES=observability (remote-deploy.sh passes that .env with
+  # --env-file, so pull/up pick it up). Without it the stack runs as before,
+  # and a box with no Grafana Cloud credentials yet never boots a crash-looping
+  # agent.
+  alloy:
+    # Pinned like gowa: a surprise agent upgrade on `compose pull` could rename
+    # metrics and blank the dashboards. Bump deliberately.
+    image: grafana/alloy:v1.20.1
+    container_name: relay_alloy
+    profiles: ["observability"]
+    restart: unless-stopped
+    logging: *default-logging
+    # The box has 3.6 GB RAM shared with the whole app. This config used about
+    # 80 MB in a local test run; the cap stops a runaway (say a remote_write
+    # backlog during a long Grafana Cloud outage) from pushing postgres into swap.
+    # GOMEMLIMIT makes the Go GC work harder before the kernel OOM-kills it.
+    mem_limit: 300m
+    # NOT privileged. cAdvisor only reads cgroup files under /sys and asks the
+    # docker/containerd sockets about containers; root in the container (the
+    # image default) can do both with Docker's default capabilities. SELinux
+    # is disabled on this box, so no :z relabel or label override is needed.
+    # Note: the docker and containerd sockets are root-equivalent even when
+    # mounted :ro (the flag only stops replacing the socket file, not API calls).
+    command:
+      - run
+      # UI/debug API on the container's loopback only: it shows the whole
+      # pipeline and has no auth. To query it, enter the container's network
+      # namespace from the host (deploy/README.md, "Observability").
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --storage.path=/var/lib/alloy/data
+      # No anonymous usage stats to Grafana Labs.
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    environment:
+      GRAFANA_CLOUD_PROM_URL: "${GRAFANA_CLOUD_PROM_URL:-}"
+      GRAFANA_CLOUD_PROM_USER: "${GRAFANA_CLOUD_PROM_USER:-}"
+      GRAFANA_CLOUD_TOKEN: "${GRAFANA_CLOUD_TOKEN:-}"
+      # Same values (and defaults) the postgres and api services use.
+      POSTGRES_USER: ${POSTGRES_USER:-relay}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-relay}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      GOMEMLIMIT: "250MiB"
+    volumes:
+      # Long form so a missing file is an error. The short form would make
+      # Docker create a root-owned directory in its place (say, `up` run before
+      # the commit that adds the file was deployed), and the runner's
+      # `git reset --hard`, running as `deploy`, could then no longer write it.
+      - type: bind
+        source: ./alloy/config.alloy
+        target: /etc/alloy/config.alloy
+        read_only: true
+        bind:
+          create_host_path: false
+      # Write-ahead log: samples scraped while Grafana Cloud is unreachable are
+      # buffered here and sent once it's back, so a short outage leaves no gap.
+      - /mnt/data/alloy:/var/lib/alloy/data
+      # Host CPU/RAM/disk for the unix exporter (procfs is read via
+      # /rootfs/proc, the root filesystem's usage via /rootfs). rslave, as
+      # node_exporter's docs ask: without it this container keeps its own copy
+      # of every host mount that existed when it started, so a removed
+      # container's network namespace and overlay mount stay pinned in here
+      # until Alloy restarts.
+      - /:/rootfs:ro,rslave
+      # cgroup v2 files (per-container CPU/memory) and block-device stats.
+      - /sys:/sys:ro
+      # cAdvisor maps cgroups to container names through the Docker API, and
+      # through containerd because Docker here uses the containerd image store
+      # (tested: without the containerd socket it reports no containers).
+      # /var/lib/docker and /dev/disk, which Grafana's example also mounts, are
+      # only needed for per-container disk metrics, which config.alloy turns off.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
+      # Backup freshness/size, written by /usr/local/bin/relay-backup.sh.
+      - /var/lib/relay-metrics:/var/lib/relay-metrics:ro

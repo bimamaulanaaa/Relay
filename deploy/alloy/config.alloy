@@ -1,0 +1,425 @@
+// Grafana Alloy: scrapes the Relay box and ships metrics to Grafana Cloud.
+//
+// Runs as the `alloy` service in deploy/docker-compose.prod.yml, only when
+// COMPOSE_PROFILES=observability is set in the box's .env. Credentials come
+// from env vars (see deploy/.env.prod.example), never from this file.
+//
+// Two rules shape everything below:
+//   - Every scrape runs every 60s. Grafana Cloud's free tier bills samples per
+//     minute, and nothing on this box needs finer resolution than that.
+//   - Every job has a keep-list. Exporters emit thousands of series we never
+//     chart; the free tier caps active series at 10k, so we drop all but the
+//     ones the Relay dashboards and alerts actually query (target < 3,000).
+//
+// Job label values (relay-api, node, cadvisor, postgres, redis, blackbox) are
+// part of the contract with the dashboards and alert rules. Renaming one
+// silently breaks those panels and alerts.
+
+logging {
+	level  = "warn"
+	format = "logfmt"
+}
+
+// ─── Host: CPU, RAM, disk, plus the backup textfile metrics ───────────────
+
+prometheus.exporter.unix "host" {
+	// Alloy runs in a container, so read the host's view through the mounts
+	// set up in compose (/ -> /rootfs, /sys -> /sys).
+	procfs_path    = "/rootfs/proc"
+	sysfs_path     = "/sys"
+	rootfs_path    = "/rootfs"
+	udev_data_path = "/rootfs/run/udev/data"
+
+	// Only the collectors behind the keep-list below. The default set also
+	// probes hwmon, netstat, conntrack, and so on; that is wasted work every
+	// scrape for series we drop anyway.
+	set_collectors = [
+		"cpu",
+		"diskstats",
+		"filesystem",
+		"loadavg",
+		"meminfo",
+		"stat",
+		"textfile",
+	]
+
+	// Root filesystem only. The box has a single 20 GB disk and everything
+	// (Docker, /mnt/data) lives on it, so "/" is the number that matters.
+	filesystem {
+		mount_points_exclude = "^/.+"
+	}
+
+	// relay-backup.sh writes relay_backup.prom here after each successful run.
+	textfile {
+		directory = "/var/lib/relay-metrics"
+	}
+}
+
+discovery.relabel "node" {
+	targets = prometheus.exporter.unix.host.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "node"
+	}
+
+	// The exporter defaults instance to the container hostname, which changes
+	// every time the alloy container is recreated and would start new series.
+	rule {
+		target_label = "instance"
+		replacement  = "relay-tencent"
+	}
+}
+
+prometheus.scrape "node" {
+	targets         = discovery.relabel.node.output
+	job_name        = "node"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.node.receiver]
+}
+
+prometheus.relabel "node" {
+	forward_to = [prometheus.relabel.common.receiver]
+
+	// Second alternative: filesystem series are kept for mountpoint "/" only.
+	rule {
+		source_labels = ["__name__", "mountpoint"]
+		regex         = "(" + string.join([
+			"up",
+			"node_cpu_seconds_total",
+			"node_load1",
+			"node_load5",
+			"node_load15",
+			"node_memory_MemTotal_bytes",
+			"node_memory_MemAvailable_bytes",
+			"node_memory_SwapTotal_bytes",
+			"node_memory_SwapFree_bytes",
+			"node_disk_read_bytes_total",
+			"node_disk_written_bytes_total",
+			"node_boot_time_seconds",
+			"node_textfile_scrape_error",
+			"relay_backup_last_success_timestamp_seconds",
+			"relay_backup_size_bytes",
+		], "|") + ");.*|node_filesystem_(size|avail)_bytes;/"
+		action = "keep"
+	}
+}
+
+// ─── Containers (cAdvisor) ────────────────────────────────────────────────
+
+prometheus.exporter.cadvisor "containers" {
+	docker_host = "unix:///var/run/docker.sock"
+
+	// Docker on this box uses the containerd image store (storage driver
+	// "overlayfs"), and cAdvisor asks containerd for each container's layer.
+	// Without this socket it fails to register any Docker container.
+	containerd_host = "/run/containerd/containerd.sock"
+
+	// Docker containers only, not every systemd unit on the host.
+	docker_only               = true
+	disable_root_cgroup_stats = true
+
+	// Container labels and env vars would become Prometheus labels; env vars
+	// carry secrets, and labels just add cardinality.
+	store_container_labels = false
+
+	// CPU, memory, network only. Disk, diskIO and process metrics are per
+	// device/per process and would multiply the series count for nothing.
+	// container_last_seen, container_start_time_seconds and the spec metrics
+	// are always emitted.
+	enabled_metrics = ["cpu", "memory", "network"]
+}
+
+discovery.relabel "cadvisor" {
+	targets = prometheus.exporter.cadvisor.containers.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "cadvisor"
+	}
+
+	rule {
+		target_label = "instance"
+		replacement  = "relay-tencent"
+	}
+}
+
+prometheus.scrape "cadvisor" {
+	targets         = discovery.relabel.cadvisor.output
+	job_name        = "cadvisor"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.cadvisor.receiver]
+}
+
+prometheus.relabel "cadvisor" {
+	forward_to = [prometheus.relabel.common.receiver]
+
+	// Container series are kept only for the Relay containers (name relay_*).
+	rule {
+		source_labels = ["__name__", "name"]
+		regex         = "up;.*|(" + string.join([
+			"container_cpu_usage_seconds_total",
+			"container_memory_working_set_bytes",
+			"container_spec_memory_limit_bytes",
+			"container_network_receive_bytes_total",
+			"container_network_transmit_bytes_total",
+			"container_last_seen",
+			"container_start_time_seconds",
+		], "|") + ");relay_.*"
+		action = "keep"
+	}
+}
+
+// ─── Postgres ─────────────────────────────────────────────────────────────
+
+prometheus.exporter.postgres "relay" {
+	// Same credentials the api uses. The password is URL-encoded because
+	// `openssl rand -base64` output can contain / + = which break the DSN.
+	data_source_names = [
+		"postgresql://" + sys.env("POSTGRES_USER") + ":" + encoding.url_encode(sys.env("POSTGRES_PASSWORD")) + "@postgres:5432/" + sys.env("POSTGRES_DB") + "?sslmode=disable",
+	]
+
+	// Database-level collectors only. The per-table ones (stat_user_tables,
+	// statio_user_tables) label series by schema, and schemas here are one per
+	// tenant: that is tenant data in metric labels, and series that grow with
+	// every signup.
+	enabled_collectors = ["database", "stat_database"]
+}
+
+discovery.relabel "postgres" {
+	targets = prometheus.exporter.postgres.relay.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "postgres"
+	}
+}
+
+prometheus.scrape "postgres" {
+	targets         = discovery.relabel.postgres.output
+	job_name        = "postgres"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.postgres.receiver]
+}
+
+prometheus.relabel "postgres" {
+	forward_to = [prometheus.relabel.common.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = string.join([
+			"up",
+			"pg_up",
+			"pg_stat_database_numbackends",
+			"pg_database_size_bytes",
+			"pg_settings_max_connections",
+			"pg_stat_database_xact_commit",
+			"pg_stat_database_xact_rollback",
+			"pg_stat_database_deadlocks",
+			"pg_stat_activity_count",
+		], "|")
+		action = "keep"
+	}
+}
+
+// ─── Redis ────────────────────────────────────────────────────────────────
+
+prometheus.exporter.redis "relay" {
+	redis_addr     = "redis:6379"
+	redis_password = sys.env("REDIS_PASSWORD")
+
+	// Skip the exporter's own Go runtime metrics; they would only be dropped.
+	redis_metrics_only = true
+}
+
+discovery.relabel "redis" {
+	targets = prometheus.exporter.redis.relay.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "redis"
+	}
+}
+
+prometheus.scrape "redis" {
+	targets         = discovery.relabel.redis.output
+	job_name        = "redis"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.redis.receiver]
+}
+
+prometheus.relabel "redis" {
+	forward_to = [prometheus.relabel.common.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = string.join([
+			"up",
+			"redis_up",
+			"redis_memory_used_bytes",
+			"redis_connected_clients",
+			"redis_commands_processed_total",
+			"redis_keyspace_hits_total",
+			"redis_keyspace_misses_total",
+			"redis_evicted_keys_total",
+			"redis_uptime_in_seconds",
+		], "|")
+		action = "keep"
+	}
+}
+
+// ─── Uptime probes (blackbox) ─────────────────────────────────────────────
+
+prometheus.exporter.blackbox "probes" {
+	// IPv4 only: this box has no IPv6 route (see the Firebase note in
+	// deploy/nginx/relay.conf), so an AAAA answer would fail the probe for the
+	// wrong reason. preferred_ip_protocol alone still falls back to IPv6 when
+	// a name has no A record; ip_protocol_fallback: false rules that out.
+	// The 10s timeout is capped by the scrape timeout (also 10s) anyway.
+	config = `
+modules:
+  http_2xx:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: false
+`
+
+	// The public URLs, probed from the box itself. The request hairpins
+	// through the public IP, nginx and TLS, so a broken nginx config or an
+	// expired certificate shows up here too (checked: both answer 200 from
+	// inside the compose network).
+	target {
+		name    = "website"
+		address = "https://relayai.solutions/"
+		module  = "http_2xx"
+		labels  = {"probe" = "website"}
+	}
+
+	target {
+		name    = "api"
+		address = "https://relayai.solutions/_api/health"
+		module  = "http_2xx"
+		labels  = {"probe" = "api"}
+	}
+
+	// gowa has no public route (its admin UI is unauthenticated), so probe it
+	// over the compose network. GET / answers 200 when gowa is up.
+	target {
+		name    = "gowa"
+		address = "http://gowa:3000/"
+		module  = "http_2xx"
+		labels  = {"probe" = "gowa"}
+	}
+}
+
+discovery.relabel "blackbox" {
+	targets = prometheus.exporter.blackbox.probes.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "blackbox"
+	}
+}
+
+prometheus.scrape "blackbox" {
+	targets         = discovery.relabel.blackbox.output
+	job_name        = "blackbox"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.blackbox.receiver]
+}
+
+prometheus.relabel "blackbox" {
+	forward_to = [prometheus.relabel.common.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = string.join([
+			"up",
+			"probe_success",
+			"probe_duration_seconds",
+			"probe_http_status_code",
+			"probe_ssl_earliest_cert_expiry",
+		], "|")
+		action = "keep"
+	}
+}
+
+// ─── Relay api (/metrics on its internal-only port) ──────────────────────
+
+// The api serves /metrics on a separate listener (METRICS_ADDR, :9091) that
+// compose does not publish, so only containers on the compose network can
+// reach it. The public router on :3000 never exposes /metrics.
+prometheus.scrape "relay_api" {
+	targets = [{
+		"__address__" = "api:9091",
+		"job"         = "relay-api",
+	}]
+	job_name        = "relay-api"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.relay_api.receiver]
+}
+
+prometheus.relabel "relay_api" {
+	forward_to = [prometheus.relabel.common.receiver]
+
+	// Histograms arrive as _bucket/_sum/_count series, hence the optional
+	// suffix. Metrics the api adds later stay out until they are listed here,
+	// so a new high-cardinality metric can't eat the series budget by surprise.
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|(" + string.join([
+			"relay_http_requests_total",
+			"relay_http_request_duration_seconds",
+			"relay_http_requests_in_flight",
+			"relay_messages_total",
+			"relay_wa_webhook_events_total",
+			"relay_ai_replies_total",
+			"relay_ai_reply_duration_seconds",
+			"relay_ai_escalations_total",
+			"relay_llm_requests_total",
+			"relay_llm_request_duration_seconds",
+			"relay_llm_chain_failures_total",
+			"relay_llm_tokens_total",
+			"relay_billing_checkout_total",
+			"relay_billing_notify_total",
+			"relay_wa_devices",
+			"relay_tenants",
+			"go_goroutines",
+			"go_memstats_heap_inuse_bytes",
+			"process_resident_memory_bytes",
+			"process_cpu_seconds_total",
+		], "|") + ")(_bucket|_sum|_count)?"
+		action = "keep"
+	}
+}
+
+// ─── Common labels + shipping ─────────────────────────────────────────────
+
+// Stamped on every series so dashboards can tell this box apart if a second
+// environment ever ships to the same Grafana Cloud stack.
+prometheus.relabel "common" {
+	forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+
+	rule {
+		target_label = "env"
+		replacement  = "prod"
+	}
+
+	rule {
+		target_label = "host"
+		replacement  = "relay-tencent"
+	}
+}
+
+prometheus.remote_write "grafana_cloud" {
+	endpoint {
+		url = sys.env("GRAFANA_CLOUD_PROM_URL")
+
+		basic_auth {
+			username = sys.env("GRAFANA_CLOUD_PROM_USER")
+			password = sys.env("GRAFANA_CLOUD_TOKEN")
+		}
+	}
+}

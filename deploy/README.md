@@ -278,3 +278,70 @@ aws ec2 describe-security-groups --region ap-southeast-3 \
 
 If you ever lose SSH and need a shell without reopening port 22, use SSM (the box
 is SSM-registered): `aws ssm start-session --region ap-southeast-3 --target i-089f56c8eac45d9a8`.
+
+## 14. Observability (Grafana Cloud)
+
+Metrics and alerts run on Grafana Cloud's free tier. On the box, a Grafana
+Alloy container (`relay_alloy`, service `alloy`) scrapes everything every 60s
+and pushes to Grafana Cloud. It covers the host (CPU/RAM/disk), each
+container, postgres, redis, the api's internal `/metrics` (`api:9091`, never
+published), uptime probes of the website/api/gowa, and backup freshness.
+Config: `deploy/alloy/config.alloy`. Each job has a keep-list there, so a
+metric the dashboards need must be added to its list or it never leaves the
+box. Dashboards and alert rules live in `deploy/grafana/`.
+
+The service sits behind the compose profile `observability`, so it only runs
+when `.env` says so.
+
+**Turn it on** (Tencent box, as root, from `/home/deploy/relay`). Only once
+the commit that adds `deploy/alloy/` has been deployed: the steps use files
+from the box's checkout, and before that deploy `deploy/alloy/config.alloy`
+is not there yet (step 3 then stops with "bind source path does not exist").
+
+1. Install the backup script first. The `relay-backup-stale` alert fires
+   while no backup metric exists, so let one run write it:
+   ```bash
+   install -m 0755 deploy/scripts/relay-backup.sh /usr/local/bin/relay-backup.sh
+   # Alloy reads backup metrics from here. The script creates it too; making
+   # it first means it exists even if this first backup run fails.
+   install -d -m 0755 /var/lib/relay-metrics
+   /usr/local/bin/relay-backup.sh   # pauses gowa for a few seconds, like the nightly run
+   cat /var/lib/relay-metrics/relay_backup.prom
+   ```
+2. `$EDITOR .env`: fill in `GRAFANA_CLOUD_PROM_URL`, `GRAFANA_CLOUD_PROM_USER`,
+   `GRAFANA_CLOUD_TOKEN` (and `GRAFANA_URL`, `GRAFANA_SA_TOKEN` for step 4),
+   then set `COMPOSE_PROFILES=observability`. Paste the tokens in the editor;
+   never `echo ... >> .env`. `.env.prod.example` explains each value.
+3. Start it (the next push to `main` would also do this):
+   ```bash
+   docker compose --env-file .env -f deploy/docker-compose.prod.yml up -d alloy
+   docker logs relay_alloy   # warn level: silent when healthy
+   ```
+4. Push dashboards and alert rules (safe to rerun):
+   ```bash
+   python3 -I deploy/grafana/provision.py --env-file .env
+   ```
+5. Check in Grafana Cloud → Explore: `count by (job) (up{host="relay-tencent"})`
+   lists `relay-api`, `node`, `cadvisor`, `postgres`, `redis` and `blackbox`.
+
+Alloy's UI/API listens on the container's loopback only, since it has no auth.
+To query it from the host:
+
+```bash
+nsenter -t "$(docker inspect -f '{{.State.Pid}}' relay_alloy)" -n \
+  curl -s http://127.0.0.1:12345/api/v0/web/components
+```
+
+**Turn it off:** set `COMPOSE_PROFILES=` in `.env`, then
+`docker rm -f relay_alloy`. Compose leaves a running container alone once its
+profile is switched off, even with `--remove-orphans`.
+
+**Backups:** `/usr/local/bin/relay-backup.sh` (repo copy:
+`deploy/scripts/relay-backup.sh`) runs from `/etc/cron.d/relay-backup` as root
+at `0 19 * * *`. The box's clock is Asia/Beijing (UTC+8), so that is 11:00 UTC
+/ 18:00 WIB. It writes to `/mnt/data/backups` (7 days kept) and logs to
+`/var/log/relay-backup.log`. After every fully successful run it rewrites
+`/var/lib/relay-metrics/relay_backup.prom`, which Alloy reads. Deploys do not
+update the installed copy; repeat step 1 after changing the script.
+(`deploy/scripts/backup-postgres.sh` and section 10 describe the old EC2 S3
+backup and are not scheduled on this box.)

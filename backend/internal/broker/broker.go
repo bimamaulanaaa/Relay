@@ -20,6 +20,7 @@ import (
 	"github.com/bimamaulanaaa/WHY/backend/internal/integrations"
 	"github.com/bimamaulanaaa/WHY/backend/internal/knowledge"
 	"github.com/bimamaulanaaa/WHY/backend/internal/llm"
+	"github.com/bimamaulanaaa/WHY/backend/internal/metrics"
 	"github.com/lib/pq"
 )
 
@@ -118,7 +119,22 @@ func DisconnectChannel(tenantID, channelType, deviceID string) {
 	`, tenantID, channelType, deviceID)
 }
 
-func ProcessInboundMessage(msg UnifiedMessage) error {
+// InboundOutcome is what ProcessInboundMessage did with a message that it
+// returned no error for. The webhook counts it.
+type InboundOutcome int
+
+const (
+	// InboundStored: a new message, now in the inbox.
+	InboundStored InboundOutcome = iota + 1
+	// InboundDuplicate: already stored. GoWA delivered the webhook twice, or
+	// it is the echo of a message Relay sent itself.
+	InboundDuplicate
+	// InboundIgnored: dropped on purpose (the sender is on the channel's
+	// excluded list).
+	InboundIgnored
+)
+
+func ProcessInboundMessage(msg UnifiedMessage) (InboundOutcome, error) {
 	var channel struct {
 		ID                string  `db:"id"`
 		TenantID          string  `db:"tenant_id"`
@@ -133,12 +149,12 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 		chanID, err := EnsureChannel(msg.TenantID, msg.ChannelType, msg.DeviceID, "")
 		if err != nil {
 			log.Printf("EnsureChannel error: %v", err)
-			return err
+			return 0, err
 		}
 		// Retrieve full details since EnsureChannel only returned id
 		err = database.DB.Get(&channel, "SELECT id, tenant_id, ai_agent_id, type, config, orchestration_mode FROM public.channels WHERE id=$1", chanID)
 		if err != nil {
-			return err
+			return 0, err
 		}
 	} else if msg.DeviceID != "" {
 		// Route by exact device ID first (High precision)
@@ -160,7 +176,7 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 
 		if err != nil {
 			log.Printf("[Broker] CRITICAL: No connected channel found for %s with identifier %s: %v", msg.ChannelType, msg.DeviceID, err)
-			return err
+			return 0, err
 		}
 		log.Printf("[Broker] Routed message from device %s to tenant %s", msg.DeviceID, channel.TenantID)
 	} else {
@@ -172,7 +188,7 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 		`, msg.ChannelType)
 		if err != nil {
 			log.Printf("No connected channel found for %s: %v", msg.ChannelType, err)
-			return err
+			return 0, err
 		}
 	}
 
@@ -184,7 +200,7 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 				for _, num := range exList {
 					if fmt.Sprintf("%v", num) == msg.SenderID {
 						log.Printf("[Broker] Ignoring message from excluded number %s", msg.SenderID)
-						return nil
+						return InboundIgnored, nil
 					}
 				}
 			}
@@ -196,7 +212,7 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 
 	tx, err := database.DB.Beginx()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback()
 
@@ -207,14 +223,17 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 	// here so the echo adds no row and no second new_message event.
 	claimed, err := claimRelayEcho(tx, tenantSchema, channel.ID, msg)
 	if errors.Is(err, errAlreadyStored) {
-		return nil
+		return InboundDuplicate, nil
 	}
 	if err != nil {
 		log.Printf("Failed to match outbound echo: %v", err)
-		return err
+		return 0, err
 	}
 	if claimed {
-		return tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return 0, err
+		}
+		return InboundDuplicate, nil
 	}
 
 	// Upsert Conversation
@@ -236,7 +255,7 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 	err = tx.QueryRow(queryConv, msg.SenderID, channel.ID, msg.SenderID, msg.SenderName, msg.ContactAvatar, msg.Content, msg.Direction).Scan(&convID)
 	if err != nil {
 		log.Printf("Failed to upsert conv: %v", err)
-		return err
+		return 0, err
 	}
 
 	// Insert Message
@@ -257,16 +276,20 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 		// error, and returning without commit rolls back the conversation
 		// bump above so the duplicate neither raises unread_count nor
 		// re-notifies the inbox.
-		return nil
+		return InboundDuplicate, nil
 	}
 	if err != nil {
 		log.Printf("Failed to insert msg: %v", err)
-		return err
+		return 0, err
 	}
 
 	if err := tx.Commit(); err != nil {
-		return err
+		return 0, err
 	}
+
+	// Counted once the row is committed, so a redelivered webhook or an echo
+	// (both returned above) is never counted twice.
+	countStoredMessage(msg)
 
 	// Publish to Redis for WebSocket distribution. msg_type and media_url ride
 	// along so the inbox renders a photo as a photo before the next refetch,
@@ -321,6 +344,11 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 	// an over-quota workspace costs us no LLM calls at all.
 	if msg.Direction == "INBOUND" && aiAllowed && aiQuotaExceeded(channel.TenantID) {
 		aiAllowed = false
+		// Counted only when a reply would otherwise have been scheduled. It is
+		// per message, not per debounced run: the run never exists.
+		if channel.OrchestrationMode || (channel.AIAgentID != nil && *channel.AIAgentID != "") {
+			metrics.AIReply(metrics.ReplyQuotaExceeded, 0)
+		}
 	}
 
 	if msg.Direction == "INBOUND" && aiAllowed {
@@ -335,23 +363,31 @@ func ProcessInboundMessage(msg UnifiedMessage) error {
 			allowedAgentIDs := parseOrchestrationAgentIDs(channel.Config)
 			log.Printf("[Broker] Scheduling orchestrated reply for tenant %s, conv %s (debounce %s, scoped=%d agents)", tenantID, convID, aiDebounceDelay(), len(allowedAgentIDs))
 			aiReplyDebouncer.Schedule(convID, aiDebounceDelay(), func() {
+				// The reply clock starts after the debounce window: that wait
+				// is deliberate, not the AI being slow.
+				start := time.Now()
 				userMessage := fetchInboundBatch(tenantID, convID)
-				processOrchestration(tenantID, convID, userMessage, channelID, senderID, channelType, allowedAgentIDs)
+				result := processOrchestration(tenantID, convID, userMessage, channelID, senderID, channelType, allowedAgentIDs)
+				metrics.AIReply(result, time.Since(start))
 			})
 		} else if channel.AIAgentID != nil && *channel.AIAgentID != "" {
 			agentID := *channel.AIAgentID
 			log.Printf("[Broker] Scheduling AI auto-reply for tenant %s, conv %s, agent %s (debounce %s)", tenantID, convID, agentID, aiDebounceDelay())
 			aiReplyDebouncer.Schedule(convID, aiDebounceDelay(), func() {
+				start := time.Now()
 				userMessage := fetchInboundBatch(tenantID, convID)
-				processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, senderID, channelType)
+				result := processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, senderID, channelType)
+				metrics.AIReply(result, time.Since(start))
 			})
 		}
 	}
 
-	return nil
+	return InboundStored, nil
 }
 
-func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, customerPhone, channelType string) {
+// processAIAutoReply runs one single-agent reply and returns how it ended,
+// which the caller counts.
+func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, customerPhone, channelType string) metrics.ReplyResult {
 	tenantSchema := database.FormatTenantSchema(tenantID)
 
 	// 1. Fetch Agent
@@ -364,11 +400,11 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 	err := database.DB.Get(&agent, "SELECT name, system_prompt, knowledge_base, status FROM "+tenantSchema+".ai_agents WHERE id=$1", agentID)
 	if err != nil {
 		log.Printf("[AI:%s] Failed to fetch agent %s: %v", tenantID, agentID, err)
-		return
+		return metrics.ReplyFailed
 	}
 	if !agent.Status {
 		log.Printf("[AI:%s] Agent %s is disabled", tenantID, agentID)
-		return
+		return metrics.ReplyDropped
 	}
 
 
@@ -383,7 +419,7 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 	err = database.DB.Select(&dbMsgs, "SELECT direction, COALESCE(content,'') AS content, COALESCE(msg_type,'') AS msg_type, COALESCE(media_url,'') AS media_url FROM "+tenantSchema+".messages WHERE conversation_id=$1 ORDER BY timestamp DESC LIMIT 10", convID)
 	if err != nil {
 		log.Printf("[AI:%s] Failed to fetch context for conv %s: %v", tenantID, convID, err)
-		return
+		return metrics.ReplyFailed
 	}
 	log.Printf("[AI:%s] Context fetched: %d messages", tenantID, len(dbMsgs))
 
@@ -513,12 +549,12 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 		// Checked before acting on the result, error included, so a dropped
 		// run neither sends, escalates nor runs a tool.
 		if replySuperseded(tenantID, convID) {
-			return
+			return metrics.ReplyDropped
 		}
 		if err != nil {
 			log.Printf("[AI:%s] LLM Error: %v", tenantID, err)
-			escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, "Single Agent mode - LLM API failure")
-			return
+			escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, metrics.EscalationLLMError, "Single Agent mode - LLM API failure")
+			return metrics.ReplyEscalated
 		}
 
 		if len(replyMsg.ToolCalls) > 0 {
@@ -532,6 +568,7 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 			// — "tool_call_ids did not have response messages". Dispatch every
 			// call in order, appending exactly one tool message per id.
 			shouldReturn := false
+			escalated, imageSent := false, false
 			for _, tc := range replyMsg.ToolCalls {
 				log.Printf("[AI:%s]   tool[%s]: %s(%s)", tenantID, tc.ID, tc.Function.Name, tc.Function.Arguments)
 
@@ -544,11 +581,14 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 					// since we never reuse it after return that's fine).
 					reason := parseEscalateReason(tc.Function.Arguments)
 					log.Printf("[AI:%s] escalate_to_human called for conv %s: %s", tenantID, convID, reason)
-					escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, "Single Agent mode - "+reason)
+					escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, metrics.EscalationTool, "Single Agent mode - "+reason)
 					toolResult = `{"escalated": true}`
 					shouldReturn = true
+					escalated = true
 				case tc.Function.Name == sendImageToolName:
-					toolResult = executeSendImageTool(tenantID, tenantSchema, convID, agentID, agent.Name, customerPhone, actualDeviceID, tc.Function.Arguments)
+					var sent bool
+					toolResult, sent = executeSendImageTool(tenantID, tenantSchema, convID, agentID, agent.Name, customerPhone, actualDeviceID, tc.Function.Arguments)
+					imageSent = imageSent || sent
 					logToolCall(tenantSchema, convID, sendImageToolName, true)
 					// The image already goes out with its own caption (the tool's
 					// `text` arg). Returning here prevents the LLM's follow-up turn
@@ -580,7 +620,15 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 			if shouldReturn {
 				// Escalation already notified the operator; suppress the AI's
 				// follow-up text reply to the customer entirely.
-				return
+				switch {
+				case escalated:
+					return metrics.ReplyEscalated
+				case imageSent:
+					return metrics.ReplySent
+				default:
+					// send_image was called but the image never went out.
+					return metrics.ReplyFailed
+				}
 			}
 			continue
 		}
@@ -591,14 +639,14 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 
 	if finalReply == "" {
 		log.Printf("[AI:%s] LLM returned empty final reply", tenantID)
-		return
+		return metrics.ReplyFailed
 	}
 
 	// 4. Low Confidence Fallback
 	if finalReply == "LOW_CONFIDENCE_FALLBACK" {
 		log.Printf("[AI:%s] LLM returned LOW_CONFIDENCE_FALLBACK for conv %s, escalating to human", tenantID, convID)
-		escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, "Single Agent mode - question outside knowledge base")
-		return
+		escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, metrics.EscalationOther, "Single Agent mode - question outside knowledge base")
+		return metrics.ReplyEscalated
 	}
 
 	// Convert once, before both the send and the insert, so the inbox shows
@@ -606,7 +654,7 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 	finalReply = formatForWhatsApp(finalReply)
 	if finalReply == "" {
 		log.Printf("[AI:%s] Reply for conv %s was empty after WhatsApp formatting", tenantID, convID)
-		return
+		return metrics.ReplyFailed
 	}
 
 	log.Printf("[AI:%s] LLM Reply Generated for conv %s: %s", tenantID, convID, finalReply)
@@ -645,12 +693,13 @@ func processAIAutoReply(tenantID, convID, agentID, userMessage, channelID, custo
 			})
 			database.Redis.Publish(database.Ctx, "ws_broadcast_"+tenantID, string(payload))
 			log.Printf("[AI:%s] Auto-reply sent and saved for conv %s", tenantID, convID)
-		} else {
-			log.Printf("[AI:%s] Failed to send auto-reply to %s: %v", tenantID, customerPhone, err)
+			return metrics.ReplySent
 		}
-	} else {
-		log.Printf("[AI:%s] Auto-reply skipped: channelType=%s, SendOutboundWA=%v", tenantID, channelType, SendOutboundWA != nil)
+		log.Printf("[AI:%s] Failed to send auto-reply to %s: %v", tenantID, customerPhone, err)
+		return metrics.ReplyFailed
 	}
+	log.Printf("[AI:%s] Auto-reply skipped: channelType=%s, SendOutboundWA=%v", tenantID, channelType, SendOutboundWA != nil)
+	return metrics.ReplyFailed
 }
 
 // =============================================================================
@@ -689,7 +738,9 @@ func parseOrchestrationAgentIDs(config []byte) []string {
 	return ids
 }
 
-func processOrchestration(tenantID, convID, userMessage, channelID, customerPhone, channelType string, allowedAgentIDs []string) {
+// processOrchestration runs one orchestrated reply (router, then the picked
+// specialist) and returns how it ended, which the caller counts.
+func processOrchestration(tenantID, convID, userMessage, channelID, customerPhone, channelType string, allowedAgentIDs []string) metrics.ReplyResult {
 	tenantSchema := database.FormatTenantSchema(tenantID)
 
 	// 1. Fetch active agents for this tenant. When the channel scopes
@@ -703,7 +754,7 @@ func processOrchestration(tenantID, convID, userMessage, channelID, customerPhon
 	}
 	if err != nil || len(agents) == 0 {
 		log.Printf("[Orchestrator:%s] No active agents found: %v", tenantID, err)
-		return
+		return metrics.ReplyFailed
 	}
 
 	log.Printf("[Orchestrator:%s] Found %d active agents", tenantID, len(agents))
@@ -741,12 +792,12 @@ func processOrchestration(tenantID, convID, userMessage, channelID, customerPhon
 
 	routerReply, err := llmClient.GenerateReply(routerPrompt, "", routerMessages, nil, true)
 	if replySuperseded(tenantID, convID) {
-		return
+		return metrics.ReplyDropped
 	}
 	if err != nil {
 		log.Printf("[Orchestrator:%s] Router LLM error: %v", tenantID, err)
-		escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, "Orchestration mode - Router LLM API failure")
-		return
+		escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, metrics.EscalationLLMError, "Orchestration mode - Router LLM API failure")
+		return metrics.ReplyEscalated
 	}
 
 	targetAgentName := strings.TrimSpace(routerReply.Content)
@@ -789,37 +840,48 @@ func processOrchestration(tenantID, convID, userMessage, channelID, customerPhon
 	if orchDeviceID == "" {
 		orchDeviceID = "tenant-" + tenantID
 	}
-	finalReply := executeSpecialistAgent(tenantID, tenantSchema, targetAgent, agents, conversationHistory, userMessage, 0, convID, customerPhone, orchDeviceID)
+	finalReply, stop := executeSpecialistAgent(tenantID, tenantSchema, targetAgent, agents, conversationHistory, userMessage, 0, convID, customerPhone, orchDeviceID)
 	// The specialist returns "" when it stopped for this reason too, which
 	// must not read as "could not answer" and escalate.
 	if replySuperseded(tenantID, convID) {
-		return
+		return metrics.ReplyDropped
 	}
 
 	if finalReply == imageSentSentinel {
 		// The specialist already delivered an image (with caption) to the
 		// customer; nothing more to send and no escalation needed.
 		log.Printf("[Orchestrator:%s] Specialist answered with an image, reply already sent", tenantID)
-		return
+		if !stop.imageSent {
+			// send_image was called but the image never went out.
+			return metrics.ReplyFailed
+		}
+		return metrics.ReplySent
 	}
 
 	if finalReply == "" || finalReply == "LOW_CONFIDENCE_FALLBACK" {
 		log.Printf("[Orchestrator:%s] Specialist returned empty or fallback, escalating to human", tenantID)
-		escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, "Orchestration mode - agent could not answer")
-		return
+		kind := stop.escalation
+		if kind == "" {
+			kind = metrics.EscalationOther
+		}
+		escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, kind, "Orchestration mode - agent could not answer")
+		return metrics.ReplyEscalated
 	}
 
 	// 7. Send the reply
-	sendOrchestrationReply(tenantID, tenantSchema, convID, channelID, customerPhone, channelType, targetAgent.ID, targetAgent.Name, finalReply)
+	return sendOrchestrationReply(tenantID, tenantSchema, convID, channelID, customerPhone, channelType, targetAgent.ID, targetAgent.Name, finalReply)
 }
 
-// escalateToHuman sends a WhatsApp notification to the configured fallback number
-func escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, reason string) {
+// escalateToHuman sends a WhatsApp notification to the configured fallback
+// number. kind is the reason as a metric label; reason is the operator-facing
+// text.
+func escalateToHuman(tenantID, channelID, convID, customerPhone, channelType string, kind metrics.EscalationReason, reason string) {
 	// Always record the escalation up front — even when SendOutboundWA is
 	// nil or no fallback_number is configured we still want the dashboard
 	// to see that the AI gave up on this conversation. Otherwise the
 	// AI-handling-rate panel paints a falsely rosy picture.
 	logEscalation(database.FormatTenantSchema(tenantID), convID, "", reason)
+	metrics.AIEscalation(kind)
 
 	if channelType != "WHATSAPP_UNOFFICIAL" || SendOutboundWA == nil {
 		log.Printf("[Escalation:%s] Cannot escalate: channelType=%s", tenantID, channelType)
@@ -858,6 +920,7 @@ func escalateToHuman(tenantID, channelID, convID, customerPhone, channelType, re
 	if err != nil {
 		log.Printf("[Escalation:%s] Failed to notify fallback number %s: %v", tenantID, fallbackNumber, err)
 	} else {
+		metrics.MessageOutbound(metrics.SenderSystem)
 		log.Printf("[Escalation:%s] ✅ Human operator notified at %s", tenantID, fallbackNumber)
 	}
 }
@@ -1155,12 +1218,25 @@ INSTRUCTIONS:
 // the caller must NOT send a duplicate text reply nor treat it as a failure.
 const imageSentSentinel = "__IMAGE_ALREADY_SENT__"
 
+// specialistStop is what executeSpecialistAgent reports beside its reply, for
+// the reply and escalation metrics only. The zero value means nothing to
+// report: a normal reply, or "" for a run that was superseded or ran out of
+// tool rounds.
+type specialistStop struct {
+	// escalation is set when the specialist gave up: it called
+	// escalate_to_human, or every LLM provider failed.
+	escalation metrics.EscalationReason
+	// imageSent: send_image actually delivered the image. With the
+	// imageSentSentinel reply but imageSent false, the send failed.
+	imageSent bool
+}
+
 // executeSpecialistAgent runs one specialist's tool loop. When called at
 // depth=0 (the agent the router picked), convID/customerPhone/deviceID are
 // populated so the `send_image` tool can deliver to the actual customer.
 // Recursive sub-calls (depth>0) pass empty strings — sub-agents answer back
 // to the parent, not to the customer, so send_image is suppressed.
-func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, allAgents []agentInfo, conversationHistory []llm.Message, userMessage string, depth int, convID, customerPhone, deviceID string) string {
+func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, allAgents []agentInfo, conversationHistory []llm.Message, userMessage string, depth int, convID, customerPhone, deviceID string) (string, specialistStop) {
 	log.Printf("[Orchestrator:%s] Executing specialist '%s' (depth: %d)", tenantID, agent.Name, depth)
 
 	// RAG retrieval for this specific agent
@@ -1256,11 +1332,11 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 		// Sub-agents run with convID "" and are never superseded themselves;
 		// the specialist that asked them checks after its own next call.
 		if convID != "" && replySuperseded(tenantID, convID) {
-			return ""
+			return "", specialistStop{}
 		}
 		if err != nil {
 			log.Printf("[Orchestrator:%s] LLM error for agent '%s': %v", tenantID, agent.Name, err)
-			return ""
+			return "", specialistStop{escalation: metrics.EscalationLLMError}
 		}
 
 		// Handle tool calls. See processAIAutoReply for the protocol note: an
@@ -1276,7 +1352,7 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 			// tools (those live in single-agent mode only), so no
 			// resolveOAuthCreds wrapping here.
 			escalated := false
-			imageSent := false
+			imageCalled, imageSent := false, false
 			for _, tc := range replyMsg.ToolCalls {
 				log.Printf("[Orchestrator:%s]   tool[%s]: %s", tenantID, tc.ID, tc.Function.Name)
 
@@ -1291,11 +1367,13 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 					toolResult = `{"escalated": true}`
 					escalated = true
 				case tc.Function.Name == sendImageToolName:
-					toolResult = executeSendImageTool(tenantID, tenantSchema, convID, agent.ID, agent.Name, customerPhone, deviceID, tc.Function.Arguments)
+					var sent bool
+					toolResult, sent = executeSendImageTool(tenantID, tenantSchema, convID, agent.ID, agent.Name, customerPhone, deviceID, tc.Function.Arguments)
 					logToolCall(tenantSchema, convID, sendImageToolName, true)
 					// The image ships with its own caption; flag so we return
 					// before the LLM emits a duplicate "Here's the image..." text.
-					imageSent = true
+					imageCalled = true
+					imageSent = imageSent || sent
 				case tc.Function.Name == "ask_other_agent":
 					logToolCall(tenantSchema, convID, "ask_other_agent", true)
 					var args struct {
@@ -1315,7 +1393,7 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 					if subAgent != nil {
 						log.Printf("[Orchestrator:%s] Inter-agent call: '%s' → '%s' question: '%s'", tenantID, agent.Name, subAgent.Name, args.Question)
 						subMessages := []llm.Message{{Role: "user", Content: args.Question}}
-						toolResult = executeSpecialistAgent(tenantID, tenantSchema, subAgent, allAgents, subMessages, args.Question, depth+1, "", "", "")
+						toolResult, _ = executeSpecialistAgent(tenantID, tenantSchema, subAgent, allAgents, subMessages, args.Question, depth+1, "", "", "")
 						if toolResult == "" || toolResult == "LOW_CONFIDENCE_FALLBACK" {
 							toolResult = "The agent could not provide an answer to this question."
 						}
@@ -1335,10 +1413,10 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 			}
 
 			if escalated {
-				return "LOW_CONFIDENCE_FALLBACK"
+				return "LOW_CONFIDENCE_FALLBACK", specialistStop{escalation: metrics.EscalationTool}
 			}
-			if imageSent {
-				return imageSentSentinel
+			if imageCalled {
+				return imageSentSentinel, specialistStop{imageSent: imageSent}
 			}
 			continue
 		}
@@ -1347,16 +1425,18 @@ func executeSpecialistAgent(tenantID, tenantSchema string, agent *agentInfo, all
 		break
 	}
 
-	return finalReply
+	return finalReply, specialistStop{}
 }
 
-func sendOrchestrationReply(tenantID, tenantSchema, convID, channelID, customerPhone, channelType, agentID, agentName, reply string) {
+// sendOrchestrationReply sends the specialist's text reply and returns how
+// that went, as processOrchestration's result.
+func sendOrchestrationReply(tenantID, tenantSchema, convID, channelID, customerPhone, channelType, agentID, agentName, reply string) metrics.ReplyResult {
 	// Convert once, before both the send and the insert, so the inbox shows
 	// exactly what the customer received.
 	reply = formatForWhatsApp(reply)
 	if reply == "" {
 		log.Printf("[Orchestrator:%s] Reply for conv %s was empty after WhatsApp formatting", tenantID, convID)
-		return
+		return metrics.ReplyFailed
 	}
 
 	// Broadcast typing indicator
@@ -1406,8 +1486,11 @@ func sendOrchestrationReply(tenantID, tenantSchema, convID, channelID, customerP
 			})
 			database.Redis.Publish(database.Ctx, "ws_broadcast_"+tenantID, string(payload))
 			log.Printf("[Orchestrator:%s] Orchestrated reply sent for conv %s", tenantID, convID)
-		} else {
-			log.Printf("[Orchestrator:%s] Failed to send orchestrated reply: %v", tenantID, err)
+			return metrics.ReplySent
 		}
+		log.Printf("[Orchestrator:%s] Failed to send orchestrated reply: %v", tenantID, err)
+		return metrics.ReplyFailed
 	}
+	log.Printf("[Orchestrator:%s] Orchestrated reply skipped: channelType=%s, SendOutboundWA=%v", tenantID, channelType, SendOutboundWA != nil)
+	return metrics.ReplyFailed
 }

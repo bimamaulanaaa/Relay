@@ -6,8 +6,11 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
+	"github.com/bimamaulanaaa/WHY/backend/internal/metrics"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 )
@@ -37,6 +40,73 @@ const echoMatchWindow = "2 minutes"
 // echo of a send whose id Relay recorded. Callers drop it quietly.
 var errAlreadyStored = errors.New("message already stored")
 
+// relaySendMemory is how long NoteRelaySend remembers an id. GoWA echoes
+// within seconds; the slack only covers a slow gateway.
+const relaySendMemory = 10 * time.Minute
+
+// relaySends holds the WhatsApp ids of the messages Relay sent recently, so
+// the message metric can tell GoWA's echo of one from a message the owner
+// typed on the phone. The database cannot always tell: an escalation alert
+// is never stored, so its echo has no row to collide with, and an echo can
+// be processed before RecordOutbound commits. Those sends are already
+// counted where they are made, and counting the echo too would count them
+// twice. Nothing but the metric reads this.
+var relaySends = struct {
+	sync.Mutex
+	ids       map[string]time.Time
+	lastSweep time.Time
+}{ids: map[string]time.Time{}}
+
+// NoteRelaySend remembers that Relay itself sent the message with this
+// WhatsApp id. gateway_wa.SendMessage calls it for every send, the one place
+// all of them (AI replies, images, inbox replies, escalation alerts) pass.
+func NoteRelaySend(externalID string) {
+	id := strings.TrimSpace(externalID)
+	if id == "" {
+		return
+	}
+	now := time.Now()
+	relaySends.Lock()
+	defer relaySends.Unlock()
+	// Sweeping at most once per memory window keeps the map to a few
+	// windows' worth of sends without a goroutine of its own.
+	if now.Sub(relaySends.lastSweep) > relaySendMemory {
+		for k, at := range relaySends.ids {
+			if now.Sub(at) > relaySendMemory {
+				delete(relaySends.ids, k)
+			}
+		}
+		relaySends.lastSweep = now
+	}
+	relaySends.ids[id] = now
+}
+
+// sentByRelay reports whether NoteRelaySend saw this id recently.
+func sentByRelay(externalID string) bool {
+	id := strings.TrimSpace(externalID)
+	if id == "" {
+		return false
+	}
+	relaySends.Lock()
+	at, ok := relaySends.ids[id]
+	relaySends.Unlock()
+	return ok && time.Since(at) <= relaySendMemory
+}
+
+// countStoredMessage counts a webhook message ProcessInboundMessage just
+// stored. Redelivered webhooks and echoes that matched Relay's row return
+// before the store, so they never get here. A from-me message that does is
+// a human reply the owner typed in WhatsApp on the phone, unless Relay sent
+// it itself (see relaySends).
+func countStoredMessage(msg UnifiedMessage) {
+	switch {
+	case msg.Direction == "INBOUND":
+		metrics.MessageInbound()
+	case !sentByRelay(msg.ExternalID):
+		metrics.MessageOutbound(metrics.SenderHuman)
+	}
+}
+
 // RecordOutbound stores a message Relay sent and returns the row id.
 //
 // GoWA echoes every sent message back through the webhook under the same
@@ -48,6 +118,15 @@ var errAlreadyStored = errors.New("message already stored")
 // does not, and msg_type travels with it so the pair stays consistent. The
 // echo's content is kept unless it is empty (an image echo carries none).
 func RecordOutbound(tenantSchema string, m OutboundMessage) (string, error) {
+	// Every send Relay makes to a customer (AI text, AI image, inbox reply)
+	// is recorded here, so this is where it is counted. Before the insert:
+	// the message has already gone out, whether or not the row saves.
+	sender := metrics.SenderHuman
+	if m.AgentID != "" {
+		sender = metrics.SenderAI
+	}
+	metrics.MessageOutbound(sender)
+
 	query := `
 		INSERT INTO ` + tenantSchema + `.messages AS m
 			(conversation_id, external_id, direction, msg_type, content, media_url, agent_id, timestamp)

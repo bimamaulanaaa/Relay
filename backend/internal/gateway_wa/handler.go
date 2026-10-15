@@ -25,6 +25,7 @@ import (
 	"github.com/bimamaulanaaa/WHY/backend/internal/billing"
 	"github.com/bimamaulanaaa/WHY/backend/internal/broker"
 	"github.com/bimamaulanaaa/WHY/backend/internal/database"
+	"github.com/bimamaulanaaa/WHY/backend/internal/metrics"
 )
 
 // resolveUploadPath turns a public /uploads/... URL into a filesystem path,
@@ -399,10 +400,12 @@ func (h *Handler) Disconnect(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
-// HandleWebhook receives requests from GoWA
+// HandleWebhook receives requests from GoWA. Every event is counted once in
+// relay_wa_webhook_events_total, by what became of it.
 func (h *Handler) HandleWebhook(c *gin.Context) {
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
+		metrics.WebhookEvent(metrics.WebhookError)
 		c.Status(http.StatusBadRequest)
 		return
 	}
@@ -414,6 +417,7 @@ func (h *Handler) HandleWebhook(c *gin.Context) {
 	}
 	if !verifyWebhookSignature(sig, body) {
 		log.Printf("[GoWA Webhook] rejected: missing or invalid signature")
+		metrics.WebhookEvent(metrics.WebhookRejected)
 		c.Status(http.StatusUnauthorized)
 		return
 	}
@@ -445,10 +449,14 @@ func (h *Handler) HandleWebhook(c *gin.Context) {
 
 		if err := json.Unmarshal(payload, &event); err != nil {
 			log.Printf("Failed to unmarshal GoWA webhook: %v", err)
+			metrics.WebhookEvent(metrics.WebhookError)
 			return
 		}
 
+		// Receipts, presence and other non-message events, and group chats,
+		// which Relay does not handle.
 		if event.Event != "message" || event.Payload.From == "" || strings.Contains(event.Payload.ChatID, "@g.us") {
+			metrics.WebhookEvent(metrics.WebhookIgnored)
 			return
 		}
 
@@ -500,6 +508,7 @@ func (h *Handler) HandleWebhook(c *gin.Context) {
 
 		// CRITICAL: Allow message if either content OR media is present
 		if content == "" && mediaURL == "" {
+			metrics.WebhookEvent(metrics.WebhookIgnored)
 			return // ignore truly empty updates
 		}
 
@@ -533,10 +542,29 @@ func (h *Handler) HandleWebhook(c *gin.Context) {
 			ContactAvatar: avatarURL,
 		}
 
-		if err := broker.ProcessInboundMessage(unifiedMsg); err != nil {
+		outcome, err := broker.ProcessInboundMessage(unifiedMsg)
+		if err != nil {
 			log.Printf("Failed to process inbound message: %v", err)
 		}
+		metrics.WebhookEvent(webhookResult(outcome, err))
 	}(body)
+}
+
+// webhookResult maps what the broker did with a webhook message to the
+// webhook metric's result label.
+func webhookResult(outcome broker.InboundOutcome, err error) metrics.WebhookResult {
+	if err != nil {
+		return metrics.WebhookError
+	}
+	switch outcome {
+	case broker.InboundStored:
+		return metrics.WebhookProcessed
+	case broker.InboundDuplicate:
+		return metrics.WebhookDuplicate
+	case broker.InboundIgnored:
+		return metrics.WebhookIgnored
+	}
+	return metrics.WebhookError
 }
 
 // SendMessage calls GoWA to send outgoing messages and returns the WhatsApp
@@ -629,6 +657,9 @@ func SendMessage(phone string, text string, mediaURL string, deviceID string) (s
 	if messageID == "" {
 		log.Printf("[WA Send] GoWA %s reply carried no message_id; echo will be matched by content", endpoint)
 	}
+	// Every send passes here, so the webhook can tell this message's echo
+	// from one the owner typed on the phone and not count it a second time.
+	broker.NoteRelaySend(messageID)
 	return messageID, nil
 }
 

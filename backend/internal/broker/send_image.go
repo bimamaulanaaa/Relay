@@ -90,15 +90,16 @@ func buildSendImageTool(images []agentImage) llm.Tool {
 // row + publishes the websocket event so the operator inbox stays in sync.
 //
 // Returns a JSON string consumed by the LLM as the tool result. The model
-// uses that to decide whether to follow up with text or stop.
+// uses that to decide whether to follow up with text or stop. sent reports
+// whether the image actually went out, for the reply metrics.
 func executeSendImageTool(
 	tenantID, tenantSchema, convID, agentID, agentName string,
 	customerPhone, deviceID, jsonArguments string,
-) string {
+) (result string, sent bool) {
 	// Without an outbound transport or a customer to send to, the tool is a no-op.
 	// This is the path sub-agents in orchestration mode hit (depth > 0).
 	if SendOutboundWA == nil || customerPhone == "" {
-		return `{"sent": false, "error": "outbound channel not available in this context"}`
+		return `{"sent": false, "error": "outbound channel not available in this context"}`, false
 	}
 
 	var args struct {
@@ -107,10 +108,10 @@ func executeSendImageTool(
 	}
 	if err := json.Unmarshal([]byte(jsonArguments), &args); err != nil {
 		log.Printf("[AI:%s] send_image: bad arguments: %v", tenantID, err)
-		return `{"sent": false, "error": "invalid arguments"}`
+		return `{"sent": false, "error": "invalid arguments"}`, false
 	}
 	if args.ImageID == "" {
-		return `{"sent": false, "error": "image_id is required"}`
+		return `{"sent": false, "error": "image_id is required"}`, false
 	}
 
 	// Scope the lookup to the agent so the LLM can't hallucinate an id from
@@ -121,7 +122,7 @@ func executeSendImageTool(
 		args.ImageID, agentID)
 	if err != nil {
 		log.Printf("[AI:%s] send_image: image %s not found for agent %s: %v", tenantID, args.ImageID, agentID, err)
-		return `{"sent": false, "error": "image not found"}`
+		return `{"sent": false, "error": "image not found"}`, false
 	}
 
 	// gateway_wa.SendMessage detects the `/uploads/` prefix and resolves it to
@@ -135,7 +136,7 @@ func executeSendImageTool(
 	waMessageID, err := SendOutboundWA(customerPhone, caption, mediaURL, deviceID)
 	if err != nil {
 		log.Printf("[AI:%s] send_image: SendOutboundWA failed: %v", tenantID, err)
-		return fmt.Sprintf(`{"sent": false, "error": %q}`, err.Error())
+		return fmt.Sprintf(`{"sent": false, "error": %q}`, err.Error()), false
 	}
 
 	// Persist as an OUTBOUND row so the inbox/UI sees it. Use msg_type=IMAGE
@@ -180,5 +181,5 @@ func executeSendImageTool(
 	database.Redis.Publish(database.Ctx, "ws_broadcast_"+tenantID, string(payload))
 
 	log.Printf("[AI:%s] send_image: sent image %s to %s (caption: %q)", tenantID, img.ID, customerPhone, img.Caption)
-	return fmt.Sprintf(`{"sent": true, "image_id": %q}`, img.ID)
+	return fmt.Sprintf(`{"sent": true, "image_id": %q}`, img.ID), true
 }

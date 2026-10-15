@@ -37,6 +37,13 @@ func deleteChannelConfigKey(channelID, key string) error {
 	return err
 }
 
+// Count returns how many workspaces exist, for the relay_tenants gauge.
+func Count(ctx context.Context) (int, error) {
+	var n int
+	err := database.DB.GetContext(ctx, &n, "SELECT count(*) FROM public.tenants")
+	return n, err
+}
+
 type Handler struct{}
 
 func NewHandler() *Handler {

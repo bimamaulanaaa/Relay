@@ -1,0 +1,1554 @@
+[
+  {
+    "uid": "relay-website-down",
+    "title": "Relay: website mati",
+    "ruleGroup": "relay-critical",
+    "folderUID": "relay",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_DS__",
+        "model": {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_DS__"
+          },
+          "editorMode": "code",
+          "expr": "min(probe_success{job=\"blackbox\",probe=\"website\"})",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "legendFormat": "__auto"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "reduce",
+          "expression": "A",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "threshold",
+          "expression": "B",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "lt",
+                "params": [
+                  1
+                ]
+              }
+            }
+          ],
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      }
+    ],
+    "noDataState": "Alerting",
+    "execErrState": "Error",
+    "for": "2m",
+    "labels": {
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "Website relayai.solutions tidak bisa dibuka",
+      "description": "Cek HTTPS ke https://relayai.solutions/ gagal (atau tidak ada data probe) selama 2 menit. Periksa kontainer relay_web, nginx, dan sertifikat di server. Lihat dashboard Relay · Ringkasan."
+    },
+    "isPaused": false
+  },
+  {
+    "uid": "relay-api-down",
+    "title": "Relay: API mati",
+    "ruleGroup": "relay-critical",
+    "folderUID": "relay",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_DS__",
+        "model": {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_DS__"
+          },
+          "editorMode": "code",
+          "expr": "min(probe_success{job=\"blackbox\",probe=\"api\"})",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "legendFormat": "__auto"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "reduce",
+          "expression": "A",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "threshold",
+          "expression": "B",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "lt",
+                "params": [
+                  1
+                ]
+              }
+            }
+          ],
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      }
+    ],
+    "noDataState": "Alerting",
+    "execErrState": "Error",
+    "for": "2m",
+    "labels": {
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "API Relay tidak merespons",
+      "description": "Cek https://relayai.solutions/_api/health gagal (atau tidak ada data probe) selama 2 menit. Login, dashboard, dan webhook WhatsApp ikut terganggu. Periksa docker logs relay_api dan nginx."
+    },
+    "isPaused": false
+  },
+  {
+    "uid": "relay-server-silent",
+    "title": "Relay: server tidak mengirim data",
+    "ruleGroup": "relay-critical",
+    "folderUID": "relay",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_DS__",
+        "model": {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_DS__"
+          },
+          "editorMode": "code",
+          "expr": "sum(sum_over_time(up{job=\"node\"}[5m])) or vector(0)",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "legendFormat": "__auto"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "reduce",
+          "expression": "A",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "threshold",
+          "expression": "B",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "lt",
+                "params": [
+                  1
+                ]
+              }
+            }
+          ],
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      }
+    ],
+    "noDataState": "Alerting",
+    "execErrState": "Error",
+    "for": "1m",
+    "labels": {
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "Server Relay berhenti mengirim metrik",
+      "description": "Tidak ada data dari server selama 5 menit (atau semua scrape host gagal). Kemungkinan VPS mati/hang, jaringan putus, atau kontainer relay_alloy berhenti. Coba SSH ke server lalu cek docker ps. Alert lain bisa ikut firing karena datanya hilang."
+    },
+    "isPaused": false
+  },
+  {
+    "uid": "relay-container-down",
+    "title": "Relay: kontainer inti mati",
+    "ruleGroup": "relay-critical",
+    "folderUID": "relay",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_DS__",
+        "model": {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_DS__"
+          },
+          "editorMode": "code",
+          "expr": "count(count by (name) (container_last_seen{job=\"cadvisor\",name=~\"relay_(api|web|postgres|redis|gowa)\"}))",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "legendFormat": "__auto"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "reduce",
+          "expression": "A",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "threshold",
+          "expression": "B",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "lt",
+                "params": [
+                  5
+                ]
+              }
+            }
+          ],
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      }
+    ],
+    "noDataState": "Alerting",
+    "execErrState": "Error",
+    "for": "2m",
+    "labels": {
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "Ada kontainer inti Relay yang tidak berjalan",
+      "description": "Kurang dari 5 kontainer inti (api, web, postgres, redis, gowa) yang berjalan selama 2 menit, atau datanya hilang. Jalankan docker ps -a di server dan lihat log kontainer yang berhenti."
+    },
+    "isPaused": false
+  },
+  {
+    "uid": "relay-container-restarting",
+    "title": "Relay: kontainer restart berulang",
+    "ruleGroup": "relay-critical",
+    "folderUID": "relay",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_DS__",
+        "model": {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_DS__"
+          },
+          "editorMode": "code",
+          "expr": "sum by (name) (changes(container_start_time_seconds{job=\"cadvisor\",name=~\"relay_.*\"}[15m]))",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "legendFormat": "__auto"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "reduce",
+          "expression": "A",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "threshold",
+          "expression": "B",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  2
+                ]
+              }
+            }
+          ],
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "for": "0s",
+    "labels": {
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "Kontainer {{ $labels.name }} restart berulang",
+      "description": "{{ $labels.name }} start ulang {{ printf \"%.0f\" $values.B.Value }} kali dalam 15 menit terakhir (crash loop). Lihat docker logs {{ $labels.name }} untuk penyebabnya."
+    },
+    "isPaused": false
+  },
+  {
+    "uid": "relay-5xx-rate",
+    "title": "Relay: error 5xx tinggi",
+    "ruleGroup": "relay-critical",
+    "folderUID": "relay",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_DS__",
+        "model": {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_DS__"
+          },
+          "editorMode": "code",
+          "expr": "100 * sum(rate(relay_http_requests_total{status_class=\"5xx\"}[5m])) / sum(rate(relay_http_requests_total[5m])) and sum(rate(relay_http_requests_total[5m])) > 0.05",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "legendFormat": "__auto"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "reduce",
+          "expression": "A",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "threshold",
+          "expression": "B",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  5
+                ]
+              }
+            }
+          ],
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "for": "5m",
+    "labels": {
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "Banyak request API gagal (5xx)",
+      "description": "{{ printf \"%.1f\" $values.B.Value }}% request API berakhir dengan error 5xx dalam 5 menit terakhir. Buka dashboard Relay · API & Endpoint untuk melihat route yang bermasalah, lalu cek docker logs relay_api."
+    },
+    "isPaused": false
+  },
+  {
+    "uid": "relay-disk-full",
+    "title": "Relay: disk hampir penuh",
+    "ruleGroup": "relay-critical",
+    "folderUID": "relay",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_DS__",
+        "model": {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_DS__"
+          },
+          "editorMode": "code",
+          "expr": "max(100 * (1 - node_filesystem_avail_bytes{job=\"node\",mountpoint=\"/\"} / node_filesystem_size_bytes{job=\"node\",mountpoint=\"/\"}))",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "legendFormat": "__auto"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "reduce",
+          "expression": "A",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "threshold",
+          "expression": "B",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  85
+                ]
+              }
+            }
+          ],
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "for": "5m",
+    "labels": {
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "Disk server hampir penuh",
+      "description": "Disk root terpakai {{ printf \"%.1f\" $values.B.Value }}%. Kalau penuh, Postgres berhenti menulis dan aplikasi mati. Bersihkan image Docker lama atau backup lama di server."
+    },
+    "isPaused": false
+  },
+  {
+    "uid": "relay-ram-low",
+    "title": "Relay: RAM hampir habis",
+    "ruleGroup": "relay-critical",
+    "folderUID": "relay",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_DS__",
+        "model": {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_DS__"
+          },
+          "editorMode": "code",
+          "expr": "min(node_memory_MemAvailable_bytes{job=\"node\"})",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "legendFormat": "__auto"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "reduce",
+          "expression": "A",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "threshold",
+          "expression": "B",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "lt",
+                "params": [
+                  314572800
+                ]
+              }
+            }
+          ],
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "for": "5m",
+    "labels": {
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "RAM server hampir habis",
+      "description": "Sisa RAM tinggal {{ humanize1024 $values.B.Value }}B selama 5 menit. Proses bisa dimatikan OOM killer. Cek memori per kontainer di dashboard Relay · Server."
+    },
+    "isPaused": false
+  },
+  {
+    "uid": "relay-backup-stale",
+    "title": "Relay: backup harian terlambat",
+    "ruleGroup": "relay-critical",
+    "folderUID": "relay",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_DS__",
+        "model": {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_DS__"
+          },
+          "editorMode": "code",
+          "expr": "time() - max(relay_backup_last_success_timestamp_seconds{job=\"node\"})",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "legendFormat": "__auto"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "reduce",
+          "expression": "A",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "threshold",
+          "expression": "B",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  93600
+                ]
+              }
+            }
+          ],
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      }
+    ],
+    "noDataState": "Alerting",
+    "execErrState": "Error",
+    "for": "10m",
+    "labels": {
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "Backup harian Relay tidak berhasil",
+      "description": "Backup terakhir yang sukses sudah lebih dari 26 jam lalu, atau belum pernah tercatat. Cek /var/log/relay-backup.log dan /etc/cron.d/relay-backup di server."
+    },
+    "isPaused": false
+  },
+  {
+    "uid": "relay-ssl-expiring",
+    "title": "Relay: sertifikat HTTPS segera habis",
+    "ruleGroup": "relay-critical",
+    "folderUID": "relay",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_DS__",
+        "model": {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_DS__"
+          },
+          "editorMode": "code",
+          "expr": "min(probe_ssl_earliest_cert_expiry{job=\"blackbox\",probe=\"website\"}) - time()",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "legendFormat": "__auto"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "reduce",
+          "expression": "A",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "threshold",
+          "expression": "B",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "lt",
+                "params": [
+                  1209600
+                ]
+              }
+            }
+          ],
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "for": "10m",
+    "labels": {
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "Sertifikat HTTPS relayai.solutions segera kedaluwarsa",
+      "description": "Sertifikat habis dalam {{ humanizeDuration $values.B.Value }}. Perpanjangan otomatis certbot kemungkinan gagal; cek systemctl status certbot-renew.timer dan jalankan certbot renew di server."
+    },
+    "isPaused": false
+  },
+  {
+    "uid": "relay-api-slow",
+    "title": "Relay: API lambat",
+    "ruleGroup": "relay-warning",
+    "folderUID": "relay",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_DS__",
+        "model": {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_DS__"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(relay_http_request_duration_seconds_bucket{route!~\".*(/ws|wizard|documents|images|upload).*\"}[5m]))) and sum(rate(relay_http_request_duration_seconds_count{route!~\".*(/ws|wizard|documents|images|upload).*\"}[5m])) > 0.05",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "legendFormat": "__auto"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "reduce",
+          "expression": "A",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "threshold",
+          "expression": "B",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  2
+                ]
+              }
+            }
+          ],
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "for": "10m",
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "API Relay lambat",
+      "description": "Latensi p95 API (tanpa websocket, wizard, dokumen, gambar, dan upload) mencapai {{ printf \"%.2f\" $values.B.Value }} detik selama 10 menit. Lihat tabel route paling lambat di dashboard Relay · API & Endpoint; cek juga CPU dan Postgres."
+    },
+    "isPaused": false
+  },
+  {
+    "uid": "relay-cpu-high",
+    "title": "Relay: CPU tinggi",
+    "ruleGroup": "relay-warning",
+    "folderUID": "relay",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_DS__",
+        "model": {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_DS__"
+          },
+          "editorMode": "code",
+          "expr": "100 * (1 - avg(rate(node_cpu_seconds_total{job=\"node\",mode=\"idle\"}[5m])))",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "legendFormat": "__auto"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "reduce",
+          "expression": "A",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "threshold",
+          "expression": "B",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  85
+                ]
+              }
+            }
+          ],
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "for": "10m",
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "CPU server tinggi",
+      "description": "Pemakaian CPU {{ printf \"%.0f\" $values.B.Value }}% selama 10 menit. Aplikasi bisa melambat. Cek CPU per kontainer di dashboard Relay · Server."
+    },
+    "isPaused": false
+  },
+  {
+    "uid": "relay-wa-disconnected",
+    "title": "Relay: WhatsApp terputus",
+    "ruleGroup": "relay-warning",
+    "folderUID": "relay",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_DS__",
+        "model": {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_DS__"
+          },
+          "editorMode": "code",
+          "expr": "max_over_time(relay_wa_devices{state=\"connected\"}[30m]) - relay_wa_devices{state=\"connected\"}",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "legendFormat": "__auto"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "reduce",
+          "expression": "A",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "threshold",
+          "expression": "B",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ],
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "for": "5m",
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "Ada nomor WhatsApp tenant yang terputus",
+      "description": "Jumlah nomor WhatsApp yang tersambung turun {{ printf \"%.0f\" $values.B.Value }} dibanding puncaknya 30 menit terakhir. Tenant terkait harus scan QR ulang; AI tidak bisa membalas di nomor itu. Bisa juga karena tenant sengaja logout. Alert ini selesai sendiri setelah 30 menit walaupun nomornya belum tersambung lagi, jadi cek panel WA terputus di dashboard Relay · Aktivitas."
+    },
+    "isPaused": false
+  },
+  {
+    "uid": "relay-ai-all-failed",
+    "title": "Relay: semua provider LLM gagal",
+    "ruleGroup": "relay-warning",
+    "folderUID": "relay",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_DS__",
+        "model": {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_DS__"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(relay_llm_chain_failures_total[15m]))",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "legendFormat": "__auto"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "reduce",
+          "expression": "A",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "threshold",
+          "expression": "B",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ],
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "Balasan AI gagal di semua provider LLM",
+      "description": "Dalam 15 menit terakhir ada balasan AI yang gagal di semua provider LLM. Pelanggan tidak mendapat jawaban AI. Cek status provider, kunci/saldo API, dan panel LLM di dashboard Relay · Aktivitas."
+    },
+    "isPaused": false
+  },
+  {
+    "uid": "relay-ai-paid-heavy",
+    "title": "Relay: banyak jawaban lewat provider berbayar",
+    "ruleGroup": "relay-warning",
+    "folderUID": "relay",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 3600,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_DS__",
+        "model": {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_DS__"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(relay_llm_requests_total{provider=\"openrouter\",outcome=\"ok\"}[1h]))",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "legendFormat": "__auto"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "reduce",
+          "expression": "A",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "threshold",
+          "expression": "B",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  50
+                ]
+              }
+            }
+          ],
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "Banyak jawaban AI lewat OpenRouter (berbayar)",
+      "description": "{{ printf \"%.0f\" $values.B.Value }} jawaban AI dalam 1 jam terakhir datang dari OpenRouter (berbayar). Biasanya provider gratis (NVIDIA) sedang gagal atau cooldown, sehingga biaya naik."
+    },
+    "isPaused": false
+  },
+  {
+    "uid": "relay-billing-errors",
+    "title": "Relay: error pembayaran",
+    "ruleGroup": "relay-warning",
+    "folderUID": "relay",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "__PROM_DS__",
+        "model": {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "__PROM_DS__"
+          },
+          "editorMode": "code",
+          "expr": "(sum(increase(relay_billing_notify_total{result=\"verify_error\"}[30m])) or vector(0)) + (sum(increase(relay_billing_checkout_total{result=\"gateway_error\"}[30m])) or vector(0))",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "legendFormat": "__auto"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "reduce",
+          "expression": "A",
+          "reducer": "last",
+          "settings": {
+            "mode": "dropNN"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "threshold",
+          "expression": "B",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ],
+          "intervalMs": 1000,
+          "maxDataPoints": 43200
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "Ada error pembayaran iPaymu",
+      "description": "Dalam 30 menit terakhir ada callback iPaymu yang gagal diverifikasi atau checkout yang ditolak gateway ({{ printf \"%.0f\" $values.B.Value }} kejadian). Pelanggan mungkin sudah bayar tapi paketnya belum aktif. Cek docker logs relay_api dan dashboard iPaymu."
+    },
+    "isPaused": false
+  }
+]

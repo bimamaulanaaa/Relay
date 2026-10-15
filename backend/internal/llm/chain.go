@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bimamaulanaaa/WHY/backend/internal/metrics"
 )
 
 const (
@@ -129,7 +131,14 @@ var (
 // so all requests share one cooldown table, and so configuration problems are
 // logged once rather than on every reply.
 func DefaultChain() *Chain {
-	defaultChainOnce.Do(func() { defaultChain = LoadChain() })
+	defaultChainOnce.Do(func() {
+		defaultChain = LoadChain()
+		// Start every entry's counters at zero so the alerts' increase()
+		// sees the first failure or paid reply after a restart.
+		for _, e := range defaultChain.entries {
+			metrics.LLMInit(e.Provider, e.Model)
+		}
+	})
 	return defaultChain
 }
 
@@ -252,9 +261,11 @@ func (ch *Chain) Single(i int) *Chain {
 // attemptFailure is why one entry produced no usable reply. reason is safe to
 // log: a status code or a short classification, never a response body
 // (providers echo request details, sometimes a masked key, in error bodies).
+// outcome is the same failure as a metric label.
 type attemptFailure struct {
 	reason   string
 	cooldown bool
+	outcome  metrics.LLMOutcome
 }
 
 // Complete sends messages to the first entry that is not cooling down, moving
@@ -267,6 +278,7 @@ func (ch *Chain) Complete(ctx context.Context, messages []Message, tools []Tool)
 	if len(ch.entries) == 0 {
 		err := errors.New("no LLM provider configured: set LLM_CHAIN and its keys, or OPENROUTER_API_KEY")
 		ch.logf("[LLM] %v", err)
+		metrics.LLMChainFailure()
 		return Result{}, err
 	}
 
@@ -289,6 +301,7 @@ func (ch *Chain) Complete(ctx context.Context, messages []Message, tools []Tool)
 			notes[i] = "cooling down"
 		}
 	}
+	tried := make([]bool, len(ch.entries))
 
 	// finalPos is the attempt that gets all the time left: the last entry
 	// that is not cooling down, normally the paid fallback. Measuring the
@@ -330,11 +343,26 @@ func (ch *Chain) Complete(ctx context.Context, messages []Message, tools []Tool)
 		body, err := json.Marshal(payload)
 		if err != nil {
 			// Same messages for every entry, so no other entry would fare better.
+			metrics.LLMChainFailure()
 			return Result{}, fmt.Errorf("encode chat request: %w", err)
 		}
 
+		tried[idx] = true
+		sent := time.Now()
 		res, fail := ch.attempt(ctx, e, budget, body)
+		outcome := metrics.LLMOK
+		if fail != nil {
+			outcome = fail.outcome
+			if outcome == "" {
+				// A failure that forgot its outcome must not mint an empty
+				// label value outside the enum.
+				outcome = metrics.LLMError
+			}
+		}
+		metrics.LLMAttempt(e.Provider, e.Model, outcome, time.Since(sent))
 		if fail == nil {
+			metrics.LLMTokens(e.Provider, res.Usage.PromptTokens, res.Usage.CompletionTokens)
+			recordCooldownSkips(ch.entries, cooling, tried, idx)
 			ch.clearCooldown(idx)
 			res.Latency = time.Since(start)
 			res.NotUsed = collectNotes(ch.entries, notes, idx)
@@ -354,6 +382,8 @@ func (ch *Chain) Complete(ctx context.Context, messages []Message, tools []Tool)
 		}
 	}
 
+	recordCooldownSkips(ch.entries, cooling, tried, -1)
+	metrics.LLMChainFailure()
 	summary := strings.Join(collectNotes(ch.entries, notes, -1), ", ")
 	if summary == "" {
 		summary = "overall deadline reached"
@@ -404,6 +434,21 @@ func (ch *Chain) clearCooldown(i int) {
 	ch.mu.Unlock()
 }
 
+// recordCooldownSkips counts the entries a request passed over because they
+// were cooling down: a cooling entry it never got to try that comes, in chain
+// order, before the one that answered (answered < 0: none did). A cooling
+// entry behind the one that answered would not have been asked anyway.
+func recordCooldownSkips(entries []Entry, cooling, tried []bool, answered int) {
+	for i, e := range entries {
+		if answered >= 0 && i >= answered {
+			return
+		}
+		if cooling[i] && !tried[i] {
+			metrics.LLMCooldownSkip(e.Provider, e.Model)
+		}
+	}
+}
+
 func collectNotes(entries []Entry, notes []string, except int) []string {
 	var out []string
 	for i, n := range notes {
@@ -427,17 +472,18 @@ func (ch *Chain) attempt(ctx context.Context, e Entry, budget time.Duration, bod
 	// back of the line for every request in the next minute.
 	timedOut := func() *attemptFailure {
 		if errors.Is(ctx.Err(), context.Canceled) {
-			return &attemptFailure{reason: "cancelled"}
+			return &attemptFailure{reason: "cancelled", outcome: metrics.LLMError}
 		}
 		return &attemptFailure{
 			reason:   fmt.Sprintf("timed out after %s", budget.Round(100*time.Millisecond)),
 			cooldown: budget >= ch.attemptTimeout,
+			outcome:  metrics.LLMTimeout,
 		}
 	}
 
 	req, err := http.NewRequestWithContext(actx, http.MethodPost, e.baseURL+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return Result{}, &attemptFailure{reason: "bad request URL"}
+		return Result{}, &attemptFailure{reason: "bad request URL", outcome: metrics.LLMError}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+e.key)
@@ -450,7 +496,7 @@ func (ch *Chain) attempt(ctx context.Context, e Entry, budget time.Duration, bod
 		if actx.Err() != nil {
 			return Result{}, timedOut()
 		}
-		return Result{}, &attemptFailure{reason: "network error: " + networkErrorText(err)}
+		return Result{}, &attemptFailure{reason: "network error: " + networkErrorText(err), outcome: metrics.LLMError}
 	}
 	defer resp.Body.Close()
 
@@ -466,10 +512,10 @@ func (ch *Chain) attempt(ctx context.Context, e Entry, budget time.Duration, bod
 		if actx.Err() != nil {
 			return Result{}, timedOut()
 		}
-		return Result{}, &attemptFailure{reason: "200 with an unreadable body"}
+		return Result{}, &attemptFailure{reason: "200 with an unreadable body", outcome: metrics.LLMError}
 	}
 	if len(cr.Choices) == 0 {
-		return Result{}, &attemptFailure{reason: "200 with no choices"}
+		return Result{}, &attemptFailure{reason: "200 with no choices", outcome: metrics.LLMError}
 	}
 
 	choice := cr.Choices[0]
@@ -484,7 +530,7 @@ func (ch *Chain) attempt(ctx context.Context, e Entry, budget time.Duration, bod
 		msg.Role = "assistant"
 	}
 	if strings.TrimSpace(msg.Content) == "" && len(msg.ToolCalls) == 0 {
-		return Result{}, &attemptFailure{reason: "200 with an empty reply"}
+		return Result{}, &attemptFailure{reason: "200 with an empty reply", outcome: metrics.LLMError}
 	}
 	return Result{Message: msg, Entry: e, Usage: cr.Usage, FinishReason: choice.FinishReason}, nil
 }
@@ -495,7 +541,7 @@ func (ch *Chain) attempt(ctx context.Context, e Entry, budget time.Duration, bod
 // 401/402/404 is about this key or model alone. Only throttling and server
 // trouble start a cooldown — those are what tend to repeat for a while.
 func statusFailure(code int, e Entry) *attemptFailure {
-	f := &attemptFailure{reason: fmt.Sprintf("HTTP %d", code)}
+	f := &attemptFailure{reason: fmt.Sprintf("HTTP %d", code), outcome: metrics.LLMError}
 	switch {
 	case code == http.StatusUnauthorized || code == http.StatusForbidden:
 		f.reason += ", key rejected or expired: check " + e.keyEnv
@@ -503,6 +549,13 @@ func statusFailure(code int, e Entry) *attemptFailure {
 		f.reason += ", model not found"
 	case code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || code >= 500:
 		f.cooldown = true
+	}
+	switch code {
+	case http.StatusTooManyRequests:
+		f.outcome = metrics.LLMRateLimited
+	case http.StatusRequestTimeout:
+		// The provider gave up waiting on its side: a timeout all the same.
+		f.outcome = metrics.LLMTimeout
 	}
 	return f
 }
