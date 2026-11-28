@@ -234,9 +234,15 @@ func (h *Handler) GetStatus(c *gin.Context) {
 			IsConnected bool   `json:"is_connected"`
 			IsLoggedIn  bool   `json:"is_logged_in"`
 			DeviceID    string `json:"device_id"`
+			JID         string `json:"jid"`
 		} `json:"results"`
 	}
 	json.NewDecoder(resp.Body).Decode(&data)
+	// GoWA v9 reports the slot id in device_id and the number in jid.
+	phone := data.Results.JID
+	if phone == "" {
+		phone = data.Results.DeviceID
+	}
 
 	isConnected := data.Results.IsConnected && data.Results.IsLoggedIn
 	if isConnected {
@@ -299,7 +305,7 @@ func (h *Handler) GetStatus(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"connected":   isConnected,
-		"phone":       data.Results.DeviceID,
+		"phone":       phone,
 		"sync_status": readSyncStatus(tenantIDStr, deviceID),
 	})
 }
@@ -428,9 +434,10 @@ func (h *Handler) HandleWebhook(c *gin.Context) {
 	// Async processing
 	go func(payload []byte) {
 		var event struct {
-			DeviceID string `json:"device_id"`
-			Event    string `json:"event"`
-			Payload  struct {
+			DeviceID  string `json:"device_id"`
+			SessionID string `json:"session_id"`
+			Event     string `json:"event"`
+			Payload   struct {
 				Body      string `json:"body"`
 				ChatID    string `json:"chat_id"`
 				From      string `json:"from"`
@@ -440,10 +447,13 @@ func (h *Handler) HandleWebhook(c *gin.Context) {
 				Timestamp string `json:"timestamp"`
 				Type      string `json:"type"`
 				URL       string `json:"url"`
-				Image     string `json:"image"`
-				Video     string `json:"video"`
-				Audio     string `json:"audio"`
-				File      string `json:"file"`
+				// A plain path, or an object once the message has a caption
+				// (GoWA v9+), so these are decoded by mediaRef.
+				Image    json.RawMessage `json:"image"`
+				Video    json.RawMessage `json:"video"`
+				Audio    json.RawMessage `json:"audio"`
+				File     json.RawMessage `json:"file"`
+				Document json.RawMessage `json:"document"`
 			} `json:"payload"`
 		}
 
@@ -451,6 +461,22 @@ func (h *Handler) HandleWebhook(c *gin.Context) {
 			log.Printf("Failed to unmarshal GoWA webhook: %v", err)
 			metrics.WebhookEvent(metrics.WebhookError)
 			return
+		}
+
+		// device_id is the number's WhatsApp JID; GoWA v9 also sends
+		// session_id, the device slot Relay created ("tenant-…"), which
+		// matches the channel directly and is what GoWA expects back in
+		// X-Device-Id. Older builds omit it and the broker falls back to
+		// matching the JID against the channel's phone.
+		deviceID := event.SessionID
+		if deviceID == "" {
+			deviceID = event.DeviceID
+		}
+		image, video := mediaRef(event.Payload.Image), mediaRef(event.Payload.Video)
+		audio := mediaRef(event.Payload.Audio)
+		file := mediaRef(event.Payload.File)
+		if file == "" {
+			file = mediaRef(event.Payload.Document)
 		}
 
 		// Receipts, presence and other non-message events, and group chats,
@@ -481,14 +507,14 @@ func (h *Handler) HandleWebhook(c *gin.Context) {
 
 		// Resolve media from other potential fields
 		if mediaURL == "" {
-			if event.Payload.Image != "" {
-				mediaURL = event.Payload.Image
-			} else if event.Payload.Video != "" {
-				mediaURL = event.Payload.Video
-			} else if event.Payload.Audio != "" {
-				mediaURL = event.Payload.Audio
-			} else if event.Payload.File != "" {
-				mediaURL = event.Payload.File
+			if image != "" {
+				mediaURL = image
+			} else if video != "" {
+				mediaURL = video
+			} else if audio != "" {
+				mediaURL = audio
+			} else if file != "" {
+				mediaURL = file
 			}
 		}
 
@@ -499,9 +525,9 @@ func (h *Handler) HandleWebhook(c *gin.Context) {
 
 		// Detect media types if not explicit
 		if msgType == "TEXT" && mediaURL != "" {
-			if event.Payload.Image != "" {
+			if image != "" {
 				msgType = "IMAGE"
-			} else if event.Payload.Video != "" {
+			} else if video != "" {
 				msgType = "VIDEO"
 			}
 		}
@@ -523,15 +549,15 @@ func (h *Handler) HandleWebhook(c *gin.Context) {
 			senderName = event.Payload.FromName
 		}
 		if senderName == "" || senderName == senderID {
-			if pn := FetchPushName(client, event.DeviceID, senderID); pn != "" {
+			if pn := FetchPushName(client, deviceID, senderID); pn != "" {
 				senderName = pn
 			}
 		}
-		avatarURL := FetchAvatar(client, event.DeviceID, senderID)
+		avatarURL := FetchAvatar(client, deviceID, senderID)
 
 		unifiedMsg := broker.UnifiedMessage{
 			ChannelType:   "WHATSAPP_UNOFFICIAL",
-			DeviceID:      event.DeviceID,
+			DeviceID:      deviceID,
 			ExternalID:    event.Payload.ID,
 			Direction:     direction,
 			SenderID:      senderID,
@@ -548,6 +574,30 @@ func (h *Handler) HandleWebhook(c *gin.Context) {
 		}
 		metrics.WebhookEvent(webhookResult(outcome, err))
 	}(body)
+}
+
+// mediaRef reads a GoWA media field: a plain path string, or (GoWA v9+, when
+// the message has a caption or auto-download is off) an object carrying
+// "path" or "url". Anything else yields "".
+func mediaRef(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var o struct {
+		Path string `json:"path"`
+		URL  string `json:"url"`
+	}
+	if json.Unmarshal(raw, &o) != nil {
+		return ""
+	}
+	if o.Path != "" {
+		return o.Path
+	}
+	return o.URL
 }
 
 // webhookResult maps what the broker did with a webhook message to the

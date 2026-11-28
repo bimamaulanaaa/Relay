@@ -74,3 +74,23 @@ func TestWebhookCountsRejectedSignature(t *testing.T) {
 		t.Errorf("rejected grew by %v, want 1", got)
 	}
 }
+
+func TestMediaRef(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"missing", ``, ""},
+		{"null", `null`, ""},
+		{"plain path", `"statics/media/a.jpeg"`, "statics/media/a.jpeg"},
+		{"object with caption (v9)", `{"path":"statics/media/b.jpeg","caption":"Cek ini"}`, "statics/media/b.jpeg"},
+		{"object with url (auto-download off)", `{"url":"https://mmg.whatsapp.net/x","caption":"Cek ini"}`, "https://mmg.whatsapp.net/x"},
+		{"unexpected shape", `42`, ""},
+	}
+	for _, c := range cases {
+		if got := mediaRef([]byte(c.raw)); got != c.want {
+			t.Errorf("%s: mediaRef(%s) = %q, want %q", c.name, c.raw, got, c.want)
+		}
+	}
+}

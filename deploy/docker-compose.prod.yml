@@ -44,11 +44,14 @@ services:
       - /mnt/data/redis:/data
 
   gowa:
-    # PINNED by digest (v3.4.0) — do NOT switch to :latest. gowa keeps the paired
+    # PINNED by digest (v9.11.0) — do NOT switch to :latest. gowa keeps the paired
     # WhatsApp session in a SQLite db; a surprise image upgrade on `compose pull`
     # recreates the container and (combined with the storage mount below) is how
     # we once lost the pairing. Bump this digest deliberately when you mean to.
-    image: aldinokemal2104/go-whatsapp-web-multidevice@sha256:2649acd2db195b23695b36b034ce92812e2204de721c17e9a105c461030833bb
+    # But a pin goes stale: WhatsApp rejects old client versions ("Client
+    # outdated (405)"), and on the next restart every number fails to reconnect.
+    # When that log line shows up, move to a newer release.
+    image: aldinokemal2104/go-whatsapp-web-multidevice@sha256:b895cf042eddee80d819a3245fcdde09ae71e57fc5ab074c6cd81504c4d64e44
     container_name: relay_gowa
     restart: unless-stopped
     logging: *default-logging
@@ -66,6 +69,10 @@ services:
       WHATSAPP_AUTO_MARK_READ: "false"
       WHATSAPP_PRESENCE_ON_CONNECT: "unavailable"
       APP_OS: "Chrome"
+      # v9 refuses to start on 0.0.0.0 without basic auth. GoWA is reachable
+      # only on the compose network and 127.0.0.1:3001, and nginx exposes just
+      # the QR images, so this keeps the access we had before v9.
+      APP_ALLOW_UNAUTHENTICATED: "true"
     volumes:
       # gowa stores the WhatsApp session at /app/storages/whatsapp.db (its WORKDIR
       # is /app, default --db-uri=file:storages/whatsapp.db). This mount MUST land

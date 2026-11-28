@@ -49,6 +49,8 @@ services:
       # in "Linked Devices" looks like a normal browser session ("Google Chrome
       # (Chrome)") instead of "Google Chrome (AldinoKemal vX.Y.Z)".
       APP_OS: "Chrome"
+      # GoWA v9+ refuses to start on 0.0.0.0 without basic auth.
+      APP_ALLOW_UNAUTHENTICATED: "true"
     volumes:
       - gowa_data:/data/wa-sessions
     depends_on:
