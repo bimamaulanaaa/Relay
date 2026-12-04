@@ -41,6 +41,9 @@ backend/cmd/api/api
 uploads/
 backend/uploads/
 
+# Local server backups pulled from prod (contains DB dumps & prod .env)
+backups/
+
 # TypeScript incremental build cache
 frontend/tsconfig.tsbuildinfo
 
