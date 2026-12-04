@@ -1,90 +1,132 @@
-# WHY (WhatsApp AI Platform)
+# Relay
 
-WHY is a comprehensive Customer Relationship Management (CRM) and AI Agent platform specifically designed for businesses to integrate and automate operations over WhatsApp. 
+Relay is a multi-tenant CRM and AI-agent platform for running customer conversations over WhatsApp. Businesses connect their WhatsApp numbers, build AI agents on their own knowledge base, and handle every conversation from one inbox.
 
-It features a cutting-edge GoWA integration for WhatsApp Web (Unofficial) connections via QR codes, a sleek Next.js frontend, a high-performance Go-based backend broker, and built-in AI Auto-Reply capabilities powered by OpenRouter LLMs.
-
----
-
-## 🌟 Key Features
-
-* **Multi-Tenant Architecture**: Built to scale. Every workspace gets its own isolated PostgreSQL schema to ensure maximum data privacy and system resilience.
-* **Multi-Channel WhatsApp Support**: Connect and manage multiple physical WhatsApp numbers simultaneously. Each connection is uniquely tracked by its device ID.
-* **Unified Smart Inbox with Filtering**: View and interact with all incoming messages in real-time. Use the **Channel Filter dropdown** to isolate conversations from specific WhatsApp numbers.
-* **AI Auto-Reply Agents**: Build persistent AI personas with their own dedicated Knowledge Bases and System Prompts.
-  * *Context Awareness*: The AI automatically ingests the last 10 messages of a conversation to answer requests perfectly in context.
-  * *LLM Integrations*: The AI seamlessly connects through OpenRouter targeting models like `arcee-ai/trinity-large-preview:free` and `gpt-4o`.
-* **Low Confidence Fallback**: If a customer requests a human agent, or the AI faces questions outside its strict knowledge base, the AI will text an emergency fallback WhatsApp number to alert a human operator and exit the auto-reply loop.
+Live site: https://relayai.solutions
 
 ---
 
-## 🛠 Tech Stack
+## Features
 
-### Frontend
-- Next.js 15
-- React 19
-- Tailwind CSS
-- Lucide Icons (for UI components)
-
-### Backend
-- Golang (Go 1.21+)
-- Gin-Gonic (Web Framework)
-- SQLx (Database Driver)
-- Docker & Docker Compose (Container Orchestration)
-
-### Infrastructure & State
-- PostgreSQL (Primary Data Store)
-- Redis (Session Pub/Sub and WebSocket Message Distribution)
-- GoWA (BaaS WhatsApp Gateway)
+* **Multi-tenant**: every workspace gets its own isolated PostgreSQL schema.
+* **Multiple WhatsApp numbers**: connect several numbers at once by scanning a QR code. Each connection is tracked by its own device ID.
+* **Unified inbox**: real-time conversations over WebSocket, with a channel filter to isolate a single number.
+* **AI auto-reply agents**: each agent has its own system prompt and knowledge base (uploaded documents). The agent reads the recent conversation for context.
+* **LLM fallback chain**: chat models are configured as an ordered list across providers (OpenRouter, NVIDIA). If one fails or times out, the next one is tried.
+* **Human handoff**: when a customer asks for a person, or the question is outside the knowledge base, the agent alerts a fallback WhatsApp number and stops auto-replying.
+* **Voice cloning**: build a reply style from a WhatsApp chat export.
+* **Google integrations**: sign in with Google, plus workspace-level Gmail, Sheets and Docs connections (tokens encrypted at rest with AES-256-GCM).
+* **Billing**: three subscription tiers with iPaymu as the payment gateway.
+* **Observability**: Prometheus metrics, a Grafana Alloy agent, and ready-made dashboards and alerts.
 
 ---
 
-## 🚀 Installation & Local Development
+## Tech stack
 
-This application is fully containerized using Docker, allowing you to spin up the entire microservices architecture instantly.
+| Layer | Technology |
+| --- | --- |
+| Frontend | Next.js 15, React 19, Tailwind CSS |
+| Backend | Go 1.25, Gin, SQLx |
+| Data | PostgreSQL (schema per tenant), Redis (pub/sub, WebSocket fan-out) |
+| Auth | Firebase Authentication |
+| WhatsApp | GoWA gateway |
+| AI | OpenRouter and NVIDIA-hosted models, LlamaCloud for document parsing |
+| Payments | iPaymu |
+| Ops | Docker Compose, Nginx, Prometheus, Grafana Alloy |
+
+---
+
+## Local development
+
+Everything runs in Docker.
 
 ### Prerequisites
-- Docker Desktop
-- Git
-- Docker Compose
 
-### Step 1: Clone the Repository
+* Docker with Docker Compose
+* Git
+* A Firebase project (Authentication enabled) and its service account
+* At least one LLM key (for example an OpenRouter API key)
+
+### 1. Clone
+
 ```bash
-git clone https://github.com/bimamaulanaaa/WHY.git
-cd WHY
+git clone https://github.com/bimamaulanaaa/Relay.git
+cd Relay
 ```
 
-### Step 2: Environment Variables
-Ensure that you have your API keys ready (if you want to switch or provide your own LLM credits). The project contains hardcoded defaults for OpenRouter, but standard `.env` variables control database access.
+### 2. Configure environment
 
-*(No explicit environment setup is strictly required by default if depending completely on the enclosed Docker setup, but verify ports are free).*
+```bash
+cp .env.example .env
+```
 
-### Step 3: Launch Docker Containers
-To build and start all microservices (PostgreSQL, Redis, GoBackend API, Next.js Web Frontend, and internal GoWA APIs):
+Fill in `.env`. The file documents each variable. The essentials:
+
+* **Database and cache**: `POSTGRES_PASSWORD`, `REDIS_PASSWORD`
+* **Security**: `JWT_SECRET`, `WHATSAPP_WEBHOOK_SECRET`, `OAUTH_ENCRYPTION_KEY` (generation commands are in the file)
+* **LLM**: `OPENROUTER_API_KEY`, and optionally `LLM_CHAIN`, `NVIDIA_API_KEY_A`, `NVIDIA_API_KEY_B`
+* **Firebase**: `FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT_B64`, and the `NEXT_PUBLIC_FIREBASE_*` values for the web app
+* **Payments** (only to test billing): `IPAYMU_VA`, `IPAYMU_API_KEY`. `IPAYMU_BASE_URL` defaults to the iPaymu sandbox.
+
+Never commit `.env`. It is gitignored.
+
+### 3. Start the stack
 
 ```bash
 docker-compose up -d --build
 ```
 
-### Step 4: Access the Application
-Once the containers finish building and booting, access the web dashboard:
-* **Frontend UI**: http://localhost:8080
-* **API Server**: http://localhost:3000
+The web container is a production build with no hot reload. After changing code in `frontend/src`, rebuild it with `docker-compose up -d --build web`. Do the same with `api` after backend changes.
 
-### Step 5: Setup and Configuration
-1. **Register**: Start by creating an account and logging in to the dashboard.
-2. **Connect Device**: Go to `Channels`, click on "Generate Login QR" under the WhatsApp panel, and scan it with a mobile device's WhatsApp application.
-3. **Build AI**: Go to the `AI Agents` tab, create a new Agent, define its knowledge base, and specify the human fallback WhatsApp number.
-4. **Assign Agent**: Return to the `Channels` tab and link the newly minted AI Agent to the active WhatsApp connection via the dropdown menu.
+### 4. Open the app
+
+| Service | URL |
+| --- | --- |
+| Web dashboard | http://localhost:8081 |
+| API | http://localhost:3000 |
+| GoWA | http://localhost:3001 |
+
+### 5. First-time setup
+
+1. **Register** an account and sign in.
+2. **Connect a device**: open `Channels`, generate a login QR under WhatsApp, and scan it from the phone.
+3. **Build an agent**: open `AI Agents`, create an agent, add its knowledge base and set the human fallback number.
+4. **Assign the agent**: back in `Channels`, link the agent to the connected WhatsApp number.
 
 ---
 
-## 🏗 Architecture & Contribution
-WHY's backend is modularly structured:
-* `cmd/api`: The entrypoint routing REST requests.
-* `internal/broker`: Handles inbound webhooks from GoWA, checks database schemas, formats conversation history, and invokes the LLM Inference module.
-* `internal/llm`: Manages HTTP payloads sent to OpenRouter API.
-* `internal/gateway_wa`: Facilitates QR session bridging and sends Outbound webhook replies back down through the device connection.
+## Project layout
 
-## 📄 License
-This project is proprietary software belonging to Bima Maulana. All rights reserved.
+```
+backend/
+  cmd/api            API entrypoint
+  cmd/llmcheck       CLI that runs sample customer messages through each LLM_CHAIN entry
+  internal/
+    auth, firebase   sign-in and token verification
+    tenant, database workspace schemas and migrations
+    gateway_wa       GoWA bridge: QR sessions, outbound messages
+    broker           inbound webhooks, conversation history, LLM calls
+    llm              provider clients and the fallback chain
+    agents, knowledge  AI agents and their documents
+    inbox            conversations and real-time delivery
+    integrations     Google workspace connections
+    billing          plans and iPaymu
+    settings, dashboard, images, metrics
+frontend/            Next.js app
+deploy/              production compose file, Nginx, Alloy, Grafana, scripts
+docker-compose.yml   local stack
+```
+
+Production deployment notes are in [deploy/README.md](deploy/README.md).
+
+---
+
+## WhatsApp usage
+
+Relay reaches WhatsApp through the GoWA gateway. Use it within WhatsApp's terms and policies, and keep outbound volume reasonable. Numbers that send unsolicited or high-volume messages can be restricted by WhatsApp.
+
+---
+
+## License
+
+Proprietary software belonging to Bima Maulana. All rights reserved.
